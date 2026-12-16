@@ -50,23 +50,28 @@ class _AskedCatalog implements SessionCatalog {
 }
 
 /// The sidebar lists this machine's projects, or an SSH host's: switched
-/// between under its heading once there is a host.
+/// between under its heading.
 void main() {
-  testWidgets('no host: the heading is as it was', (tester) async {
+  testWidgets('no host: the heading still switches, on this machine', (
+    tester,
+  ) async {
     final workspace = await pumpLoaded(tester);
     expect(workspace.sshHosts, isEmpty);
-    expect(inSidebar(find.text('Agents')), findsOneWidget);
-    expect(inSidebar(find.text('This Computer')), findsNothing);
+    expect(inSidebar(find.text('This Computer')), findsOneWidget);
+    expect(inSidebar(find.text('Agents')), findsNothing);
   });
 
-  testWidgets('Open Project row is not shown in the sidebar', (tester) async {
+  testWidgets('a project is opened from under New Chat, on this machine or '
+      'the host listed', (tester) async {
     final workspace = await pumpLoaded(tester);
-    expect(inSidebar(find.text('Open Project')), findsNothing);
+    double top(String label) =>
+        tester.getTopLeft(inSidebar(find.text(label)).first).dy;
+    expect(top('Open Project'), greaterThan(top('New Chat')));
 
     workspace.addSshHost('box');
     workspace.sidebarHost = 'box';
     await tester.pump();
-    expect(inSidebar(find.text('Open Project')), findsNothing);
+    expect(inSidebar(find.text('Open Project')), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a folder opened on a host: the sidebar lists that host, and '

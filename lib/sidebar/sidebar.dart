@@ -1324,6 +1324,18 @@ class _SidebarState extends State<Sidebar>
                 },
               ),
             ),
+            if (switch (_workspace.sidebarHost) {
+                  final host? when widget.onOpenFolderOn != null =>
+                    () => widget.onOpenFolderOn!(host),
+                  null => widget.onOpenFolder,
+                  _ => null,
+                }
+                case final open?)
+              _NavRow(
+                icon: Codicons.folderOpened,
+                label: context.l10n.sidebarOpenProject,
+                onTap: open,
+              ),
             if (widget.onSearch case final search?)
               _NavRow(
                 icon: Codicons.search,
@@ -1437,21 +1449,10 @@ class _SidebarState extends State<Sidebar>
         children: [
           GiveWay.fill(
             minWidth: 44,
-            _workspace.sshHosts.isEmpty
-                ? Text(
-                    context.l10n.sidebarAgents,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppColors.textFaint,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  )
-                : Align(
-                    alignment: Alignment.centerLeft,
-                    child: _buildHostSwitcher(),
-                  ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: _buildHostSwitcher(),
+            ),
           ),
           GiveWay(
             SidebarAttentionButton(
@@ -1596,7 +1597,7 @@ class _SidebarState extends State<Sidebar>
     );
   }
 
-  /// The heading once there are SSH hosts: where the sidebar lists (this
+  /// The heading, with or without SSH hosts: where the sidebar lists (this
   /// machine, or a host, its connection's dot after it), and a menu to
   /// switch, add a host, or open a folder there, reconnect, disconnect or
   /// remove it. A dot over the icon while agents elsewhere need the user.
