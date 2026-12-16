@@ -14,12 +14,15 @@ Future<String?> deliverScheduledTask(
   final bound = SessionTools.threadOf(workspace, task.session);
   if (bound == null) return null;
   final thread = task.newChat ? workspace.startAgent(bound.project) : bound;
-  if (task.newChat && task.name.isNotEmpty) workspace.rename(thread, task.name);
   final session = thread.session;
-  for (var i = 0; i < 50 && session.loadingHistory; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+  // A later tick retries after restore. Never send into a partially loaded
+  // conversation, or wait here while the user may pause or retarget the task.
+  if (session.loadingHistory ||
+      thread.status == ThreadStatus.needsInput ||
+      !session.canSend) {
+    return null;
   }
-  if (thread.status == ThreadStatus.needsInput || !session.canSend) return null;
+  if (task.newChat && task.name.isNotEmpty) workspace.rename(thread, task.name);
   final sent = session.send(
     ComposerMessage(
       // Claude Code's shows as a card under [from] (AgentMessageCard).

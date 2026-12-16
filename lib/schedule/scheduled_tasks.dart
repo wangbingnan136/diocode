@@ -256,6 +256,9 @@ class ScheduledTasks extends ChangeNotifier {
   Future<void> tick() async {
     final now = _clock();
     for (final task in _tasks) {
+      // A previous delivery may have yielded to an edit, pause, or another
+      // tick. Only run the exact revision whose due time we are checking.
+      if (!identical(byId(task.id), task)) continue;
       if (task.next case final next? when !now.isBefore(next)) {
         await run(task.id);
       }
@@ -269,9 +272,9 @@ class ScheduledTasks extends ChangeNotifier {
     try {
       final session = await deliver(task);
       if (session == null) return false;
-      // Removed or edited meanwhile: what is kept now gets the run.
-      if (byId(id) case final kept?) {
-        save(kept.copyWith(session: session, lastRun: _clock()));
+      // An edit can change the destination while a delivery is in flight.
+      if (identical(byId(id), task)) {
+        save(task.copyWith(session: session, lastRun: _clock()));
       }
       return true;
     } on Object catch (error) {

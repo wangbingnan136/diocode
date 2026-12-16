@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:baocode/schedule/scheduled_tasks.dart';
 import 'package:baocode/workspace/preference_store.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -126,6 +128,47 @@ void main() {
       final reloaded = make(store);
       await reloaded.load();
       expect(reloaded.byId('t')!.lastRun, now);
+    });
+
+    test(
+      'a paused task is skipped while a previous delivery is pending',
+      () async {
+        final first = Completer<String?>();
+        final tasks =
+            ScheduledTasks(
+                store: MemoryPreferenceStore(),
+                clock: () => now,
+                deliver: (task) async {
+                  delivered.add(task.id);
+                  return task.id == 't' ? first.future : 's1';
+                },
+              )
+              ..save(_task())
+              ..save(
+                ScheduledTask.fromJson({..._task().toJson(), 'id': 'second'})!,
+              );
+        final tick = tasks.tick();
+        tasks.setEnabled('second', false);
+        first.complete('s2');
+        await tick;
+        expect(delivered, ['t']);
+        expect(tasks.byId('second')!.lastRun, isNull);
+      },
+    );
+
+    test('a completed run cannot undo a newer conversation binding', () async {
+      final tasks = make(MemoryPreferenceStore())..save(_task());
+      final tick = tasks.tick();
+      final edited = _task().copyWith(session: 'other', since: now);
+      tasks.save(edited);
+      await tick;
+      expect(tasks.byId('t'), same(edited));
+    });
+
+    test('overlapping ticks cannot deliver the same task twice', () async {
+      final tasks = make(MemoryPreferenceStore())..save(_task());
+      await Future.wait([tasks.tick(), tasks.tick()]);
+      expect(delivered, ['t']);
     });
 
     test('tries again while its conversation cannot take it', () async {

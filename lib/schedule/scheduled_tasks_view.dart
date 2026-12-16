@@ -380,16 +380,17 @@ class _TaskEditorState extends State<_TaskEditor> {
     null =>
       _threads.contains(widget.workspace.current)
           ? widget.workspace.current
-          : _threads.firstOrNull,
+          : null,
   };
 
   /// The conversations it can run in: the latest first.
   late final List<AgentThread> _threads = () {
     final threads = [
       for (final t in widget.workspace.threads)
-        if (t.id != null || t.isOpen) t,
+        // A new thread's temporary id is lost on restart.
+        if (t.id != null) t,
     ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    return threads.take(40).toList();
+    return threads;
   }();
 
   @override
@@ -434,7 +435,7 @@ class _TaskEditorState extends State<_TaskEditor> {
   ScheduledTask? get _task {
     final prompt = _prompt.text.trim();
     final thread = _thread;
-    if (prompt.isEmpty || thread == null) return null;
+    if (prompt.isEmpty || thread == null || thread.id == null) return null;
     var every = 1, hour = 9, minute = 0;
     switch (_repeat) {
       case TaskRepeat.minutes:
@@ -647,7 +648,9 @@ class _TaskEditorState extends State<_TaskEditor> {
                           )
                         : SettingsDropdown(
                             current: thread == null
-                                ? l10n.scheduleConversationGone
+                                ? (_old == null
+                                      ? l10n.paletteHintSelect
+                                      : l10n.scheduleConversationGone)
                                 : _threadName(thread),
                             semanticLabel: l10n.scheduleRunsIn,
                             width: 320,
