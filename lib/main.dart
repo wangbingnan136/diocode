@@ -1192,7 +1192,7 @@ class _BaoCodeAppState extends State<BaoCodeApp>
   /// it shows built anew as its folder changes.
   Widget _app(AppWindow window) => _withoutSemantics(
     MaterialApp(
-      title: 'BaoCode',
+      title: 'DioCode',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       themeAnimationDuration: Duration.zero,

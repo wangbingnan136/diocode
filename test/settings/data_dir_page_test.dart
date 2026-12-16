@@ -85,7 +85,7 @@ void main() {
     final (:revealed, quits: _) = await pumpPage(tester, _FakeService());
     expect(find.text('/data/baocode'), findsOneWidget);
     expect(
-      find.text('Set in /home/me/.baocode/config-dir.json.'),
+      find.text('Set in /home/me/.diocode/config-dir.json.'),
       findsOneWidget,
     );
     await tester.tap(find.text('Reveal in Finder'));

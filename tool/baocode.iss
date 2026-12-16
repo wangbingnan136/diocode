@@ -1,11 +1,11 @@
-; The Windows installer for BaoCode, compiled by tool/build_windows.dart.
+; The Windows installer for DioCode, compiled by tool/build_windows.dart.
 ;
 ; It is compiled with three /D defines, all required:
 ;   BundleDir  the Release bundle to pack (the folder holding baocode.exe)
 ;   AppVersion the version pubspec.yaml carries, as it writes it (1.0.0+1)
 ;   OutDir     where to write the installer (build/installers)
 ;
-; Output: BaoCode-<version>-setup.exe (-setup-arm64.exe for Arm)
+; Output: DioCode-<version>-setup.exe (-setup-arm64.exe for Arm)
 
 #ifndef BundleDir
   #error BundleDir is not defined: pass /DBundleDir=<release bundle folder>
@@ -47,16 +47,16 @@
 ; Base of the identity Windows uses for the installed app. It must not change
 ; between versions, or an upgrade installs beside the old one instead of over
 ; it.
-AppId={{6fdd732b-95c6-4c37-af6f-ff574358deb5}
-AppName=BaoCode
+AppId={{ea4db30e-c3a4-4147-b5c8-e981a6075823}
+AppName=DioCode
 AppVersion={#VersionNumber}
-AppPublisher=BaoCode
-AppVerName=BaoCode {#VersionNumber}
-DefaultDirName={autopf}\BaoCode
-DefaultGroupName=BaoCode
-UninstallDisplayName=BaoCode
+AppPublisher=DioCode
+AppVerName=DioCode {#VersionNumber}
+DefaultDirName={autopf}\DioCode
+DefaultGroupName=DioCode
+UninstallDisplayName=DioCode
 UninstallDisplayIcon={app}\baocode.exe
-OutputBaseFilename=BaoCode-{#VersionNumber}-setup{#ArchSuffix}{#Edition}
+OutputBaseFilename=DioCode-{#VersionNumber}-setup{#ArchSuffix}{#Edition}
 OutputDir={#OutDir}
 ; What Explorer shows for the installer itself. Windows wants four numbers,
 ; where pubspec's version has three.
@@ -89,7 +89,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ; until the app is opened again some other way (#1169).
 RedirectionGuard=no
 DisableProgramGroupPage=yes
-; A running BaoCode is asked to close (it quits on WM_ENDSESSION, see
+; A running DioCode is asked to close (it quits on WM_ENDSESSION, see
 ; windows/runner/flutter_window.cpp), and ended if it does not: a version
 ; from before that, or one stuck, would otherwise hold Setup at "Closing
 ; applications..." for good.
@@ -103,12 +103,13 @@ SetupLogging=yes
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
+Name: "browserhost"; Description: "Use DioCode for the BaoCode browser extension"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; \
   GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "addtopath"; Description: "Add BaoCode to the PATH"; \
+Name: "addtopath"; Description: "Add DioCode to the PATH"; \
   GroupDescription: "Other:"; Flags: unchecked
 Name: "contextmenu"; \
-  Description: "Add ""Open with BaoCode"" and ""Open with Fast Ide"" to Explorer's context menu"; \
+  Description: "Add ""Open with DioCode"" and ""Open with Fast Ide"" to Explorer's context menu"; \
   GroupDescription: "Other:"
 
 [Files]
@@ -133,9 +134,9 @@ Type: files; Name: "{app}\baocode-browser-host.exe.*.old"
 Type: files; Name: "{app}\baocode-browser-host.exe.*.old"
 
 [Icons]
-Name: "{group}\BaoCode"; Filename: "{app}\baocode.exe"
-Name: "{group}\{cm:UninstallProgram,BaoCode}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\BaoCode"; Filename: "{app}\baocode.exe"; Tasks: desktopicon; Check: NeedsDesktopIcon
+Name: "{group}\DioCode"; Filename: "{app}\baocode.exe"
+Name: "{group}\{cm:UninstallProgram,DioCode}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\DioCode"; Filename: "{app}\baocode.exe"; Tasks: desktopicon; Check: NeedsDesktopIcon
 
 [Registry]
 ; Only when asked for. Which hive follows the install mode: a per-machine
@@ -158,130 +159,115 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\Windows Error Reporting\RuntimeE
   Flags: uninsdeletevalue; Check: not IsAdminInstallMode
 
 ; Explorer's context menu, on a file, a folder and a folder's background,
-; each in a new window: Open with BaoCode, a new agent in a narrow window of
+; each in a new window: Open with DioCode, a new agent in a narrow window of
 ; its own (a file in its composer; see AppWindows.openAgent), and Open with
 ; Fast Ide, as `code -n` opens it (the path its own working folder: it is
 ; absolute). HKA is the install mode's hive (HKLM per machine, HKCU per
 ; user). Windows 11 lists them under "Show more options". Unticked on a
 ; reinstall, they go. Settings → General writes the same keys under HKCU
 ; (lib/platform/context_menu_io.dart), for the user alone.
-Root: HKA; Subkey: "Software\Classes\*\shell\BaoCode"; ValueType: string; \
-  ValueName: ""; ValueData: "{code:MenuLabel|BaoCode}"; Tasks: contextmenu; \
+Root: HKA; Subkey: "Software\Classes\*\shell\DioCode"; ValueType: string; \
+  ValueName: ""; ValueData: "{code:MenuLabel|DioCode}"; Tasks: contextmenu; \
   Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\*\shell\BaoCode"; ValueType: string; \
+Root: HKA; Subkey: "Software\Classes\*\shell\DioCode"; ValueType: string; \
   ValueName: "Icon"; ValueData: """{app}\baocode.exe"""; Tasks: contextmenu
-Root: HKA; Subkey: "Software\Classes\*\shell\BaoCode\command"; \
+Root: HKA; Subkey: "Software\Classes\*\shell\DioCode\command"; \
   ValueType: string; ValueName: ""; \
   ValueData: """{app}\baocode.exe"" --baocode-agent ""%1"""; Tasks: contextmenu
-Root: HKA; Subkey: "Software\Classes\Directory\shell\BaoCode"; \
-  ValueType: string; ValueName: ""; ValueData: "{code:MenuLabel|BaoCode}"; \
+Root: HKA; Subkey: "Software\Classes\Directory\shell\DioCode"; \
+  ValueType: string; ValueName: ""; ValueData: "{code:MenuLabel|DioCode}"; \
   Tasks: contextmenu; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\Directory\shell\BaoCode"; \
+Root: HKA; Subkey: "Software\Classes\Directory\shell\DioCode"; \
   ValueType: string; ValueName: "Icon"; ValueData: """{app}\baocode.exe"""; \
   Tasks: contextmenu
-Root: HKA; Subkey: "Software\Classes\Directory\shell\BaoCode\command"; \
+Root: HKA; Subkey: "Software\Classes\Directory\shell\DioCode\command"; \
   ValueType: string; ValueName: ""; \
   ValueData: """{app}\baocode.exe"" --baocode-agent ""%V"""; Tasks: contextmenu
-Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\BaoCode"; \
-  ValueType: string; ValueName: ""; ValueData: "{code:MenuLabel|BaoCode}"; \
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\DioCode"; \
+  ValueType: string; ValueName: ""; ValueData: "{code:MenuLabel|DioCode}"; \
   Tasks: contextmenu; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\BaoCode"; \
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\DioCode"; \
   ValueType: string; ValueName: "Icon"; ValueData: """{app}\baocode.exe"""; \
   Tasks: contextmenu
-Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\BaoCode\command"; \
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\DioCode\command"; \
   ValueType: string; ValueName: ""; \
   ValueData: """{app}\baocode.exe"" --baocode-agent ""%V"""; Tasks: contextmenu
-Root: HKA; Subkey: "Software\Classes\*\shell\BaoCodeFastIde"; \
+Root: HKA; Subkey: "Software\Classes\*\shell\DioCodeFastIde"; \
   ValueType: string; ValueName: ""; ValueData: "{code:MenuLabel|Fast Ide}"; \
   Tasks: contextmenu; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\*\shell\BaoCodeFastIde"; \
+Root: HKA; Subkey: "Software\Classes\*\shell\DioCodeFastIde"; \
   ValueType: string; ValueName: "Icon"; ValueData: """{app}\baocode.exe"""; \
   Tasks: contextmenu
-Root: HKA; Subkey: "Software\Classes\*\shell\BaoCodeFastIde\command"; \
+Root: HKA; Subkey: "Software\Classes\*\shell\DioCodeFastIde\command"; \
   ValueType: string; ValueName: ""; \
   ValueData: """{app}\baocode.exe"" --baocode-cli ""%1"" -n ""%1"""; \
   Tasks: contextmenu
-Root: HKA; Subkey: "Software\Classes\Directory\shell\BaoCodeFastIde"; \
+Root: HKA; Subkey: "Software\Classes\Directory\shell\DioCodeFastIde"; \
   ValueType: string; ValueName: ""; ValueData: "{code:MenuLabel|Fast Ide}"; \
   Tasks: contextmenu; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\Directory\shell\BaoCodeFastIde"; \
+Root: HKA; Subkey: "Software\Classes\Directory\shell\DioCodeFastIde"; \
   ValueType: string; ValueName: "Icon"; ValueData: """{app}\baocode.exe"""; \
   Tasks: contextmenu
-Root: HKA; Subkey: "Software\Classes\Directory\shell\BaoCodeFastIde\command"; \
+Root: HKA; Subkey: "Software\Classes\Directory\shell\DioCodeFastIde\command"; \
   ValueType: string; ValueName: ""; \
   ValueData: """{app}\baocode.exe"" --baocode-cli ""%V"" -n ""%V"""; \
   Tasks: contextmenu
-Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\BaoCodeFastIde"; \
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\DioCodeFastIde"; \
   ValueType: string; ValueName: ""; ValueData: "{code:MenuLabel|Fast Ide}"; \
   Tasks: contextmenu; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\BaoCodeFastIde"; \
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\DioCodeFastIde"; \
   ValueType: string; ValueName: "Icon"; ValueData: """{app}\baocode.exe"""; \
   Tasks: contextmenu
-Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\BaoCodeFastIde\command"; \
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\DioCodeFastIde\command"; \
   ValueType: string; ValueName: ""; \
   ValueData: """{app}\baocode.exe"" --baocode-cli ""%V"" -n ""%V"""; \
   Tasks: contextmenu
-; The baocode: URL scheme, always: a site's one-click import of an upstream
-; (baocode.dev/import opens baocode://provider/import?…; see
-; docs/upstream-import.md), the channel build's setup (baocode.dev/activate
-; opens baocode://activate?…), and a file to open in the IDE at a line, as
-; VS Code's vscode://file/… (baocode://file/C:/…:12:5, see FileLink in
-; lib/window/code_args.dart). The link comes after --baocode-link, which the
-; runner hands Flutter as a request (windows/runner/open_requests.cpp).
-Root: HKA; Subkey: "Software\Classes\baocode"; ValueType: string; \
-  ValueName: ""; ValueData: "URL:BaoCode"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\baocode"; ValueType: string; \
-  ValueName: "URL Protocol"; ValueData: ""
-Root: HKA; Subkey: "Software\Classes\baocode\DefaultIcon"; ValueType: string; \
-  ValueName: ""; ValueData: """{app}\baocode.exe"",0"
-Root: HKA; Subkey: "Software\Classes\baocode\shell\open\command"; \
-  ValueType: string; ValueName: ""; \
-  ValueData: """{app}\baocode.exe"" --baocode-link ""%1"""
-; The browsers' native messaging host for BaoCode's extension, always
+
+; The browsers' native messaging host for BaoCode's extension, on request
 ; (windows/BrowserBridge): a browser finds dev.baocode.browser.json, beside
 ; baocode.exe, by its key, and the manifest names the host beside it.
 ; Chrome's key is also the one Brave, Vivaldi and other Chromium browsers
 ; read; Edge and Chromium read their own. The keys above go at uninstall
 ; too when nothing else is left in them (the browser is not installed).
-Root: HKA; Subkey: "Software\Google"; ValueType: none; \
+Root: HKA; Tasks: browserhost; Subkey: "Software\Google"; ValueType: none; \
   Flags: uninsdeletekeyifempty
-Root: HKA; Subkey: "Software\Google\Chrome"; ValueType: none; \
+Root: HKA; Tasks: browserhost; Subkey: "Software\Google\Chrome"; ValueType: none; \
   Flags: uninsdeletekeyifempty
-Root: HKA; Subkey: "Software\Google\Chrome\NativeMessagingHosts"; \
+Root: HKA; Tasks: browserhost; Subkey: "Software\Google\Chrome\NativeMessagingHosts"; \
   ValueType: none; Flags: uninsdeletekeyifempty
-Root: HKA; Subkey: "Software\Google\Chrome\NativeMessagingHosts\dev.baocode.browser"; \
+Root: HKA; Tasks: browserhost; Subkey: "Software\Google\Chrome\NativeMessagingHosts\dev.baocode.browser"; \
   ValueType: string; ValueName: ""; \
   ValueData: "{app}\dev.baocode.browser.json"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Microsoft\Edge"; ValueType: none; \
+Root: HKA; Tasks: browserhost; Subkey: "Software\Microsoft\Edge"; ValueType: none; \
   Flags: uninsdeletekeyifempty
-Root: HKA; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts"; \
+Root: HKA; Tasks: browserhost; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts"; \
   ValueType: none; Flags: uninsdeletekeyifempty
-Root: HKA; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\dev.baocode.browser"; \
+Root: HKA; Tasks: browserhost; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\dev.baocode.browser"; \
   ValueType: string; ValueName: ""; \
   ValueData: "{app}\dev.baocode.browser.json"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Chromium"; ValueType: none; \
+Root: HKA; Tasks: browserhost; Subkey: "Software\Chromium"; ValueType: none; \
   Flags: uninsdeletekeyifempty
-Root: HKA; Subkey: "Software\Chromium\NativeMessagingHosts"; \
+Root: HKA; Tasks: browserhost; Subkey: "Software\Chromium\NativeMessagingHosts"; \
   ValueType: none; Flags: uninsdeletekeyifempty
-Root: HKA; Subkey: "Software\Chromium\NativeMessagingHosts\dev.baocode.browser"; \
+Root: HKA; Tasks: browserhost; Subkey: "Software\Chromium\NativeMessagingHosts\dev.baocode.browser"; \
   ValueType: string; ValueName: ""; \
   ValueData: "{app}\dev.baocode.browser.json"; Flags: uninsdeletekey
 ; Unticked: what an earlier install added goes.
-Root: HKA; Subkey: "Software\Classes\*\shell\BaoCode"; ValueType: none; \
+Root: HKA; Subkey: "Software\Classes\*\shell\DioCode"; ValueType: none; \
   Tasks: not contextmenu; Flags: deletekey
-Root: HKA; Subkey: "Software\Classes\Directory\shell\BaoCode"; ValueType: none; \
+Root: HKA; Subkey: "Software\Classes\Directory\shell\DioCode"; ValueType: none; \
   Tasks: not contextmenu; Flags: deletekey
-Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\BaoCode"; \
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\DioCode"; \
   ValueType: none; Tasks: not contextmenu; Flags: deletekey
-Root: HKA; Subkey: "Software\Classes\*\shell\BaoCodeFastIde"; ValueType: none; \
+Root: HKA; Subkey: "Software\Classes\*\shell\DioCodeFastIde"; ValueType: none; \
   Tasks: not contextmenu; Flags: deletekey
-Root: HKA; Subkey: "Software\Classes\Directory\shell\BaoCodeFastIde"; \
+Root: HKA; Subkey: "Software\Classes\Directory\shell\DioCodeFastIde"; \
   ValueType: none; Tasks: not contextmenu; Flags: deletekey
-Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\BaoCodeFastIde"; \
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\DioCodeFastIde"; \
   ValueType: none; Tasks: not contextmenu; Flags: deletekey
 
 [Run]
-Filename: "{app}\baocode.exe"; Description: "{cm:LaunchProgram,BaoCode}"; \
+Filename: "{app}\baocode.exe"; Description: "{cm:LaunchProgram,DioCode}"; \
   Flags: nowait postinstall skipifsilent
 ; An update the app ran (lib/update/installer_io.dart) is silent, which
 ; skips the entry above: /RELAUNCH opens the app again once it is in place,
@@ -395,7 +381,7 @@ begin
     end;
 end;
 
-// Whether to create {autodesktop}\BaoCode.lnk. Inno Setup deletes and recreates
+// Whether to create {autodesktop}\DioCode.lnk. Inno Setup deletes and recreates
 // an [Icons] entry even when the shortcut already points to the same app, which
 // makes Windows and desktop organizers (such as Tencent DeskGo or Fences) drop
 // its position or group. Skip it on silent in-app updates (/RELAUNCH), and on
@@ -410,7 +396,7 @@ begin
     Result := False;
     Exit;
   end;
-  if not FileExists(ExpandConstant('{autodesktop}\BaoCode.lnk')) then
+  if not FileExists(ExpandConstant('{autodesktop}\DioCode.lnk')) then
   begin
     Result := True;
     Exit;
@@ -421,7 +407,7 @@ begin
     RootKey := HKEY_CURRENT_USER;
   if not RegQueryStringValue(RootKey,
     'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
-    '{6fdd732b-95c6-4c37-af6f-ff574358deb5}_is1',
+    '{ea4db30e-c3a4-4147-b5c8-e981a6075823}_is1',
     'Inno Setup: App Path', PrevDir) then
   begin
     Result := True;
@@ -431,7 +417,7 @@ begin
     RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) <> 0;
 end;
 
-// The context menu's labels (see [Registry]): "Open with BaoCode", in
+// The context menu's labels (see [Registry]): "Open with DioCode", in
 // Chinese where Windows is. Written as code points, so the script's encoding
 // does not matter.
 function MenuLabel(Param: String): String;

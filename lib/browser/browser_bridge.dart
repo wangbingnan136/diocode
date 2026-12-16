@@ -504,14 +504,26 @@ class BrowserBridge extends ChangeNotifier {
       if (!Directory(folder).existsSync()) continue;
       final file = _hostManifest(folder);
       try {
-        if (file.existsSync() && file.readAsStringSync() == manifest) {
-          continue;
+        // DioCode shares the extension protocol. Leave an existing host
+        // installed by another app alone.
+        if (file.existsSync()) {
+          final existing = file.readAsStringSync();
+          if (existing == manifest || !_ourHost(existing)) continue;
         }
         file.parent.createSync(recursive: true);
         file.writeAsStringSync(manifest);
       } on FileSystemException catch (error) {
         debugPrint('browser bridge: $error');
       }
+    }
+  }
+
+  static bool _ourHost(String contents) {
+    try {
+      final decoded = jsonDecode(contents);
+      return decoded is Map && decoded['path'] == hostExecutable;
+    } on FormatException {
+      return false;
     }
   }
 
@@ -523,7 +535,9 @@ class BrowserBridge extends ChangeNotifier {
     for (final folder in _hostFolders(home)) {
       try {
         final file = _hostManifest(folder);
-        if (file.existsSync()) file.deleteSync();
+        if (file.existsSync() && _ourHost(file.readAsStringSync())) {
+          file.deleteSync();
+        }
       } on FileSystemException catch (error) {
         debugPrint('browser bridge: $error');
       }

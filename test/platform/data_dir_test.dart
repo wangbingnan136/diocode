@@ -8,7 +8,7 @@ import 'package:baocode/platform/data_dir.dart';
 import 'package:path/path.dart' as p;
 
 /// Where the data folder is found: `BAOCODE_DATA_DIR`, else the pointer in
-/// `~/.baocode`, else the platform's place. Every home is a temporary one.
+/// `~/.diocode`, else the platform's place. Every home is a temporary one.
 void main() {
   late Directory home;
   late Map<String, String> environment;
@@ -26,7 +26,7 @@ void main() {
   });
 
   File pointer() =>
-      File(p.join(home.path, '.baocode', 'config-dir.json'))
+      File(p.join(home.path, '.diocode', 'config-dir.json'))
         ..parent.createSync(recursive: true);
 
   Directory folder(String name) =>
@@ -40,6 +40,7 @@ void main() {
     expect(resolution.ok, isTrue);
     expect(resolution.source, DataDirectorySource.defaultLocation);
     expect(resolution.path, DataDirectory.defaultPath(environment));
+    expect(p.basename(resolution.path), 'diocode');
     expect(
       resolution.path,
       startsWith(home.path),
@@ -47,7 +48,7 @@ void main() {
     );
     expect(
       resolution.pointerFile,
-      p.join(home.path, '.baocode', 'config-dir.json'),
+      p.join(home.path, '.diocode', 'config-dir.json'),
     );
   });
 

@@ -1,4 +1,12 @@
-# BaoCode
+# DioCode
+
+DioCode 基于 [BaoCode](https://github.com/baocode-dev/baocode) 开发，增加了定时任务、侧栏收件箱和自定义对话分组。
+
+[下载 DioCode](https://github.com/wangbingnan136/diocode/releases/latest) · [版本说明](release-notes/diocode/0.1.0.zh.md)
+
+## BaoCode 原项目说明
+
+下方的链接和截图来自上游项目。
 
 
 [English](README.md) · **简体中文** · [日本語](README_JA.md) · [Français](README_FR.md) · [Español](README_ES.md)

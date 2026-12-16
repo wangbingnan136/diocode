@@ -17,7 +17,7 @@ namespace {
 constexpr wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
 // The property MarkOpenRequestWindow puts on the window.
-constexpr wchar_t kOpenRequestProperty[] = L"BaoCode.OpenRequests";
+constexpr wchar_t kOpenRequestProperty[] = L"DioCode.OpenRequests";
 
 // How long a second copy of the app waits for the first's window while that
 // is still starting, and how often it looks.
@@ -191,7 +191,7 @@ std::vector<std::string> OpenPathsFromCommandLine() {
     ::LocalFree(arguments);
     return paths;
   }
-  // From Open with BaoCode, its flag first: the paths, as below, go to an
+  // From Open with DioCode, its flag first: the paths, as below, go to an
   // agent.
   const bool agent =
       count > 1 && Utf8FromUtf16(arguments[1]) == kAgentRequestFlag;

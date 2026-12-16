@@ -6,21 +6,15 @@ import 'package:path/path.dart' as p;
 
 import '../channel/channel_setup.dart' show ChannelSetup;
 import 'update_io.dart';
-import 'update_manifest.dart';
 import 'update_service.dart';
 import 'version.dart';
 
-/// What updates the app where it runs: the platform's download, and what
-/// installs it. Null where there are none: not macOS, Windows or Linux, or a
-/// debug build (which would replace the build folder's app), unless
-/// [manifestUrlVariable] points at a manifest to try.
+/// DioCode releases are installed from GitHub. Never use the upstream
+/// manifest by default, even in release mode.
 PlatformUpdates? platformUpdates({required String updatesDirectory}) {
-  final environment = Platform.environment;
-  final override = environment[manifestUrlVariable]?.trim() ?? '';
-  if (!kReleaseMode && override.isEmpty) return null;
-  final manifestUrl = Uri.tryParse(
-    override.isEmpty ? defaultManifestUrl : override,
-  );
+  final override = Platform.environment['DIOCODE_UPDATE_URL']?.trim() ?? '';
+  if (override.isEmpty) return null;
+  final manifestUrl = Uri.tryParse(override);
   if (manifestUrl == null) return null;
   final executable = Platform.resolvedExecutable;
   final UpdateInstaller installer;
@@ -41,7 +35,7 @@ PlatformUpdates? platformUpdates({required String updatesDirectory}) {
     installer = WindowsUpdateInstaller(
       executable: executable,
       pid: pid,
-      environment: environment,
+      environment: Platform.environment,
       updatesDirectory: updatesDirectory,
     );
   } else if (Platform.isLinux) {

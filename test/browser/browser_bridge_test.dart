@@ -31,12 +31,23 @@ void main() {
         '${BrowserBridge.hostName}.json',
       ),
     )..createSync(recursive: true);
+    manifest.writeAsStringSync(
+      jsonEncode({'path': BrowserBridge.hostExecutable}),
+    );
     addTearDown(() async {
       bridge.enabled = true;
       await bridge.stop();
       BrowserBridge.home = null;
       BrowserBridge.socketFolder = null;
     });
+  });
+
+  test('never remove another installation’s browser host', () async {
+    const other = '{"path":"/other/baocode-browser-host"}';
+    manifest.writeAsStringSync(other);
+    await bridge.installHost();
+    await bridge.removeHost();
+    expect(manifest.readAsStringSync(), other);
   });
 
   void send(Socket socket, Map<String, Object?> message) {
