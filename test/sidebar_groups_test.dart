@@ -77,6 +77,27 @@ void main() {
     expect(workspace.agentGroupOf(keptThread(workspace, 'a')), isNull);
   });
 
+  testWidgets(
+    'a pinned child appears once in Priority even when its parent is idle',
+    (tester) async {
+      final ws = await pumpKept(
+        tester,
+        KeptCatalog([kept('a', '/tmp/a', 1), kept('b', '/tmp/a', 2)]),
+      );
+      final child = keptThread(ws, 'b');
+      ws.attachChild(child, keptThread(ws, 'a'));
+      ws.setPinned(child, true);
+      ws.sidebarInbox = true;
+      await tester.pump();
+      expect(inSidebar(find.text('Priority')), findsOneWidget);
+      expect(chat('b'), findsOneWidget);
+      expect(top(tester, chat('b')), lessThan(top(tester, chat('a'))));
+      ws.sidebarInbox = false;
+      await tester.pump();
+      expect(ws.parentOf(child), keptThread(ws, 'a'));
+    },
+  );
+
   testWidgets('the bell shows the inbox: the pinned and what needs the user '
       'first, the others by day, each with its project at the end; the '
       'heading and folding as before; again, the list as it was', (

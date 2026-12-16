@@ -13,13 +13,16 @@ Future<String?> deliverScheduledTask(
 }) async {
   final bound = SessionTools.threadOf(workspace, task.session);
   if (bound == null) return null;
-  final thread = task.newChat ? workspace.startAgent(bound.project) : bound;
+  final thread = task.newChat
+      ? workspace.startAgent(bound.project, reuseEmpty: false)
+      : bound;
   final session = thread.session;
   // A later tick retries after restore. Never send into a partially loaded
   // conversation, or wait here while the user may pause or retarget the task.
   if (session.loadingHistory ||
       thread.status == ThreadStatus.needsInput ||
       !session.canSend) {
+    if (task.newChat) workspace.dropDragAgent(thread);
     return null;
   }
   if (task.newChat && task.name.isNotEmpty) workspace.rename(thread, task.name);

@@ -554,15 +554,18 @@ class _SidebarState extends State<Sidebar>
       _detachDrag(oldWidget.drag);
       _attachDrag(widget.drag);
     }
-    // Customize or the Stash shown: its row is the one picked, not the
-    // conversation picked before it.
-    if (_onPage && !(oldWidget.customizing || oldWidget.stashing)) {
+    // Opening a page moves selection away from the current conversation.
+    if (_onPage &&
+        !(oldWidget.customizing ||
+            oldWidget.stashing ||
+            oldWidget.scheduling)) {
       _listSelection.select(null);
     }
   }
 
-  /// Customize or the Stash is shown in place of the chat.
-  bool get _onPage => widget.customizing || widget.stashing;
+  /// A sidebar page is shown in place of the chat.
+  bool get _onPage =>
+      widget.customizing || widget.stashing || widget.scheduling;
 
   @override
   void dispose() {
@@ -1209,11 +1212,14 @@ class _SidebarState extends State<Sidebar>
     // Sub-conversations (/btw asides and delegated child conversations)
     // nested under their parent whenever the parent is listed with them
     // (both archived, or neither), including cross-project children.
+    // In the inbox each conversation needs its own priority and date,
+    // including a child awaiting approval underneath an idle parent.
+    final inbox = _workspace.sidebarInbox;
     final listed = threads.toSet();
     _asides = {
       for (final MapEntry(key: parent, value: asides)
           in _workspace.asidesByParent.entries)
-        if (listed.contains(parent))
+        if ((!inbox || parent.archived) && listed.contains(parent))
           parent: [
             for (final aside in asides)
               if (_workspace.listsInSidebar(aside) &&
@@ -1233,7 +1239,6 @@ class _SidebarState extends State<Sidebar>
     ]);
     // The bell's inbox: what needs the user, at work, or pinned on top (in
     // the pinned's place), as its ranking has them; the others as grouped.
-    final inbox = _workspace.sidebarInbox;
     final inList = active.toSet();
     final priority = [
       if (inbox)

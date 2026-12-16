@@ -4188,13 +4188,16 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
 
   /// A new agent in [project] for something other than the window to send
   /// to (a paired phone): listed, not shown, the window left as it is. An
-  /// untouched new agent there that does not show is reused.
-  AgentThread startAgent(Project project) {
-    for (final thread in _threads) {
-      if (thread.project == project &&
-          _isUntouched(thread) &&
-          !_hasPane(thread)) {
-        return thread;
+  /// untouched new agent there that does not show is reused unless the
+  /// caller explicitly needs a fresh conversation, e.g. a scheduled task.
+  AgentThread startAgent(Project project, {bool reuseEmpty = true}) {
+    if (reuseEmpty) {
+      for (final thread in _threads) {
+        if (thread.project == project &&
+            _isUntouched(thread) &&
+            !_hasPane(thread)) {
+          return thread;
+        }
       }
     }
     final thread = _newThread(project);
