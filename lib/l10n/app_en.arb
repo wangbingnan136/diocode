@@ -4808,7 +4808,7 @@
   "generalSettingsShellCommandUninstall": "Uninstall",
   "menuMore": "More…",
   "sidebarSearch": "Search",
-  "sidebarCustomize": "Skills",
+  "sidebarCustomize": "Customize",
   "sidebarOpenProject": "Open Project",
   "palettePlaceholder": "Search agents, conversations, files, actions…",
   "paletteFilterAll": "All",
@@ -9732,5 +9732,126 @@
   "remoteConfigManagedHint": "Connection address and credentials are managed in ~/.ssh/config.",
   "remoteWslHint": "Connects directly to this local WSL distribution without SSH credentials.",
   "remoteOpenSshConfig": "Open ~/.ssh/config",
-  "remoteDialogShortcutHint": "↑↓ Switch · ↵ Connect"
+  "remoteDialogShortcutHint": "↑↓ Switch · ↵ Connect",
+  "scheduleTitle": "Scheduled tasks",
+  "scheduleNew": "New task",
+  "scheduleEditTitle": "Edit task",
+  "scheduleOnGroup": "On",
+  "schedulePausedGroup": "Paused",
+  "scheduleEmpty": "No scheduled tasks yet. A task sends its prompt to a conversation on a schedule while BaoCode is open; a run missed while it was closed happens once it opens.",
+  "schedulePause": "Pause",
+  "scheduleResume": "Resume",
+  "scheduleRunNow": "Run now",
+  "scheduleEdit": "Edit",
+  "scheduleMore": "More actions",
+  "scheduleDeleteConfirm": "Delete the scheduled task “{name}”?",
+  "@scheduleDeleteConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleName": "Name",
+  "scheduleNameHint": "The prompt's first line if empty",
+  "schedulePromptHint": "What to send each time it runs",
+  "scheduleRepeat": "Repeat",
+  "scheduleRepeatMinutes": "Every few minutes",
+  "scheduleRepeatHourly": "Hourly",
+  "scheduleRepeatDaily": "Daily",
+  "scheduleRepeatWeekdays": "Weekdays",
+  "scheduleRepeatWeekly": "Weekly",
+  "scheduleEveryMinutesField": "Every (minutes)",
+  "scheduleEveryHoursField": "Every (hours)",
+  "scheduleAtMinute": "At minute",
+  "scheduleTime": "Time",
+  "scheduleDays": "Days",
+  "scheduleWeekdayNames": "Mon,Tue,Wed,Thu,Fri,Sat,Sun",
+  "scheduleDaySeparator": ", ",
+  "scheduleAdvanced": "Advanced",
+  "scheduleNewChat": "Start a new chat each run",
+  "scheduleRunsIn": "Runs in",
+  "scheduleNoConversations": "Start a conversation first",
+  "scheduleConversationGone": "Its conversation is gone",
+  "scheduleEveryMinutes": "{count, plural, =1{Every minute} other{Every {count} minutes}}",
+  "@scheduleEveryMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "scheduleEveryHours": "{count, plural, =1{Hourly} other{Every {count} hours}}",
+  "@scheduleEveryHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "scheduleDailyAt": "Daily at {time}",
+  "@scheduleDailyAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleWeekdaysAt": "Weekdays at {time}",
+  "@scheduleWeekdaysAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleWeeklyAt": "{days} at {time}",
+  "@scheduleWeeklyAt": {
+    "placeholders": {
+      "days": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleToday": "Today {time}",
+  "@scheduleToday": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleTomorrow": "Tomorrow {time}",
+  "@scheduleTomorrow": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleOnDate": "{month}/{day} {time}",
+  "@scheduleOnDate": {
+    "placeholders": {
+      "month": {
+        "type": "int"
+      },
+      "day": {
+        "type": "int"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleSentBy": "Scheduled task · {name}",
+  "@scheduleSentBy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

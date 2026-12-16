@@ -234,6 +234,8 @@ class Sidebar extends StatefulWidget {
     this.onStash,
     this.stashing = false,
     this.stashes,
+    this.onSchedule,
+    this.scheduling = false,
     this.drag,
     this.link,
     this.current,
@@ -333,6 +335,13 @@ class Sidebar extends StatefulWidget {
   /// The stashes each conversation carries out, on its row; none without
   /// the Stash.
   final SidebarStashes? stashes;
+
+  /// Shows the scheduled tasks in place of the chat; no Scheduled tasks
+  /// row without it.
+  final VoidCallback? onSchedule;
+
+  /// They show: the Scheduled tasks row is selected.
+  final bool scheduling;
 
   /// An agent was opened or created from here (the drawer closes).
   final VoidCallback? onOpened;
@@ -1411,9 +1420,17 @@ class _SidebarState extends State<Sidebar>
                   onTap: stash,
                 ),
               },
+            if (widget.onSchedule case final schedule?)
+              _NavRow(
+                icon: Codicons.clock,
+                label: context.l10n.scheduleTitle,
+                selected: widget.scheduling,
+                onTap: schedule,
+              ),
             if (widget.onSearch != null ||
                 widget.onCustomize != null ||
-                widget.onStash != null)
+                widget.onStash != null ||
+                widget.onSchedule != null)
               const SizedBox(height: 4),
             _buildGroupingBar(),
             Expanded(child: _buildList()),

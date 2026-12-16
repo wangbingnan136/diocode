@@ -10766,7 +10766,7 @@ abstract class AppLocalizations {
   /// No description provided for @sidebarCustomize.
   ///
   /// In en, this message translates to:
-  /// **'Skills'**
+  /// **'Customize'**
   String get sidebarCustomize;
 
   /// No description provided for @sidebarOpenProject.
@@ -25028,6 +25028,258 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'↑↓ Switch · ↵ Connect'**
   String get remoteDialogShortcutHint;
+
+  /// No description provided for @scheduleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled tasks'**
+  String get scheduleTitle;
+
+  /// No description provided for @scheduleNew.
+  ///
+  /// In en, this message translates to:
+  /// **'New task'**
+  String get scheduleNew;
+
+  /// No description provided for @scheduleEditTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit task'**
+  String get scheduleEditTitle;
+
+  /// No description provided for @scheduleOnGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'On'**
+  String get scheduleOnGroup;
+
+  /// No description provided for @schedulePausedGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Paused'**
+  String get schedulePausedGroup;
+
+  /// No description provided for @scheduleEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No scheduled tasks yet. A task sends its prompt to a conversation on a schedule while BaoCode is open; a run missed while it was closed happens once it opens.'**
+  String get scheduleEmpty;
+
+  /// No description provided for @schedulePause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause'**
+  String get schedulePause;
+
+  /// No description provided for @scheduleResume.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume'**
+  String get scheduleResume;
+
+  /// No description provided for @scheduleRunNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Run now'**
+  String get scheduleRunNow;
+
+  /// No description provided for @scheduleEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get scheduleEdit;
+
+  /// No description provided for @scheduleMore.
+  ///
+  /// In en, this message translates to:
+  /// **'More actions'**
+  String get scheduleMore;
+
+  /// No description provided for @scheduleDeleteConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete the scheduled task “{name}”?'**
+  String scheduleDeleteConfirm(String name);
+
+  /// No description provided for @scheduleName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name'**
+  String get scheduleName;
+
+  /// No description provided for @scheduleNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'The prompt\'s first line if empty'**
+  String get scheduleNameHint;
+
+  /// No description provided for @schedulePromptHint.
+  ///
+  /// In en, this message translates to:
+  /// **'What to send each time it runs'**
+  String get schedulePromptHint;
+
+  /// No description provided for @scheduleRepeat.
+  ///
+  /// In en, this message translates to:
+  /// **'Repeat'**
+  String get scheduleRepeat;
+
+  /// No description provided for @scheduleRepeatMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'Every few minutes'**
+  String get scheduleRepeatMinutes;
+
+  /// No description provided for @scheduleRepeatHourly.
+  ///
+  /// In en, this message translates to:
+  /// **'Hourly'**
+  String get scheduleRepeatHourly;
+
+  /// No description provided for @scheduleRepeatDaily.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily'**
+  String get scheduleRepeatDaily;
+
+  /// No description provided for @scheduleRepeatWeekdays.
+  ///
+  /// In en, this message translates to:
+  /// **'Weekdays'**
+  String get scheduleRepeatWeekdays;
+
+  /// No description provided for @scheduleRepeatWeekly.
+  ///
+  /// In en, this message translates to:
+  /// **'Weekly'**
+  String get scheduleRepeatWeekly;
+
+  /// No description provided for @scheduleEveryMinutesField.
+  ///
+  /// In en, this message translates to:
+  /// **'Every (minutes)'**
+  String get scheduleEveryMinutesField;
+
+  /// No description provided for @scheduleEveryHoursField.
+  ///
+  /// In en, this message translates to:
+  /// **'Every (hours)'**
+  String get scheduleEveryHoursField;
+
+  /// No description provided for @scheduleAtMinute.
+  ///
+  /// In en, this message translates to:
+  /// **'At minute'**
+  String get scheduleAtMinute;
+
+  /// No description provided for @scheduleTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Time'**
+  String get scheduleTime;
+
+  /// No description provided for @scheduleDays.
+  ///
+  /// In en, this message translates to:
+  /// **'Days'**
+  String get scheduleDays;
+
+  /// No description provided for @scheduleWeekdayNames.
+  ///
+  /// In en, this message translates to:
+  /// **'Mon,Tue,Wed,Thu,Fri,Sat,Sun'**
+  String get scheduleWeekdayNames;
+
+  /// No description provided for @scheduleDaySeparator.
+  ///
+  /// In en, this message translates to:
+  /// **', '**
+  String get scheduleDaySeparator;
+
+  /// No description provided for @scheduleAdvanced.
+  ///
+  /// In en, this message translates to:
+  /// **'Advanced'**
+  String get scheduleAdvanced;
+
+  /// No description provided for @scheduleNewChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a new chat each run'**
+  String get scheduleNewChat;
+
+  /// No description provided for @scheduleRunsIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Runs in'**
+  String get scheduleRunsIn;
+
+  /// No description provided for @scheduleNoConversations.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a conversation first'**
+  String get scheduleNoConversations;
+
+  /// No description provided for @scheduleConversationGone.
+  ///
+  /// In en, this message translates to:
+  /// **'Its conversation is gone'**
+  String get scheduleConversationGone;
+
+  /// No description provided for @scheduleEveryMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Every minute} other{Every {count} minutes}}'**
+  String scheduleEveryMinutes(int count);
+
+  /// No description provided for @scheduleEveryHours.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Hourly} other{Every {count} hours}}'**
+  String scheduleEveryHours(int count);
+
+  /// No description provided for @scheduleDailyAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Daily at {time}'**
+  String scheduleDailyAt(String time);
+
+  /// No description provided for @scheduleWeekdaysAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Weekdays at {time}'**
+  String scheduleWeekdaysAt(String time);
+
+  /// No description provided for @scheduleWeeklyAt.
+  ///
+  /// In en, this message translates to:
+  /// **'{days} at {time}'**
+  String scheduleWeeklyAt(String days, String time);
+
+  /// No description provided for @scheduleToday.
+  ///
+  /// In en, this message translates to:
+  /// **'Today {time}'**
+  String scheduleToday(String time);
+
+  /// No description provided for @scheduleTomorrow.
+  ///
+  /// In en, this message translates to:
+  /// **'Tomorrow {time}'**
+  String scheduleTomorrow(String time);
+
+  /// No description provided for @scheduleOnDate.
+  ///
+  /// In en, this message translates to:
+  /// **'{month}/{day} {time}'**
+  String scheduleOnDate(int month, int day, String time);
+
+  /// No description provided for @scheduleSentBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled task · {name}'**
+  String scheduleSentBy(String name);
 }
 
 class _AppLocalizationsDelegate
