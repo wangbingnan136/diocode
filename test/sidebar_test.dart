@@ -716,6 +716,8 @@ void main() {
   testWidgets('hovered, a row offers pin and archive in place of its time', (
     tester,
   ) async {
+    SidebarTimes.shown.value = true;
+    addTearDown(() => SidebarTimes.shown.value = false);
     final workspace = await pumpApp(tester);
     final thread = threadNamed(workspace, 'Rate limit per API key');
     Finder row() => inSidebar(find.textContaining(thread.title));
@@ -770,20 +772,20 @@ void main() {
     expect(thread.pinned, isFalse);
   });
 
-  testWidgets('with the times turned off in the settings, the rows show none', (
+  testWidgets('times stay hidden by default and follow the setting', (
     tester,
   ) async {
-    addTearDown(() => SidebarTimes.shown.value = true);
+    addTearDown(() => SidebarTimes.shown.value = false);
     await pumpApp(tester);
-    expect(inSidebar(find.text('55m')), findsOneWidget);
-
-    SidebarTimes.shown.value = false;
-    await tester.pump();
     expect(inSidebar(find.text('55m')), findsNothing);
 
     SidebarTimes.shown.value = true;
     await tester.pump();
     expect(inSidebar(find.text('55m')), findsOneWidget);
+
+    SidebarTimes.shown.value = false;
+    await tester.pump();
+    expect(inSidebar(find.text('55m')), findsNothing);
   });
 
   testWidgets('a clipped mixed-language title stays on its baseline when '
@@ -825,27 +827,50 @@ void main() {
     }
   });
 
-  testWidgets('the open chat keeps its selection outline after the list '
-      'loses focus', (tester) async {
+  testWidgets('pointer selection stays borderless while keyboard navigation '
+      'shows the focus outline', (tester) async {
     await pumpKept(
       tester,
       KeptCatalog([kept('a1', '/tmp/a', 1), kept('a2', '/tmp/a', 2)]),
     );
     final title = inSidebar(find.text('Chat a1'));
     final row = find.ancestor(of: title, matching: find.byType(IdeListRow));
+    Container rowBox(Finder target) => tester
+        .widgetList<Container>(
+          find.descendant(of: target, matching: find.byType(Container)),
+        )
+        .firstWhere((widget) => widget.decoration != null);
+
     await tester.tap(title);
     await tester.pumpAndSettle();
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pump();
     expect(tester.widget<IdeListRow>(row).focused, isFalse);
     expect(tester.widget<IdeListRow>(row).selected, isTrue);
-    final container = tester
-        .widgetList<Container>(
-          find.descendant(of: row, matching: find.byType(Container)),
-        )
-        .firstWhere((widget) => widget.decoration != null);
-    final outline = container.foregroundDecoration as BoxDecoration?;
-    expect(outline?.border, isNotNull);
+    expect(
+      (rowBox(row).decoration as BoxDecoration).color,
+      IdeListColors.activeSelection,
+    );
+    expect(
+      (rowBox(row).foregroundDecoration as BoxDecoration?)?.border,
+      isNull,
+    );
+
+    // Keyboard navigation brings the focus outline back for accessibility.
+    await tester.sendKeyDownEvent(multiSelectKey);
+    await tester.tap(inSidebar(find.text('Chat a2')));
+    await tester.sendKeyUpEvent(multiSelectKey);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pumpAndSettle();
+    final rowWidget = tester.widget<IdeListRow>(row);
+    expect(rowWidget.focused, isTrue);
+    expect(rowWidget.selected, isTrue);
+    expect(rowWidget.showFocusOutline, isTrue);
+    expect(
+      (rowBox(row).foregroundDecoration as BoxDecoration?)?.border,
+      isNotNull,
+    );
   });
 
   testWidgets('the selection follows the agent opened from elsewhere, a new '
@@ -923,8 +948,8 @@ void main() {
     expect(tester.widget<IdeListRow>(row).focused, isFalse);
     expect(decoration().color, IdeListColors.activeSelection);
     expectForeground(IdeListColors.activeSelectionForeground);
-    expect(tester.getSize(row).height, IdeListColors.rowHeight);
-    expect(decoration().borderRadius, BorderRadius.circular(Islands.rowRadius));
+    expect(tester.getSize(row).height, Sidebar.rowHeight);
+    expect(decoration().borderRadius, BorderRadius.circular(Sidebar.rowRadius));
 
     listFocus.requestFocus();
     await tester.pump();
@@ -1751,8 +1776,8 @@ void main() {
       find.byWidgetPredicate(
         (widget) =>
             widget is Icon &&
-            widget.icon == Icons.push_pin &&
-            widget.size == 11,
+            widget.icon == Icons.push_pin_outlined &&
+            widget.size == 11.5,
       ),
     );
     expect(pin, findsNothing);
@@ -2468,7 +2493,7 @@ void main() {
     final list = tester.state<ScrollableState>(
       inSidebar(find.byType(Scrollable)).last,
     );
-    list.position.jumpTo(IdeListColors.rowHeight * 90);
+    list.position.jumpTo(Sidebar.rowHeight * 90);
     await tester.pump();
     await clickChat(tester, 'Chat t100');
     await clickChat(tester, 'Chat t101', holding: multiSelectKey);
@@ -2706,7 +2731,7 @@ void main() {
     await tester.tap(inSidebar(find.text('Chat a4')));
     await tester.pump();
     expect(slideFill, findsOneWidget);
-    expect(slideOutline, findsOneWidget);
+    expect(slideOutline, findsNothing);
     expect(tester.widget<IdeListRow>(rowOf('Chat a4')).paintSelection, isFalse);
     expect(tester.getTopLeft(slideFill).dy, closeTo(topA1, 0.5));
 
@@ -2784,6 +2809,26 @@ void main() {
     expect(tester.widget<IdeListRow>(rowOf('Chat a3')).paintSelection, isTrue);
     expect(tester.widget<IdeListRow>(rowOf('Chat a4')).paintSelection, isTrue);
   });
+
+  testWidgets(
+    'project headers, thread titles, and show more share one left rail',
+    (tester) async {
+      await pumpKept(
+        tester,
+        KeptCatalog([
+          for (var i = 1; i <= 7; i++) kept('a$i', '/tmp/alpha', i),
+          kept('b1', '/tmp/beta', 10),
+        ]),
+      );
+      final projectLeft = tester.getTopLeft(inSidebar(find.text('alpha'))).dx;
+      final threadLeft = tester.getTopLeft(inSidebar(find.text('Chat a1'))).dx;
+      final moreLeft = tester
+          .getTopLeft(inSidebar(find.textContaining('Show more')))
+          .dx;
+      expect(threadLeft, closeTo(projectLeft, 0.5));
+      expect(moreLeft, closeTo(projectLeft, 0.5));
+    },
+  );
 
   testWidgets('selection slide respects reduced motion', (tester) async {
     tester.platformDispatcher.accessibilityFeaturesTestValue =

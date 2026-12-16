@@ -121,10 +121,6 @@ class _Group {
 
 const _pinnedGroup = 'pinned';
 
-/// How much further in an aside's row is than the one it was asked
-/// beside (see [Workspace.askBeside]).
-const _asideIndent = 16.0;
-
 /// The groups of the archived agents, a folder's each, while they show:
 /// their ids' start.
 const _archivedGroup = 'archived';
@@ -168,6 +164,7 @@ class _ListRow {
     this.thread,
     this.more,
     this.aside = false,
+    this.spacious = false,
     this.sectionRows,
   });
 
@@ -180,6 +177,9 @@ class _ListRow {
 
   /// Whether [thread] is an aside, under the one it was asked beside.
   final bool aside;
+
+  /// Whether a header separates itself with a larger gap from rows above it.
+  final bool spacious;
 
   /// Rows scrolled inside a height-capped project section ([_ListRowKind.scrollSection]).
   final List<_ListRow>? sectionRows;
@@ -202,6 +202,22 @@ class SidebarLink {
 /// project, date or status, pinned ones on top and archived ones tucked
 /// away at the bottom.
 class Sidebar extends StatefulWidget {
+  /// Breathing row height for conversation items (wider than IDE file trees).
+  static const rowHeight = 30.0;
+
+  /// Horizontal inset shared by headers, rows, more links, and slide pills.
+  static const rowInset = 6.0;
+
+  /// Soft capsule corner radius for sidebar rows.
+  static const rowRadius = 8.0;
+
+  /// Shared leading padding and icon slot so every section locks onto one
+  /// icon axis (22px center) and one text axis (38px left).
+  static const _rowLeadingPad = 5.0;
+  static const _iconSlotWidth = 22.0;
+  static const _iconGap = 5.0;
+  static const _textIndent = _rowLeadingPad + _iconSlotWidth + _iconGap;
+
   const Sidebar({
     super.key,
     required this.workspace,
@@ -331,9 +347,13 @@ class Sidebar extends StatefulWidget {
 class _SidebarState extends State<Sidebar>
     with IdeKeyboardList<Sidebar>, SingleTickerProviderStateMixin<Sidebar>
     implements ChatDragList {
-  static const _rowHeight = IdeListColors.rowHeight;
-  static const _headerHeight = 32.0;
-  static const _moreHeight = 24.0;
+  static const _rowHeight = Sidebar.rowHeight;
+  static const _headerBodyHeight = 28.0;
+  static const _headerTopCompact = 4.0;
+  static const _headerTopGap = 14.0;
+  static const _headerHeight = _headerBodyHeight + _headerTopCompact;
+  static const _headerSectionHeight = _headerBodyHeight + _headerTopGap;
+  static const _moreHeight = 26.0;
   static const _listBottomPadding = 12.0;
   static const _maxOtherProjectsVisible = 6;
   static const _selectionSlideMinMs = 180.0;
@@ -371,6 +391,7 @@ class _SidebarState extends State<Sidebar>
   bool _sectionPruneScheduled = false;
   double? _listViewportHeight;
   final FocusNode _listFocus = FocusNode();
+  bool _keyboardFocus = false;
   final IdeListSelection<AgentThread> _listSelection = IdeListSelection();
 
   /// Slides the single-row selection highlight between agent rows.
@@ -480,7 +501,10 @@ class _SidebarState extends State<Sidebar>
     if (!mounted) return;
     setState(() {
       // The keys taken elsewhere: the search is done.
-      if (!_listFocus.hasFocus) _speedClear();
+      if (!_listFocus.hasFocus) {
+        _keyboardFocus = false;
+        _speedClear();
+      }
     });
   }
 
@@ -636,6 +660,7 @@ class _SidebarState extends State<Sidebar>
 
   /// A plain click opens immediately; modifier clicks only change selection.
   void _handleRowTap(AgentThread thread) {
+    _keyboardFocus = false;
     _listFocus.requestFocus();
     final keyboard = HardwareKeyboard.instance;
     if (keyboard.isShiftPressed) {
@@ -666,6 +691,7 @@ class _SidebarState extends State<Sidebar>
         ];
 
   void _rowContext(AgentThread thread) {
+    _keyboardFocus = false;
     _listFocus.requestFocus();
     if (_listSelection.values.contains(thread)) return;
     setState(() => _listSelection.select(thread));
@@ -698,7 +724,10 @@ class _SidebarState extends State<Sidebar>
     final visible = _selectable;
     if (visible.isEmpty) return;
     final thread = visible[index.clamp(0, visible.length - 1)];
-    setState(() => _listSelection.select(thread));
+    setState(() {
+      _keyboardFocus = true;
+      _listSelection.select(thread);
+    });
     _revealRow(thread);
   }
 
@@ -714,12 +743,16 @@ class _SidebarState extends State<Sidebar>
     final index = listFocusedIndex;
     if (index < 0) return listFocusAt(0);
     final next = visible[(index + delta).clamp(0, visible.length - 1)];
+    _keyboardFocus = true;
     _selectRange(next);
     _revealRow(next);
   }
 
   @override
-  void listSelectAll() => setState(() => _listSelection.selectAll(_selectable));
+  void listSelectAll() => setState(() {
+    _keyboardFocus = true;
+    _listSelection.selectAll(_selectable);
+  });
 
   @override
   void listClear() => setState(() => _listSelection.select(null));
@@ -759,6 +792,7 @@ class _SidebarState extends State<Sidebar>
       canRun: (item) => commands.containsKey(item.command),
     );
     if (resolution case KeybindingFound(:final command, :final item)) {
+      if (!_keyboardFocus) setState(() => _keyboardFocus = true);
       commands[command]!(item.entry.args);
       return KeyEventResult.handled;
     }
@@ -815,7 +849,10 @@ class _SidebarState extends State<Sidebar>
       return null;
     }
     final otherProjects = math.min(projectCount - 1, _maxOtherProjectsVisible);
-    final reserved = math.min(otherProjects * _headerHeight, viewport * 0.45);
+    final reserved = math.min(
+      otherProjects * _headerHeight + (_headerTopGap - _headerTopCompact),
+      viewport * 0.45,
+    );
     final available =
         viewport - _headerHeight - _moreHeight - _listBottomPadding - reserved;
     final minHeight = math.min(
@@ -1449,10 +1486,7 @@ class _SidebarState extends State<Sidebar>
         children: [
           GiveWay.fill(
             minWidth: 44,
-            Align(
-              alignment: Alignment.centerLeft,
-              child: _buildHostSwitcher(),
-            ),
+            Align(alignment: Alignment.centerLeft, child: _buildHostSwitcher()),
           ),
           GiveWay(
             SidebarAttentionButton(
@@ -2106,14 +2140,14 @@ class _SidebarState extends State<Sidebar>
     BuildContext context, {
     required bool foreground,
   }) {
-    final radius = BorderRadius.circular(
-      Islands.on(context) ? Islands.rowRadius : 4,
-    );
+    final radius = BorderRadius.circular(Sidebar.rowRadius);
     final colors = themeColors;
-    final outline =
-        colors.get('list.focusAndSelectionOutline') ??
-        colors.get('contrastActiveBorder') ??
-        colors.get('list.focusOutline');
+    final contrast = colors.get('contrastActiveBorder');
+    final outline = _keyboardFocus && _listFocus.hasFocus
+        ? (colors.get('list.focusAndSelectionOutline') ??
+              contrast ??
+              colors.get('list.focusOutline'))
+        : contrast;
     if (foreground && outline == null) return const SizedBox.shrink();
     return Flow(
       delegate: _SelectionSlideDelegate(
@@ -2127,7 +2161,7 @@ class _SidebarState extends State<Sidebar>
                 ? const ValueKey('sidebar.selectionSlide.outline')
                 : const ValueKey('sidebar.selectionSlide.fill'),
             height: _rowHeight,
-            margin: const EdgeInsets.symmetric(horizontal: IdeListColors.inset),
+            margin: const EdgeInsets.symmetric(horizontal: Sidebar.rowInset),
             decoration: foreground
                 ? BoxDecoration(
                     borderRadius: radius,
@@ -2166,9 +2200,17 @@ class _SidebarState extends State<Sidebar>
     final rows = <_ListRow>[];
     final maxSectionHeight = _maxProjectSectionHeight(_listProjects.length);
     final activeSections = <String>{};
+    var hasRowsAbove = false;
     for (final group in groups) {
+      final spacious = hasRowsAbove;
       rows.add(
-        _ListRow(_ListRowKind.header, group, ValueKey(group.id), _headerHeight),
+        _ListRow(
+          _ListRowKind.header,
+          group,
+          ValueKey(group.id),
+          spacious ? _headerSectionHeight : _headerHeight,
+          spacious: spacious,
+        ),
       );
       if (group.pinned && group.threads.isEmpty) {
         rows.add(
@@ -2224,6 +2266,11 @@ class _SidebarState extends State<Sidebar>
           ),
         );
       }
+      hasRowsAbove =
+          groupRows.isNotEmpty ||
+          (group.pinned && group.threads.isEmpty) ||
+          shown.more > 0 ||
+          shown.less;
     }
     _activeSectionIds
       ..clear()
@@ -2403,6 +2450,7 @@ class _SidebarState extends State<Sidebar>
           child: GestureDetector(
             behavior: HitTestBehavior.translucent,
             onTap: () {
+              _keyboardFocus = false;
               _listFocus.requestFocus();
               listClear();
             },
@@ -2443,7 +2491,13 @@ class _SidebarState extends State<Sidebar>
                             _ListRowKind.header => _Slot(
                               slot: row.group.id,
                               slots: _slots,
-                              child: _buildHeader(row.group, projects),
+                              child: _buildHeader(
+                                row.group,
+                                projects,
+                                topMargin: row.spacious
+                                    ? _headerTopGap
+                                    : _headerTopCompact,
+                              ),
                             ),
                             _ListRowKind.thread => _buildRow(
                               row.thread!,
@@ -2531,11 +2585,16 @@ class _SidebarState extends State<Sidebar>
     },
   );
 
-  Widget _buildHeader(_Group group, List<Project> projects) {
+  Widget _buildHeader(
+    _Group group,
+    List<Project> projects, {
+    double topMargin = _headerTopCompact,
+  }) {
     final project = group.project;
     final collapsible = _collapsible(group);
     final header = _GroupHeader(
       group: group,
+      topMargin: topMargin,
       // Every host's together: how each remote project's host is, which
       // the heading does not say then.
       host: switch (project?.host) {
@@ -2672,6 +2731,7 @@ class _SidebarState extends State<Sidebar>
             !(_selectionSliding && identical(thread, _selectionThread)),
         focusedItem: identical(_listSelection.focused, thread),
         focused: _listFocus.hasFocus,
+        showFocusOutline: _keyboardFocus,
         menuTargets: () => _targetsFor(thread),
         onContextMenu: () => _rowContext(thread),
         onPinAll: (threads, pinned) => _workspace.setPinnedAll(threads, pinned),
@@ -2885,9 +2945,13 @@ class _SidebarState extends State<Sidebar>
     var at = projects.length;
     for (final (index, project) in projects.indexed) {
       final row = _rowIndices[ValueKey(Workspace.projectGroup(project.path))];
-      if (row != null && y < _rowOffsets[row] + _listRows[row].extent / 2) {
-        at = index;
-        break;
+      if (row != null) {
+        final bodyMid =
+            _rowOffsets[row] + _listRows[row].extent - _headerBodyHeight / 2;
+        if (y < bodyMid) {
+          at = index;
+          break;
+        }
       }
     }
     // Pinned ones stay on top: the dragged one moves among its kind.
@@ -3534,51 +3598,59 @@ class _NavRow extends StatelessWidget {
       label: label,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: IdeListRow(
-            height: IdeListColors.rowHeight,
-            selected: selected,
-            keepSelectionActive: true,
-            onTap: onTap,
-            builder: (context, hovered) {
-              final foreground = selected
-                  ? IdeListColors.activeSelectionForeground
-                  : hovered
-                  ? IdeListColors.hoverForeground
-                  : IdeListColors.foreground;
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: ExcludeSemantics(
-                  child: Row(
-                    children: [
-                      Icon(
-                        icon,
-                        size: 15,
-                        color: selected
-                            ? themeColors.get(
-                                    'list.activeSelectionIconForeground',
-                                  ) ??
-                                  foreground
-                            : AppColors.textMuted,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: foreground, fontSize: 12.5),
+        child: IdeListRow(
+          height: 28,
+          inset: Sidebar.rowInset,
+          borderRadius: Sidebar.rowRadius,
+          selected: selected,
+          keepSelectionActive: true,
+          showFocusOutline: false,
+          onTap: onTap,
+          builder: (context, hovered) {
+            final foreground = selected
+                ? IdeListColors.activeSelectionForeground
+                : hovered
+                ? IdeListColors.hoverForeground
+                : IdeListColors.foreground;
+            return Padding(
+              padding: const EdgeInsets.only(
+                left: Sidebar._rowLeadingPad,
+                right: 8,
+              ),
+              child: ExcludeSemantics(
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: Sidebar._iconSlotWidth,
+                      child: Center(
+                        child: Icon(
+                          icon,
+                          size: 15,
+                          color: selected
+                              ? themeColors.get(
+                                      'list.activeSelectionIconForeground',
+                                    ) ??
+                                    foreground
+                              : AppColors.textMuted,
                         ),
                       ),
-                      // As the side panel rail's badges, in its colors.
-                      if (badge > 0) IdeTitleBadge(badge),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: Sidebar._iconGap),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: foreground, fontSize: 13),
+                      ),
+                    ),
+                    // As the side panel rail's badges, in its colors.
+                    if (badge > 0) IdeTitleBadge(badge),
+                  ],
                 ),
-              );
-            },
-          ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -3599,6 +3671,7 @@ class _GroupHeader extends StatelessWidget {
     required this.group,
     required this.collapsed,
     required this.onToggle,
+    this.topMargin = 4.0,
     this.host,
     this.statuses = const {},
     this.light = false,
@@ -3616,6 +3689,7 @@ class _GroupHeader extends StatelessWidget {
 
   final _Group group;
   final bool collapsed;
+  final double topMargin;
 
   /// The remote project's host, where the heading does not say how it is
   /// (All): its dot after the name while it is not connected, the name
@@ -3709,32 +3783,51 @@ class _GroupHeader extends StatelessWidget {
             hovered: (active || dragged || located) && project != null,
             selected: (located || (menu?.isOpen ?? false)) && project != null,
             enabled: project != null,
-            height: 26,
-            margin: const EdgeInsets.only(top: 6),
-            padding: EdgeInsets.only(left: light ? 6 : 4, right: 2),
+            height: 28,
+            margin: EdgeInsets.fromLTRB(
+              Sidebar.rowInset,
+              topMargin,
+              Sidebar.rowInset,
+              0,
+            ),
+            padding: const EdgeInsets.only(
+              left: Sidebar._rowLeadingPad,
+              right: 4,
+            ),
+            borderRadius: BorderRadius.circular(Sidebar.rowRadius),
             fallbackDecoration: BoxDecoration(
               color: (active || dragged || located) && project != null
                   ? AppColors.hover
                   : Colors.transparent,
-              borderRadius: BorderRadius.circular(5),
+              borderRadius: BorderRadius.circular(Sidebar.rowRadius),
             ),
             child: Row(
               children: [
-                if (!light) ...[
-                  AnimatedRotation(
-                    turns: collapsed ? 0 : 0.25,
-                    duration: const Duration(milliseconds: 150),
-                    child: Icon(
-                      Icons.chevron_right_rounded,
-                      size: 15,
-                      color: hovered
-                          ? AppColors.textMuted
-                          : AppColors.textFaint,
+                if (icon case final icon?) ...[
+                  SizedBox(
+                    width: Sidebar._iconSlotWidth,
+                    child: Center(child: icon),
+                  ),
+                  const SizedBox(width: Sidebar._iconGap),
+                ] else if (!light) ...[
+                  SizedBox(
+                    width: Sidebar._iconSlotWidth,
+                    child: Center(
+                      child: AnimatedRotation(
+                        turns: collapsed ? 0 : 0.25,
+                        duration: const Duration(milliseconds: 150),
+                        child: Icon(
+                          Icons.chevron_right_rounded,
+                          size: 15,
+                          color: hovered
+                              ? AppColors.textMuted
+                              : AppColors.textFaint,
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 2),
+                  const SizedBox(width: Sidebar._iconGap),
                 ],
-                if (icon case final icon?) ...[icon, const SizedBox(width: 4)],
                 // The dot right after the name, the rest of the row after.
                 Expanded(
                   child: Row(
@@ -3772,8 +3865,8 @@ class _GroupHeader extends StatelessWidget {
                       if (pinned) ...[
                         const SizedBox(width: 4),
                         Icon(
-                          Icons.push_pin,
-                          size: 11,
+                          Icons.push_pin_outlined,
+                          size: 11.5,
                           color: AppColors.textFaint,
                         ),
                       ],
@@ -3784,6 +3877,19 @@ class _GroupHeader extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (icon != null && !light && (collapsed || active))
+                  Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: AnimatedRotation(
+                      turns: collapsed ? 0 : 0.25,
+                      duration: const Duration(milliseconds: 150),
+                      child: Icon(
+                        Icons.chevron_right_rounded,
+                        size: 13,
+                        color: AppColors.textFaint,
+                      ),
+                    ),
+                  ),
                 if (collapsed && !light && group.threads.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
@@ -3866,7 +3972,7 @@ class _GroupHeader extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        color: project != null ? AppColors.text : AppColors.textMuted,
+        color: AppColors.textMuted,
         fontSize: project != null ? 12.5 : 11.5,
         fontWeight: FontWeight.w500,
       ),
@@ -4295,11 +4401,10 @@ class _MoreRow extends StatelessWidget {
         tier: OpticalControlTier.ghost,
         scale: SpecularScale.compact,
         hovered: hovered,
-        height: 24,
-        padding: EdgeInsets.only(
-          left: 28,
-          right: ThemeSurfaceStyle.current != null ? 8 : 0,
-        ),
+        height: 26,
+        margin: const EdgeInsets.symmetric(horizontal: Sidebar.rowInset),
+        padding: const EdgeInsets.only(left: Sidebar._textIndent, right: 8),
+        borderRadius: BorderRadius.circular(Sidebar.rowRadius),
         alignment: Alignment.centerLeft,
         child: Text(
           label,
@@ -4327,6 +4432,7 @@ class _ThreadRow extends StatelessWidget {
     this.paintSelection = true,
     required this.focusedItem,
     required this.focused,
+    this.showFocusOutline = false,
     required this.drag,
     required this.showProject,
     required this.showTime,
@@ -4371,6 +4477,7 @@ class _ThreadRow extends StatelessWidget {
   final bool paintSelection;
   final bool focusedItem;
   final bool focused;
+  final bool showFocusOutline;
 
   final ChatDrag? drag;
   final bool showProject;
@@ -4509,11 +4616,14 @@ class _ThreadRow extends StatelessWidget {
       placement: (side: FloatingSide.bottom, align: FloatingAlign.end),
       builder: (context, menu) => IdeListRow(
         height: height,
+        inset: Sidebar.rowInset,
+        borderRadius: Sidebar.rowRadius,
         selected: selected,
         paintSelection: paintSelection,
         focusedItem: focusedItem,
         focused: focused,
         keepSelectionActive: true,
+        showFocusOutline: showFocusOutline,
         onTap: renaming ? null : onTap,
         onDoubleTap: renaming ? null : onRename,
         onContextMenu: (position) {
@@ -4522,19 +4632,25 @@ class _ThreadRow extends StatelessWidget {
         },
         builder: (context, hovered) {
           final active = hovered || menu.isOpen;
+          final aside = onDetach != null;
           final foreground = selected
               ? IdeListColors.activeSelectionForeground
               : hovered
               ? IdeListColors.hoverForeground
               : IdeListColors.foreground;
+          final titleColor = aside && !selected && !active
+              ? AppColors.textMuted
+              : foreground;
           return Stack(
             fit: StackFit.expand,
             children: [
               Padding(
-                // An aside under the one it was asked beside.
+                // Normal rows align their icon center (22px) and text (38px)
+                // with project headers; asides tuck cleanly beneath the parent
+                // title with a subtle branch cue.
                 padding: EdgeInsets.only(
-                  left: onDetach == null ? 8 : 8 + _asideIndent,
-                  right: 4,
+                  left: aside ? Sidebar._textIndent : Sidebar._rowLeadingPad,
+                  right: 6,
                 ),
                 // Too narrow, what is beside the title gives way (its hover
                 // tells it), before the title is cut to nothing.
@@ -4542,9 +4658,11 @@ class _ThreadRow extends StatelessWidget {
                   children: [
                     GiveWay(
                       Padding(
-                        padding: const EdgeInsets.only(right: 6),
+                        padding: EdgeInsets.only(
+                          right: aside ? 4 : Sidebar._iconGap,
+                        ),
                         child: SizedBox(
-                          width: 14,
+                          width: aside ? 16 : Sidebar._iconSlotWidth,
                           child: Center(
                             child: switch (asides) {
                               final asides? when active => _AsidesArrow(
@@ -4556,6 +4674,12 @@ class _ThreadRow extends StatelessWidget {
                                     : context.l10n.sidebarFoldAsides,
                                 onTap: asides.onToggle,
                               ),
+                              _ when aside && status == ThreadStatus.idle =>
+                                Icon(
+                                  Icons.subdirectory_arrow_right_rounded,
+                                  size: 13,
+                                  color: AppColors.textFaint,
+                                ),
                               _ => StatusIndicator(status),
                             },
                           ),
@@ -4575,7 +4699,11 @@ class _ThreadRow extends StatelessWidget {
                               content: (context) => _buildHover(context.l10n),
                               child: Align(
                                 alignment: Alignment.centerLeft,
-                                child: _buildTitle(context.l10n, foreground),
+                                child: _buildTitle(
+                                  context.l10n,
+                                  titleColor,
+                                  aside: aside,
+                                ),
                               ),
                             ),
                     ),
@@ -4655,46 +4783,56 @@ class _ThreadRow extends StatelessWidget {
     );
   }
 
-  Widget _buildTitle(AppLocalizations l10n, Color foreground) {
+  Widget _buildTitle(
+    AppLocalizations l10n,
+    Color foreground, {
+    required bool aside,
+  }) {
     final status = thread.status;
-    return Text.rich(
-      TextSpan(
-        children: [
-          TextSpan(text: thread.localizedTitle(l10n)),
-          if (showProject) ...[
-            const TextSpan(text: '  '),
-            if (projectIcon case final icon?) ...[
-              WidgetSpan(alignment: PlaceholderAlignment.middle, child: icon),
-              const TextSpan(text: ' '),
-            ],
-            TextSpan(
-              text: thread.project.name,
-              style: TextStyle(
-                color: selected ? foreground : AppColors.textFaint,
-                fontSize: 11.5,
-                fontWeight: FontWeight.normal,
-              ),
-            ),
+    final fontSize = aside ? 12.0 : 13.0;
+    final span = TextSpan(
+      children: [
+        TextSpan(text: thread.localizedTitle(l10n)),
+        if (showProject) ...[
+          const TextSpan(text: '  '),
+          if (projectIcon case final icon?) ...[
+            WidgetSpan(alignment: PlaceholderAlignment.middle, child: icon),
+            const TextSpan(text: ' '),
           ],
+          TextSpan(
+            text: thread.project.name,
+            style: TextStyle(
+              color: selected ? foreground : AppColors.textFaint,
+              fontSize: 11.5,
+              fontWeight: FontWeight.normal,
+            ),
+          ),
         ],
-      ),
+      ],
+    );
+    // Hover actions change the available width. Keep the line metrics
+    // stable when truncation changes which fallback fonts remain visible.
+    final strut = StrutStyle(
+      fontSize: fontSize,
+      height: 1.35,
+      forceStrutHeight: true,
+    );
+    final style = TextStyle(
+      color: foreground,
+      fontSize: fontSize,
+      fontWeight: status == ThreadStatus.unread
+          ? FontWeight.w600
+          : selected && !aside
+          ? FontWeight.w500
+          : FontWeight.normal,
+    );
+    return Text.rich(
+      span,
       maxLines: 1,
       softWrap: false,
-      overflow: TextOverflow.ellipsis,
-      // Hover actions change the available width. Keep the line metrics
-      // stable when truncation changes which fallback fonts remain visible.
-      strutStyle: const StrutStyle(
-        fontSize: 12.5,
-        height: 1.4,
-        forceStrutHeight: true,
-      ),
-      style: TextStyle(
-        color: foreground,
-        fontSize: 12.5,
-        fontWeight: status == ThreadStatus.unread
-            ? FontWeight.w600
-            : FontWeight.normal,
-      ),
+      overflow: TextOverflow.fade,
+      strutStyle: strut,
+      style: style,
     );
   }
 
@@ -4756,7 +4894,7 @@ class _ThreadRow extends StatelessWidget {
             ),
           ),
         ),
-      if (diff != null && !active)
+      if (showTime && diff != null && !active)
         GiveWay(
           priority: 0,
           gap(
@@ -5406,8 +5544,8 @@ class _HeaderIcon extends StatelessWidget {
           child: OpticalControlSurface(
             tier: OpticalControlTier.ghost,
             hovered: hovered,
-            width: 24,
-            height: 24,
+            width: 22,
+            height: 22,
             alignment: Alignment.center,
             borderRadius: BorderRadius.circular(5),
             fallbackDecoration: BoxDecoration(
@@ -5420,7 +5558,7 @@ class _HeaderIcon extends StatelessWidget {
               child: ProjectIconView(
                 icon: workspace.iconOf(project),
                 library: workspace.icons,
-                size: 22,
+                size: 20,
                 color: AppColors.textMuted,
                 fallback: workspace.workspaceOf(project) != null
                     ? Codicons.folderLibrary

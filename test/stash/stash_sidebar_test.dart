@@ -7,6 +7,7 @@ import 'package:baocode/models/secret_store.dart';
 import 'package:baocode/forge/forge_api.dart' show ForgeState;
 import 'package:baocode/l10n/l10n.dart';
 import 'package:baocode/sidebar/sidebar.dart';
+import 'package:baocode/sidebar/sidebar_times.dart';
 import 'package:baocode/stash/stash_controller.dart';
 import 'package:baocode/stash/stash_disk.dart';
 import 'package:baocode/stash/stash_host.dart';
@@ -219,6 +220,8 @@ void main() {
       }, touch: false);
     }
     final shown = sidebarStashes(controller, (_) {});
+    SidebarTimes.shown.value = true;
+    addTearDown(() => SidebarTimes.shown.value = false);
     var width = 400.0;
     late StateSetter resize;
     await tester.pumpWidget(
