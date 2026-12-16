@@ -128,6 +128,8 @@ import 'forge/forge_io_stub.dart'
     if (dart.library.io) 'forge/forge_io.dart'
     show IoForgeHttp;
 import 'stash/stash_controller.dart';
+import 'schedule/scheduled_delivery.dart';
+import 'schedule/scheduled_tasks.dart';
 import 'stash/stash_forge.dart';
 import 'stash/stash_disk.dart';
 import 'stash/stash_panel_view.dart';
@@ -334,6 +336,23 @@ Future<void> main(List<String> arguments) async {
   // is settings.json's `workbench.colorTheme`, the theme's colors the
   // workspace's state.
   await workspace.restored;
+  // The scheduled tasks (the sidebar's), kept beside state.json and run
+  // while the app is open, each in its conversation.
+  if (!kIsWeb) {
+    final tasks = ScheduledTasks.current = ScheduledTasks(
+      store: PreferenceStore.file(
+        p.join(DataDirectory.current.stateDir, ScheduledTasks.fileName),
+      ),
+      deliver: (task) => deliverScheduledTask(
+        workspace,
+        task,
+        from: lookupAppLocalizations(
+          locale.locale ?? AppLocale.systemLocale(),
+        ).scheduleSentBy(task.name),
+      ),
+    );
+    unawaited(tasks.start());
+  }
   // The app's windows: the chat's, and the IDE's own, one per folder,
   // where the system can open them (see lib/window/).
   final windows = AppWindows(

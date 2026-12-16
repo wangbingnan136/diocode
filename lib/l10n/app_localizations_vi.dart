@@ -15523,4 +15523,163 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get remoteDialogShortcutHint => '↑↓ Chuyển · ↵ Kết nối';
+
+  @override
+  String get scheduleTitle => 'Tác vụ định kỳ';
+
+  @override
+  String get scheduleNew => 'Tác vụ mới';
+
+  @override
+  String get scheduleEditTitle => 'Sửa tác vụ';
+
+  @override
+  String get scheduleOnGroup => 'Đang bật';
+
+  @override
+  String get schedulePausedGroup => 'Đã tạm dừng';
+
+  @override
+  String get scheduleEmpty =>
+      'Chưa có tác vụ định kỳ nào. Tác vụ gửi lời nhắc vào một cuộc trò chuyện theo lịch khi BaoCode đang mở; lần bị lỡ khi ứng dụng đóng sẽ chạy một lần khi mở lại.';
+
+  @override
+  String get schedulePause => 'Tạm dừng';
+
+  @override
+  String get scheduleResume => 'Tiếp tục';
+
+  @override
+  String get scheduleRunNow => 'Chạy ngay';
+
+  @override
+  String get scheduleEdit => 'Sửa';
+
+  @override
+  String get scheduleMore => 'Thêm thao tác';
+
+  @override
+  String scheduleDeleteConfirm(String name) {
+    return 'Xóa tác vụ định kỳ “$name”?';
+  }
+
+  @override
+  String get scheduleName => 'Tên';
+
+  @override
+  String get scheduleNameHint => 'Để trống sẽ dùng dòng đầu của lời nhắc';
+
+  @override
+  String get schedulePromptHint => 'Nội dung gửi mỗi lần chạy';
+
+  @override
+  String get scheduleRepeat => 'Lặp lại';
+
+  @override
+  String get scheduleRepeatMinutes => 'Mỗi vài phút';
+
+  @override
+  String get scheduleRepeatHourly => 'Hằng giờ';
+
+  @override
+  String get scheduleRepeatDaily => 'Hằng ngày';
+
+  @override
+  String get scheduleRepeatWeekdays => 'Ngày làm việc';
+
+  @override
+  String get scheduleRepeatWeekly => 'Hằng tuần';
+
+  @override
+  String get scheduleEveryMinutesField => 'Mỗi (phút)';
+
+  @override
+  String get scheduleEveryHoursField => 'Mỗi (giờ)';
+
+  @override
+  String get scheduleAtMinute => 'Vào phút thứ';
+
+  @override
+  String get scheduleTime => 'Thời gian';
+
+  @override
+  String get scheduleDays => 'Các ngày';
+
+  @override
+  String get scheduleWeekdayNames => 'T2,T3,T4,T5,T6,T7,CN';
+
+  @override
+  String get scheduleDaySeparator => ', ';
+
+  @override
+  String get scheduleAdvanced => 'Nâng cao';
+
+  @override
+  String get scheduleNewChat => 'Mở cuộc trò chuyện mới mỗi lần chạy';
+
+  @override
+  String get scheduleRunsIn => 'Chạy trong';
+
+  @override
+  String get scheduleNoConversations => 'Hãy bắt đầu một cuộc trò chuyện trước';
+
+  @override
+  String get scheduleConversationGone => 'Cuộc trò chuyện đã không còn';
+
+  @override
+  String scheduleEveryMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Mỗi $count phút',
+      one: 'Mỗi phút',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String scheduleEveryHours(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Mỗi $count giờ',
+      one: 'Hằng giờ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String scheduleDailyAt(String time) {
+    return 'Hằng ngày lúc $time';
+  }
+
+  @override
+  String scheduleWeekdaysAt(String time) {
+    return 'Ngày làm việc lúc $time';
+  }
+
+  @override
+  String scheduleWeeklyAt(String days, String time) {
+    return '$days lúc $time';
+  }
+
+  @override
+  String scheduleToday(String time) {
+    return 'Hôm nay $time';
+  }
+
+  @override
+  String scheduleTomorrow(String time) {
+    return 'Ngày mai $time';
+  }
+
+  @override
+  String scheduleOnDate(int month, int day, String time) {
+    return '$day/$month $time';
+  }
+
+  @override
+  String scheduleSentBy(String name) {
+    return 'Tác vụ định kỳ · $name';
+  }
 }
