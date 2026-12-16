@@ -6657,7 +6657,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sidebarSearch => 'Search';
 
   @override
-  String get sidebarCustomize => 'Skills';
+  String get sidebarCustomize => 'Customize';
 
   @override
   String get sidebarOpenProject => 'Open Project';

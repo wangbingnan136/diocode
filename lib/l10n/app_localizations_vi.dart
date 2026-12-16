@@ -6702,7 +6702,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get sidebarSearch => 'Tìm kiếm';
 
   @override
-  String get sidebarCustomize => 'Kỹ năng';
+  String get sidebarCustomize => 'Tùy chỉnh';
 
   @override
   String get sidebarOpenProject => 'Dự án mở';

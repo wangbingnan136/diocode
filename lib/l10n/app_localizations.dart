@@ -10766,7 +10766,7 @@ abstract class AppLocalizations {
   /// No description provided for @sidebarCustomize.
   ///
   /// In en, this message translates to:
-  /// **'Skills'**
+  /// **'Customize'**
   String get sidebarCustomize;
 
   /// No description provided for @sidebarOpenProject.
