@@ -1869,6 +1869,38 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sidebarByStatus => 'By status';
 
   @override
+  String get sidebarGroupingCustom => 'Group';
+
+  @override
+  String get sidebarByCustom => 'By group';
+
+  @override
+  String get sidebarUngrouped => 'Ungrouped';
+
+  @override
+  String get sidebarNewGroup => 'New Group…';
+
+  @override
+  String get sidebarGroupName => 'Group name';
+
+  @override
+  String sidebarMoveToGroup(String group) {
+    return 'Move to $group';
+  }
+
+  @override
+  String get sidebarRemoveFromGroup => 'Remove from Group';
+
+  @override
+  String get sidebarRenameGroup => 'Rename Group…';
+
+  @override
+  String get sidebarDeleteGroup => 'Delete Group';
+
+  @override
+  String get sidebarPriority => 'Priority';
+
+  @override
   String get sidebarProjectSortRecent => 'Recent activity';
 
   @override

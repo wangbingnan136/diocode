@@ -896,6 +896,23 @@
   "sidebarByProject": "By project",
   "sidebarByDate": "By date",
   "sidebarByStatus": "By status",
+  "sidebarGroupingCustom": "Group",
+  "sidebarByCustom": "By group",
+  "sidebarUngrouped": "Ungrouped",
+  "sidebarNewGroup": "New Group…",
+  "sidebarGroupName": "Group name",
+  "sidebarMoveToGroup": "Move to {group}",
+  "@sidebarMoveToGroup": {
+    "placeholders": {
+      "group": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarRemoveFromGroup": "Remove from Group",
+  "sidebarRenameGroup": "Rename Group…",
+  "sidebarDeleteGroup": "Delete Group",
+  "sidebarPriority": "Priority",
   "sidebarProjectSortRecent": "Recent activity",
   "@sidebarProjectSortRecent": {
     "description": "Sidebar menu: projects ordered by their latest agent, the most recent first."

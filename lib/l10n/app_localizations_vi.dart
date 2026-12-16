@@ -1902,6 +1902,38 @@ class AppLocalizationsVi extends AppLocalizations {
   String get sidebarByStatus => 'Theo trạng thái';
 
   @override
+  String get sidebarGroupingCustom => 'Nhóm';
+
+  @override
+  String get sidebarByCustom => 'Theo nhóm';
+
+  @override
+  String get sidebarUngrouped => 'Chưa phân nhóm';
+
+  @override
+  String get sidebarNewGroup => 'Nhóm mới…';
+
+  @override
+  String get sidebarGroupName => 'Tên nhóm';
+
+  @override
+  String sidebarMoveToGroup(String group) {
+    return 'Chuyển vào $group';
+  }
+
+  @override
+  String get sidebarRemoveFromGroup => 'Bỏ khỏi nhóm';
+
+  @override
+  String get sidebarRenameGroup => 'Đổi tên nhóm…';
+
+  @override
+  String get sidebarDeleteGroup => 'Xóa nhóm';
+
+  @override
+  String get sidebarPriority => 'Ưu tiên';
+
+  @override
   String get sidebarProjectSortRecent => 'Hoạt động gần đây';
 
   @override
