@@ -346,9 +346,8 @@ Future<void> main(List<String> arguments) async {
       deliver: (task) => deliverScheduledTask(
         workspace,
         task,
-        from: lookupAppLocalizations(
-          locale.locale ?? AppLocale.systemLocale(),
-        ).scheduleSentBy(task.name),
+        from: lookupAppLocalizations(locale.locale ?? AppLocale.systemLocale())
+            .scheduleSentBy(task.name),
       ),
     );
     unawaited(tasks.start());

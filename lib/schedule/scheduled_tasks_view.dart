@@ -103,8 +103,14 @@ class _ScheduledTasksViewState extends State<ScheduledTasksView> {
       listenable: Listenable.merge([widget.tasks, widget.workspace]),
       builder: (context, _) {
         final tasks = widget.tasks.tasks;
-        final on = [for (final t in tasks) if (t.enabled) t];
-        final paused = [for (final t in tasks) if (!t.enabled) t];
+        final on = [
+          for (final t in tasks)
+            if (t.enabled) t,
+        ];
+        final paused = [
+          for (final t in tasks)
+            if (!t.enabled) t,
+        ];
         return ListView(
           padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
           children: [
@@ -325,9 +331,11 @@ String whenLabel(AppLocalizations l10n, DateTime at, DateTime now) {
   final time = _time(at.hour, at.minute);
   // Rounded: a day across a change of clocks is 23 or 25 hours.
   final days =
-      (DateTime(at.year, at.month, at.day)
-                  .difference(DateTime(now.year, now.month, now.day))
-                  .inHours /
+      (DateTime(
+                at.year,
+                at.month,
+                at.day,
+              ).difference(DateTime(now.year, now.month, now.day)).inHours /
               24)
           .round();
   return switch (days) {
@@ -357,9 +365,7 @@ class _TaskEditorState extends State<_TaskEditor> {
   late final ScheduledTask? _old = widget.task;
   late final _name = TextEditingController(text: _old?.name ?? '');
   late final _prompt = TextEditingController(text: _old?.prompt ?? '');
-  late final _every = TextEditingController(
-    text: '${_old?.every ?? 1}',
-  );
+  late final _every = TextEditingController(text: '${_old?.every ?? 1}');
   late final _minute = TextEditingController(
     text: '${_old?.repeat == TaskRepeat.hourly ? _old!.minute : 0}',
   );
@@ -371,9 +377,10 @@ class _TaskEditorState extends State<_TaskEditor> {
   late bool _newChat = _old?.newChat ?? false;
   late AgentThread? _thread = switch (_old) {
     final old? => SessionTools.threadOf(widget.workspace, old.session),
-    null => _threads.contains(widget.workspace.current)
-        ? widget.workspace.current
-        : _threads.firstOrNull,
+    null =>
+      _threads.contains(widget.workspace.current)
+          ? widget.workspace.current
+          : _threads.firstOrNull,
   };
 
   /// The conversations it can run in: the latest first.

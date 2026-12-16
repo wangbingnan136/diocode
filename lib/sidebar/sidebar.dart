@@ -1466,10 +1466,7 @@ class _SidebarState extends State<Sidebar>
         children: [
           GiveWay.fill(
             minWidth: 44,
-            Align(
-              alignment: Alignment.centerLeft,
-              child: _buildHostSwitcher(),
-            ),
+            Align(alignment: Alignment.centerLeft, child: _buildHostSwitcher()),
           ),
           GiveWay(
             SidebarAttentionButton(

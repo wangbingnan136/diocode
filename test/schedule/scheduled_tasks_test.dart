@@ -47,10 +47,7 @@ void main() {
     });
 
     test('daily: today if still ahead, else tomorrow', () {
-      expect(
-        _task(hour: 20).nextAfter(wed1415),
-        DateTime(2026, 12, 16, 20),
-      );
+      expect(_task(hour: 20).nextAfter(wed1415), DateTime(2026, 12, 16, 20));
       expect(_task(hour: 9).nextAfter(wed1415), DateTime(2026, 12, 17, 9));
     });
 
@@ -143,8 +140,7 @@ void main() {
     });
 
     test('a paused task waits, and resumed counts from then', () async {
-      final tasks = make(MemoryPreferenceStore())
-        ..save(_task(enabled: false));
+      final tasks = make(MemoryPreferenceStore())..save(_task(enabled: false));
       await tasks.tick();
       tasks.setEnabled('t', true);
       await tasks.tick();
