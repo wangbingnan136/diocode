@@ -19,7 +19,7 @@ const sidebarAttentionRecentWindow = Duration(hours: 2);
 /// Window for idle unpinned threads to appear based on their last update time.
 const sidebarAttentionColdStartWindow = Duration(hours: 24);
 
-/// Maximum number of non-active (pinned-idle / recently completed) entries.
+/// Maximum number of unpinned, recently completed entries.
 const sidebarAttentionMaxRecent = 8;
 
 /// Recency half-life used by the attention ranking formula.
@@ -138,8 +138,8 @@ int _compareEntries(AttentionEntry a, AttentionEntry b) {
 /// - **Smooth recency decay**: `120 / (1 + ageMinutes / 30)` (30-minute
 ///   half-life).
 ///
-/// Active items (`needsInput`, `unread`, `running`) are always kept; idle
-/// candidates (pinned or recent) are capped at [sidebarAttentionMaxRecent],
+/// Active items and pins are always kept. Other idle candidates
+/// are capped at [sidebarAttentionMaxRecent],
 /// and the combined list is ordered by descending score.
 SidebarAttentionSnapshot collectSidebarAttention(
   Workspace workspace, {
@@ -218,7 +218,7 @@ SidebarAttentionSnapshot collectSidebarAttention(
             : isRecent
             ? _baseRecentIdle
             : _basePinnedIdle;
-        passive.add(
+        (pinned ? active : passive).add(
           AttentionEntry(
             thread: thread,
             bucket: pinned

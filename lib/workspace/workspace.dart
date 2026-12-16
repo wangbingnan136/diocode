@@ -170,6 +170,9 @@ class AgentThread {
   String? get id => (isOpen ? session.sessionId : null) ?? record?.id;
   String? get _id => id;
 
+  // Before the first message there is no session id to save the group under.
+  String? _pendingGroup;
+
   /// A new agent of this run that nothing was sent to, nor named.
   bool get untouched =>
       record == null &&
@@ -1632,18 +1635,17 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
 
   /// [thread]'s group, one of [agentGroups]; null when it is in none.
   String? agentGroupOf(AgentThread thread) =>
-      switch (_agentGroupOf[thread.id]) {
+      switch (thread._pendingGroup ?? _agentGroupOf[thread.id]) {
         final group? when _agentGroups.contains(group) => group,
         _ => null,
       };
 
   /// [threads] put in [group], made if it is new; out of theirs for null.
-  // shortcut: an agent with no session yet (nothing sent) stays out, upgrade
-  // as [_keepMarks] does for pins if that turns out to matter.
   void setAgentGroup(Iterable<AgentThread> threads, String? group) {
     if (group != null && !_agentGroups.contains(group)) _agentGroups.add(group);
     for (final thread in threads) {
       final id = thread.id;
+      thread._pendingGroup = id == null ? group : null;
       if (id == null) continue;
       group == null ? _agentGroupOf.remove(id) : _agentGroupOf[id] = group;
     }
@@ -1658,6 +1660,9 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     _agentGroups.contains(to)
         ? _agentGroups.removeAt(index)
         : _agentGroups[index] = to;
+    for (final thread in _threads) {
+      if (thread._pendingGroup == from) thread._pendingGroup = to;
+    }
     _agentGroupOf.updateAll((_, group) => group == from ? to : group);
     _save();
     notifyListeners();
@@ -1666,6 +1671,9 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   /// [group] gone; its agents in none.
   void removeAgentGroup(String group) {
     if (!_agentGroups.remove(group)) return;
+    for (final thread in _threads) {
+      if (thread._pendingGroup == group) thread._pendingGroup = null;
+    }
     _agentGroupOf.removeWhere((_, of) => of == group);
     _save();
     notifyListeners();
@@ -2931,7 +2939,6 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     final names = _names.length;
     _pinned.retainAll(titles.keys);
     _archived.retainAll(titles.keys);
-    _agentGroupOf.removeWhere((id, _) => !titles.containsKey(id));
     // A name the catalog lists is the CLI's now.
     _names.removeWhere((id, name) => titles[id] == null || titles[id] == name);
     // Not one in the temporary folder: listed only for being kept here
@@ -2971,6 +2978,8 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       order.retainWhere(titles.containsKey);
     }
     final ids = {...titles.keys, for (final thread in _threads) ?thread.id};
+    final memberships = _agentGroupOf.length;
+    _agentGroupOf.removeWhere((id, _) => !ids.contains(id));
     final asides = _forgetGoneAsides(ids);
     final drafts = _drafts.length;
     _drafts.removeWhere(
@@ -2987,6 +2996,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     );
     if (_pinned.length + _archived.length + _folders.length != count ||
         _names.length != names ||
+        _agentGroupOf.length != memberships ||
         asides ||
         size() != before) {
       _save();
@@ -3720,6 +3730,11 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       thread._runningSince ??= DateTime.now();
     } else {
       thread._runningSince = null;
+    }
+    if ((thread._pendingGroup, thread.id) case (final group?, final id?)) {
+      _agentGroupOf[id] = group;
+      thread._pendingGroup = null;
+      _save();
     }
     // Pinned or archived before its first message gave it an id.
     if (thread.pinned || thread.archived) _keepMarks(thread);

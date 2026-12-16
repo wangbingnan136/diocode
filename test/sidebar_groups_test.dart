@@ -8,7 +8,7 @@ import 'package:baocode/sidebar/sidebar_attention.dart'
 import 'package:baocode/workspace/preference_store.dart';
 
 import 'sidebar_test.dart'
-    show KeptCatalog, inSidebar, kept, keptThread, pumpKept;
+    show KeptCatalog, inSidebar, kept, keptThread, pumpApp, pumpKept;
 
 /// The groups the user makes (By group), and the bell's inbox.
 void main() {
@@ -16,6 +16,22 @@ void main() {
       inSidebar(find.textContaining(RegExp('^Chat $id\\b')));
   double top(WidgetTester tester, Finder finder) =>
       tester.getTopLeft(finder.first).dy;
+
+  testWidgets('groups follow a new chat before its first message', (
+    tester,
+  ) async {
+    final workspace = await pumpApp(tester);
+    await tester.tap(inSidebar(find.text('New Chat')));
+    await tester.pump();
+    final thread = workspace.selected;
+    expect(thread.id, isNull);
+    workspace.setAgentGroup([thread], 'One');
+    expect(workspace.agentGroupOf(thread), 'One');
+    workspace.renameAgentGroup('One', 'Two');
+    expect(workspace.agentGroupOf(thread), 'Two');
+    workspace.removeAgentGroup('Two');
+    expect(workspace.agentGroupOf(thread), isNull);
+  });
 
   testWidgets('by group: agents listed under the groups they are put in, '
       'the others under Ungrouped; kept between runs', (tester) async {

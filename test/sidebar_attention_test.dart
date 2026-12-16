@@ -391,6 +391,29 @@ void main() {
     },
   );
 
+  test(
+    'priority keeps every pin even above the recent history limit',
+    () async {
+      final now = DateTime.now();
+      final workspace = _makeWorkspace([
+        for (var i = 0; i <= sidebarAttentionMaxRecent; i++)
+          SessionRecord(
+            id: 'pin-$i',
+            title: 'Pin $i',
+            updatedAt: now,
+            cwd: '/tmp/app',
+          ),
+      ]).workspace;
+      await workspace.load();
+      for (var i = 0; i <= sidebarAttentionMaxRecent; i++) {
+        workspace.setPinned(_thread(workspace, 'pin-$i'), true);
+      }
+      final pins = collectSidebarAttention(workspace).entries
+          .where((e) => e.pinned);
+      expect(pins, hasLength(sidebarAttentionMaxRecent + 1));
+    },
+  );
+
   test('caps passive entries at 8 while keeping all active entries and ranks live completions above cold history', () async {
     final now = DateTime.now();
     final env = _makeWorkspace([
