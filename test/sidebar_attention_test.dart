@@ -109,11 +109,6 @@ AgentThread _thread(Workspace workspace, String id) =>
 Finder _inSidebar(Finder finder) =>
     find.descendant(of: find.byType(Sidebar), matching: finder);
 
-Finder _inPopover(Finder finder) => find.descendant(
-  of: find.byKey(sidebarAttentionPopoverKey),
-  matching: finder,
-);
-
 void main() {
   test('ranks needsInput, unread, running, pinned, and recent idle by weight and excludes archived', () async {
     final now = DateTime.now();
@@ -450,7 +445,8 @@ void main() {
   });
 
   testWidgets(
-    'popover omits section headers, shows running/pinned/attention rows, marks all read, and selects on tap',
+    'the bell shows the inbox: waiting, unread, running and pinned agents '
+    'first, the others by day; its options mark all read; a row opens',
     (tester) async {
       tester.view.physicalSize = const Size(1400, 900);
       tester.view.devicePixelRatio = 1;
@@ -483,10 +479,10 @@ void main() {
           cwd: '/tmp/local-proj',
         ),
         SessionRecord(
-          id: 'remote-approval',
-          title: 'Remote deploy',
+          id: 'local-approval',
+          title: 'Deploy approval',
           updatedAt: now.subtract(const Duration(minutes: 2)),
-          cwd: 'ssh://devbox/srv/api',
+          cwd: '/tmp/local-proj',
         ),
       ]);
       final ws = env.workspace;
@@ -494,9 +490,6 @@ void main() {
       await tester.runAsync(ws.load);
       await tester.pump();
 
-      // Switch sidebar to local host only; remote thread should still appear
-      // in the bell popover.
-      ws.sidebarHost = null;
       final localIdle = _thread(ws, 'local-idle');
       ws.select(localIdle);
       ws.setPinned(_thread(ws, 'local-pinned'), true);
@@ -504,10 +497,10 @@ void main() {
 
       (_thread(ws, 'local-running')..session);
       (_thread(ws, 'local-unread')..session);
-      (_thread(ws, 'remote-approval')..session);
+      (_thread(ws, 'local-approval')..session);
       env.kernels['local-running']!.emit((seq) => TurnStarted(seq, 'tr'));
       env.kernels['local-unread']!.emit((seq) => TurnEnded(seq, 'tu'));
-      env.kernels['remote-approval']!.emit(
+      env.kernels['local-approval']!.emit(
         (seq) => InteractionRequested(
           seq,
           const ApprovalRequest(id: 'rem-1', title: 'Deploy', toolName: 'Bash'),
@@ -516,45 +509,49 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump();
 
-      // Tap the bell button in the sidebar heading.
-      final bell = _inSidebar(find.byKey(sidebarAttentionButtonKey));
-      expect(bell, findsOneWidget);
-      await tester.tap(bell);
+      await tester.tap(_inSidebar(find.byKey(sidebarAttentionButtonKey)));
+      await tester.pump();
+      expect(ws.sidebarInbox, isTrue);
+
+      double top(Finder finder) => tester.getTopLeft(finder.first).dy;
+      Finder row(String title) => _inSidebar(find.textContaining(title));
+      final priority = top(_inSidebar(find.text('Priority')));
+      // Local done's day: yesterday's, run just past midnight.
+      final doneAt = now.subtract(const Duration(minutes: 5));
+      final today = top(
+        _inSidebar(find.text(doneAt.day == now.day ? 'Today' : 'Yesterday')),
+      );
+      for (final title in [
+        'Deploy approval',
+        'Local unread',
+        'Running tests',
+        'Pinned spec',
+      ]) {
+        expect(
+          top(row(title)),
+          inExclusiveRange(priority, today),
+          reason: title,
+        );
+      }
+      // Done, seen, and not pinned: by its day.
+      expect(top(row('Local done')), greaterThan(today));
+
+      // The Priority heading's options: all marked read, the agent kept.
+      await tester.tap(_inSidebar(find.byIcon(Icons.tune_rounded)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
-
-      // No "Recently completed" or "Needs attention" section headers.
-      expect(_inPopover(find.text('Recently completed')), findsNothing);
-      expect(_inPopover(find.textContaining('Needs attention')), findsNothing);
-
-      // All categories render in the unified ranked list.
-      expect(_inPopover(find.text('Remote deploy')), findsOneWidget);
-      expect(_inPopover(find.text('Local unread')), findsOneWidget);
-      expect(_inPopover(find.text('Running tests')), findsOneWidget);
-      expect(_inPopover(find.text('Pinned spec')), findsOneWidget);
-      expect(_inPopover(find.text('Local done')), findsOneWidget);
-      expect(_inPopover(find.text('Mark all read')), findsOneWidget);
-
-      // Host label, reason badges, and pin indicator are shown.
-      expect(_inPopover(find.text('devbox')), findsOneWidget);
-      expect(_inPopover(find.text('Needs approval')), findsOneWidget);
-      expect(_inPopover(find.text('Running')), findsOneWidget);
-      expect(_inPopover(find.byIcon(Icons.push_pin)), findsOneWidget);
-
-      // Mark all read clears unread and hides the button, keeping the item.
-      await tester.tap(_inPopover(find.text('Mark all read')));
+      await tester.tap(find.text('Mark all read'));
       await tester.pump();
+      expect(
+        _thread(ws, 'local-unread').shownStatus,
+        isNot(ThreadStatus.unread),
+      );
+      expect(row('Local unread'), findsOneWidget);
 
-      expect(_inPopover(find.text('Mark all read')), findsNothing);
-      expect(_inPopover(find.text('Local unread')), findsOneWidget);
-
-      // Tapping the remote approval item selects it and closes the popover.
-      await tester.tap(_inPopover(find.text('Remote deploy')));
+      await tester.tap(row('Deploy approval'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
-
-      expect(ws.current?.record?.id, 'remote-approval');
-      expect(find.byKey(sidebarAttentionPopoverKey), findsNothing);
+      expect(ws.current?.record?.id, 'local-approval');
     },
   );
 }

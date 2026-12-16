@@ -3406,6 +3406,66 @@ abstract class AppLocalizations {
   /// **'By status'**
   String get sidebarByStatus;
 
+  /// No description provided for @sidebarGroupingCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Group'**
+  String get sidebarGroupingCustom;
+
+  /// No description provided for @sidebarByCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'By group'**
+  String get sidebarByCustom;
+
+  /// No description provided for @sidebarUngrouped.
+  ///
+  /// In en, this message translates to:
+  /// **'Ungrouped'**
+  String get sidebarUngrouped;
+
+  /// No description provided for @sidebarNewGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'New Group…'**
+  String get sidebarNewGroup;
+
+  /// No description provided for @sidebarGroupName.
+  ///
+  /// In en, this message translates to:
+  /// **'Group name'**
+  String get sidebarGroupName;
+
+  /// No description provided for @sidebarMoveToGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to {group}'**
+  String sidebarMoveToGroup(String group);
+
+  /// No description provided for @sidebarRemoveFromGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from Group'**
+  String get sidebarRemoveFromGroup;
+
+  /// No description provided for @sidebarRenameGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename Group…'**
+  String get sidebarRenameGroup;
+
+  /// No description provided for @sidebarDeleteGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Group'**
+  String get sidebarDeleteGroup;
+
+  /// No description provided for @sidebarPriority.
+  ///
+  /// In en, this message translates to:
+  /// **'Priority'**
+  String get sidebarPriority;
+
   /// Sidebar menu: projects ordered by their latest agent, the most recent first.
   ///
   /// In en, this message translates to:

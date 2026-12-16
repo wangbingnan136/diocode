@@ -1612,6 +1612,65 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     notifyListeners();
   }
 
+  /// Whether the sidebar shows its inbox (the bell): what needs the user
+  /// first, then the other agents by the day they last did something.
+  bool get sidebarInbox => _sidebarInbox;
+  bool _sidebarInbox = false;
+  set sidebarInbox(bool inbox) {
+    if (inbox == _sidebarInbox) return;
+    _sidebarInbox = inbox;
+    _save();
+    notifyListeners();
+  }
+
+  /// The groups the user made for the sidebar's By group, in order.
+  List<String> get agentGroups => List.unmodifiable(_agentGroups);
+  final List<String> _agentGroups = [];
+
+  /// Each agent's group, by its session id.
+  final Map<String, String> _agentGroupOf = {};
+
+  /// [thread]'s group, one of [agentGroups]; null when it is in none.
+  String? agentGroupOf(AgentThread thread) =>
+      switch (_agentGroupOf[thread.id]) {
+        final group? when _agentGroups.contains(group) => group,
+        _ => null,
+      };
+
+  /// [threads] put in [group], made if it is new; out of theirs for null.
+  // shortcut: an agent with no session yet (nothing sent) stays out, upgrade
+  // as [_keepMarks] does for pins if that turns out to matter.
+  void setAgentGroup(Iterable<AgentThread> threads, String? group) {
+    if (group != null && !_agentGroups.contains(group)) _agentGroups.add(group);
+    for (final thread in threads) {
+      final id = thread.id;
+      if (id == null) continue;
+      group == null ? _agentGroupOf.remove(id) : _agentGroupOf[id] = group;
+    }
+    _save();
+    notifyListeners();
+  }
+
+  /// [from] called [to]; its agents join [to]'s when there is one already.
+  void renameAgentGroup(String from, String to) {
+    final index = _agentGroups.indexOf(from);
+    if (index < 0 || from == to) return;
+    _agentGroups.contains(to)
+        ? _agentGroups.removeAt(index)
+        : _agentGroups[index] = to;
+    _agentGroupOf.updateAll((_, group) => group == from ? to : group);
+    _save();
+    notifyListeners();
+  }
+
+  /// [group] gone; its agents in none.
+  void removeAgentGroup(String group) {
+    if (!_agentGroups.remove(group)) return;
+    _agentGroupOf.removeWhere((_, of) => of == group);
+    _save();
+    notifyListeners();
+  }
+
   /// Whether the sidebar group [group] (by key) shows all its agents,
   /// not only the most recent ones.
   bool isExpanded(String group) => _expandedGroups.contains(group);
@@ -2872,6 +2931,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     final names = _names.length;
     _pinned.retainAll(titles.keys);
     _archived.retainAll(titles.keys);
+    _agentGroupOf.removeWhere((id, _) => !titles.containsKey(id));
     // A name the catalog lists is the CLI's now.
     _names.removeWhere((id, name) => titles[id] == null || titles[id] == name);
     // Not one in the temporary folder: listed only for being kept here
@@ -3278,6 +3338,9 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       }
       _collapsedGroups.addAll(list('collapsed'));
       _showArchived = sidebar['showArchived'] == true;
+      _sidebarInbox = sidebar['inbox'] == true;
+      _agentGroups.addAll(list('agentGroups'));
+      _agentGroupOf.addAll(strings(sidebar['agentGroupOf']));
       _pinned.addAll(list('pinned'));
       _archived.addAll(list('archived'));
       _names.addAll(strings(sidebar['names']));
@@ -3444,6 +3507,9 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
         'projectSort': ?_projectSort?.name,
         'collapsed': [..._collapsedGroups],
         'showArchived': _showArchived,
+        if (_sidebarInbox) 'inbox': true,
+        'agentGroups': [..._agentGroups],
+        'agentGroupOf': {..._agentGroupOf},
         'pinned': [..._pinned],
         'archived': [..._archived],
         'names': {..._names},
@@ -4820,7 +4886,8 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       resumes.remove(id);
       final kept = [_pinned.remove(id), _archived.remove(id)];
       final named = _names.remove(id) != null;
-      if (save && (named || kept.contains(true))) _save();
+      final grouped = _agentGroupOf.remove(id) != null;
+      if (save && (named || grouped || kept.contains(true))) _save();
     }
     // The demo's file is the app's, not one the kernel keeps.
     final catalog = id == WelcomeDemo.sessionId ? null : thread.kernel.catalog;

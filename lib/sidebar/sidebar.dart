@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 import '../base/give_way_row.dart';
 import '../base/smooth_scroll.dart';
@@ -24,6 +25,7 @@ import '../icons/project_icon_picker.dart';
 import '../icons/project_icon_view.dart';
 import '../ide/ide_button.dart' show IdeButtonColors;
 import '../ide/ide_commands.dart' show ideUsesMacKeys;
+import '../ide/ide_dialog.dart';
 import '../ide/ide_hover.dart';
 import '../ide/ide_modal.dart';
 import '../ide/ide_list.dart';
@@ -61,7 +63,8 @@ import '../theme/svg_icons.dart';
 enum SidebarGrouping {
   project('Project', Icons.folder_outlined),
   time('Date', Icons.schedule_rounded),
-  status('Status', Icons.radio_button_checked_rounded);
+  status('Status', Icons.radio_button_checked_rounded),
+  custom('Group', Icons.folder_special_outlined);
 
   const SidebarGrouping(this.label, this.icon);
 
@@ -73,6 +76,7 @@ enum SidebarGrouping {
     project => l10n.sidebarGroupingProject,
     time => l10n.sidebarGroupingDate,
     status => l10n.sidebarGroupingStatus,
+    custom => l10n.sidebarGroupingCustom,
   };
 
   /// `By project`, as the list's heading says how it is grouped.
@@ -80,6 +84,7 @@ enum SidebarGrouping {
     project => l10n.sidebarByProject,
     time => l10n.sidebarByDate,
     status => l10n.sidebarByStatus,
+    custom => l10n.sidebarByCustom,
   };
 }
 
@@ -104,6 +109,7 @@ class _Group {
     this.threads, {
     this.project,
     this.archivedOf,
+    this.agentGroup,
   });
 
   final String id;
@@ -116,10 +122,16 @@ class _Group {
   /// Set for a group of a folder's archived agents.
   final Project? archivedOf;
 
+  /// Set for a group of By group: its name, '' for the agents in none.
+  final String? agentGroup;
+
   bool get pinned => id == _pinnedGroup;
 }
 
 const _pinnedGroup = 'pinned';
+
+/// The inbox's first group: what needs the user, at work, or pinned.
+const _priorityGroup = 'priority';
 
 /// How much further in an aside's row is than the one it was asked
 /// beside (see [Workspace.askBeside]).
@@ -1173,9 +1185,21 @@ class _SidebarState extends State<Sidebar>
       for (final thread in active)
         if (thread.pinned) thread,
     ]);
+    // The bell's inbox: what needs the user, at work, or pinned on top (in
+    // the pinned's place), as its ranking has them; the others as grouped.
+    final inbox = _workspace.sidebarInbox;
+    final inList = active.toSet();
+    final priority = [
+      if (inbox)
+        for (final entry in collectSidebarAttention(_workspace).entries)
+          if (entry.bucket != AttentionBucket.recentCompleted &&
+              inList.contains(entry.thread))
+            entry.thread,
+    ];
+    final first = priority.toSet();
     final rest = [
       for (final thread in active)
-        if (!thread.pinned) thread,
+        if (inbox ? !first.contains(thread) : !thread.pinned) thread,
     ];
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -1254,14 +1278,58 @@ class _SidebarState extends State<Sidebar>
             _Group('unread', l10n.sidebarUnread, unread),
             _Group('idle', l10n.sidebarDone, idle),
           ];
+        case SidebarGrouping.custom:
+          final names = _workspace.agentGroups;
+          final byGroup = <String, List<AgentThread>>{};
+          for (final thread in rest) {
+            (byGroup[_workspace.agentGroupOf(thread) ?? ''] ??= []).add(thread);
+          }
+          return [
+            for (final name in names)
+              _Group(
+                'group:$name',
+                name,
+                byGroup[name] ?? const [],
+                agentGroup: name,
+              ),
+            _Group(
+              'group:',
+              l10n.sidebarUngrouped,
+              byGroup[''] ?? const [],
+              agentGroup: '',
+            ),
+          ];
       }
     }
 
+    // The inbox's others: by the day they last did something, the last
+    // week's days by name.
+    List<_Group> byDay() {
+      final days = <int, List<AgentThread>>{};
+      for (final thread in rest) {
+        (days[daysAgo(thread).clamp(0, 7)] ??= []).add(thread);
+      }
+      String label(int day) => switch (day) {
+        0 => l10n.sidebarToday,
+        1 => l10n.sidebarYesterday,
+        7 => l10n.sidebarOlder,
+        _ => DateFormat.EEEE(
+          l10n.localeName,
+        ).format(DateTime(today.year, today.month, today.day - day)),
+      };
+      return [
+        for (final day in days.keys.toList()..sort())
+          _Group('day:$day', label(day), days[day]!),
+      ];
+    }
+
     return [
+      if (inbox)
+        _Group(_priorityGroup, l10n.sidebarPriority, priority)
       // While an agent is dragged, a place to pin it, if none is yet.
-      if (pinned.isNotEmpty || _pinZone)
+      else if (pinned.isNotEmpty || _pinZone)
         _Group(_pinnedGroup, l10n.sidebarPinned, pinned),
-      ...grouped(),
+      ...inbox ? byDay() : grouped(),
       // By folder, the one talked in last first.
       if (_showArchived)
         for (final project in {
@@ -1442,6 +1510,7 @@ class _SidebarState extends State<Sidebar>
         child: _buildSpeedHeading(),
       );
     }
+    final inbox = _workspace.sidebarInbox;
     final collapseAll = _buildCollapseAll();
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 6, 2),
@@ -1449,16 +1518,14 @@ class _SidebarState extends State<Sidebar>
         children: [
           GiveWay.fill(
             minWidth: 44,
-            Align(
-              alignment: Alignment.centerLeft,
-              child: _buildHostSwitcher(),
-            ),
+            Align(alignment: Alignment.centerLeft, child: _buildHostSwitcher()),
           ),
           GiveWay(
             SidebarAttentionButton(
               workspace: _workspace,
               surface: widget.surface,
-              onSelect: _open,
+              selected: inbox,
+              onTap: () => _workspace.sidebarInbox = !inbox,
             ),
           ),
           GiveWay(collapseAll ?? const SizedBox.shrink()),
@@ -1484,7 +1551,10 @@ class _SidebarState extends State<Sidebar>
             grouping.localizedLabel(context.l10n),
             icon: grouping.icon,
             checked: grouping == _grouping,
-            onSelected: () => _workspace.sidebarGrouping = grouping.name,
+            // Picked from the inbox, the list is grouped so again.
+            onSelected: () => _workspace
+              ..sidebarInbox = false
+              ..sidebarGrouping = grouping.name,
           ),
         // How the projects are ordered: only while they are the groups.
         if (_grouping == SidebarGrouping.project) ...[
@@ -1507,6 +1577,15 @@ class _SidebarState extends State<Sidebar>
               checked: sort == _workspace.projectSort,
               onSelected: () => _workspace.projectSort = sort,
             ),
+        ],
+        // A group to put agents in, while they are listed by group.
+        if (_grouping == SidebarGrouping.custom) ...[
+          const SidebarMenuItem.divider(),
+          SidebarMenuItem(
+            context.l10n.sidebarNewGroup,
+            icon: Icons.create_new_folder_outlined,
+            onSelected: () => unawaited(_newGroup()),
+          ),
         ],
       ],
       builder: (context, menu) {
@@ -2150,8 +2229,12 @@ class _SidebarState extends State<Sidebar>
     _listedCurrent = _current;
     final all = [
       for (final group in _groups())
-        // Empty projects stay to start an agent in; other empty groups go.
-        if (group.threads.isNotEmpty || group.project != null || group.pinned)
+        // Empty projects stay to start an agent in, and groups the user
+        // made to put agents in; other empty groups go.
+        if (group.threads.isNotEmpty ||
+            group.project != null ||
+            group.pinned ||
+            (group.agentGroup?.isNotEmpty ?? false))
           group,
     ];
     _listGroups = all;
@@ -2564,12 +2647,26 @@ class _SidebarState extends State<Sidebar>
         _ => null,
       },
       // The archived agents' as the footer's toggle has it: unarchive or
-      // delete them all.
-      menu: project != null
-          ? () => _projectItems(project)
-          : group.archivedOf != null
-          ? () => _archivedItems(context.l10n, project: group.archivedOf)
-          : null,
+      // delete them all. A group the user made: renamed or removed. The
+      // inbox's first: its options, always shown.
+      menu: switch (group) {
+        _Group(project: final project?) => () => _projectItems(project),
+        _Group(archivedOf: final folder?) => () => _archivedItems(
+          context.l10n,
+          project: folder,
+        ),
+        _Group(agentGroup: final name?) when name.isNotEmpty =>
+          () => _agentGroupItems(name),
+        _Group(id: _priorityGroup) => () => [
+          SidebarMenuItem(
+            context.l10n.sidebarAttentionMarkAllRead,
+            icon: Icons.done_all_rounded,
+            onSelected: _workspace.markAllUnreadSeen,
+          ),
+        ],
+        _ => null,
+      },
+      menuIcon: group.id == _priorityGroup ? Icons.tune_rounded : null,
       folders: project == null
           ? null
           : _workspace.workspaceOf(project)?.folders,
@@ -2678,6 +2775,7 @@ class _SidebarState extends State<Sidebar>
         onArchiveAll: (threads, archived) =>
             _workspace.setArchivedAll(threads, archived),
         onDeleteAll: _delete,
+        moveItems: _moveItems,
         dragThreads: () => _targetsFor(thread),
         drag: widget.drag,
         // Archived ones are under a heading naming their folder. Cross-project
@@ -2685,6 +2783,8 @@ class _SidebarState extends State<Sidebar>
         showProject:
             (group.project == null && group.archivedOf == null) ||
             (aside && _workspace.parentOf(thread)?.project != thread.project),
+        // The inbox's say theirs at the row's end, kept as the title is cut.
+        projectAtEnd: _workspace.sidebarInbox,
         showTime: SidebarTimes.shown.value,
         projectIcon: switch (_workspace.iconOf(thread.project)) {
           null when _workspace.workspaceOf(thread.project) != null => Icon(
@@ -2726,6 +2826,84 @@ class _SidebarState extends State<Sidebar>
         onDelete: () => _delete([thread]),
       ),
     );
+  }
+
+  // --- By group: the groups the user makes -----------------------------------
+
+  /// A name for a group, [value] at first: null when cancelled or blank.
+  Future<String?> _askGroupName(String value) async {
+    final l10n = context.l10n;
+    final result = await showIdeInputDialog(
+      context,
+      message: l10n.sidebarGroupName,
+      buttons: [l10n.commonOk],
+      inputs: [IdeDialogInput(value: value)],
+      type: IdeDialogType.question,
+    );
+    final name = result?.button == 0 ? result!.values.first.trim() : '';
+    return name.isEmpty ? null : name;
+  }
+
+  /// A new group, [threads] put in it.
+  Future<void> _newGroup([List<AgentThread> threads = const []]) async {
+    final name = await _askGroupName('');
+    if (name != null) _workspace.setAgentGroup(threads, name);
+  }
+
+  List<SidebarMenuItem> _agentGroupItems(String group) {
+    final l10n = context.l10n;
+    return [
+      SidebarMenuItem(
+        l10n.sidebarRenameGroup,
+        icon: Icons.edit_outlined,
+        onSelected: () => unawaited(
+          _askGroupName(group).then((name) {
+            if (name != null) _workspace.renameAgentGroup(group, name);
+          }),
+        ),
+      ),
+      SidebarMenuItem(
+        l10n.sidebarDeleteGroup,
+        icon: Icons.delete_outline_rounded,
+        destructive: true,
+        onSelected: () => _workspace.removeAgentGroup(group),
+      ),
+    ];
+  }
+
+  /// An agent's menu, listed by group: to another group, a new one, or
+  /// out of its own.
+  List<SidebarMenuItem> _moveItems(List<AgentThread> threads) {
+    // Not in the inbox, by day there.
+    if (_grouping != SidebarGrouping.custom || _workspace.sidebarInbox) {
+      return const [];
+    }
+    final l10n = context.l10n;
+    final current = {
+      for (final thread in threads) _workspace.agentGroupOf(thread),
+    };
+    return [
+      const SidebarMenuItem.divider(),
+      for (final group in _workspace.agentGroups)
+        if (current.length != 1 || current.first != group)
+          SidebarMenuItem(
+            l10n.sidebarMoveToGroup(group),
+            icon: Icons.drive_file_move_outline,
+            onSelected: () => _workspace.setAgentGroup(threads, group),
+          ),
+      SidebarMenuItem(
+        l10n.sidebarNewGroup,
+        icon: Icons.create_new_folder_outlined,
+        onSelected: () => unawaited(_newGroup(threads)),
+      ),
+      if (current.any((group) => group != null))
+        SidebarMenuItem(
+          l10n.sidebarRemoveFromGroup,
+          icon: Icons.folder_off_outlined,
+          onSelected: () => _workspace.setAgentGroup(threads, null),
+        ),
+      const SidebarMenuItem.divider(),
+    ];
   }
 
   // --- A project's menu ------------------------------------------------------
@@ -2991,6 +3169,10 @@ class _SidebarState extends State<Sidebar>
       _workspace.reorderPinned(ordered);
     } else if (group.project case final project?) {
       _workspace.reorder(project, ordered, unpin: true);
+    } else if (group.agentGroup case final name?) {
+      // Out of the pinned, as a project's takes them; listed by time there.
+      _workspace.setPinnedAll(threads, false);
+      _workspace.setAgentGroup(threads, name.isEmpty ? null : name);
     }
   }
 
@@ -3001,7 +3183,9 @@ class _SidebarState extends State<Sidebar>
             _threadLocations.containsKey(thread) &&
             !thread.archived &&
             _workspace.parentOf(thread) == null &&
-            (group.pinned || group.project == thread.project),
+            (group.pinned ||
+                group.agentGroup != null ||
+                group.project == thread.project),
       );
 
   /// Binary search over row extents, including rows not built by the viewport.
@@ -3612,6 +3796,7 @@ class _GroupHeader extends StatelessWidget {
     this.icon,
     this.folders,
     this.added = const [],
+    this.menuIcon,
   });
 
   final _Group group;
@@ -3680,6 +3865,10 @@ class _GroupHeader extends StatelessWidget {
   /// The folders added to a folder's project, its agents working in them
   /// too.
   final List<String> added;
+
+  /// Given, [menu]'s button shows always, with this icon (the inbox's
+  /// options); else "…" while hovered.
+  final IconData? menuIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -3795,9 +3984,9 @@ class _GroupHeader extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (active && menu != null)
+                if ((active || menuIcon != null) && menu != null)
                   SidebarIconButton(
-                    icon: Icons.more_horiz_rounded,
+                    icon: menuIcon ?? Icons.more_horiz_rounded,
                     tooltip: context.l10n.sidebarMoreActions,
                     size: 20,
                     onTap: menu.open,
@@ -4329,6 +4518,7 @@ class _ThreadRow extends StatelessWidget {
     required this.focused,
     required this.drag,
     required this.showProject,
+    this.projectAtEnd = false,
     required this.showTime,
     this.projectIcon,
     required this.renaming,
@@ -4346,6 +4536,7 @@ class _ThreadRow extends StatelessWidget {
     required this.onPinAll,
     required this.onArchiveAll,
     required this.onDeleteAll,
+    required this.moveItems,
     required this.dragThreads,
   });
 
@@ -4374,6 +4565,10 @@ class _ThreadRow extends StatelessWidget {
 
   final ChatDrag? drag;
   final bool showProject;
+
+  /// Shown, the project is at the row's end, the last beside the title to
+  /// give way, not after the title where a long one cuts it off.
+  final bool projectAtEnd;
 
   /// Whether the time it last did something shows at its end (its hover
   /// shows it either way).
@@ -4407,6 +4602,10 @@ class _ThreadRow extends StatelessWidget {
   final void Function(List<AgentThread>, bool) onPinAll;
   final void Function(List<AgentThread>, bool) onArchiveAll;
   final ValueChanged<List<AgentThread>> onDeleteAll;
+
+  /// Its menu's items to move it (and the others picked) among the user's
+  /// groups; none where the list is not by group.
+  final List<SidebarMenuItem> Function(List<AgentThread>) moveItems;
   final List<AgentThread> Function() dragThreads;
 
   List<SidebarMenuItem> _items(AppLocalizations l10n) {
@@ -4432,6 +4631,7 @@ class _ThreadRow extends StatelessWidget {
           icon: Icons.inventory_2_outlined,
           onSelected: () => onArchiveAll(targets, !archived),
         ),
+        ...moveItems(targets),
         SidebarMenuItem(
           l10n.sidebarDeleteCount(count),
           icon: Icons.delete_outline_rounded,
@@ -4471,6 +4671,7 @@ class _ThreadRow extends StatelessWidget {
         icon: Icons.inventory_2_outlined,
         onSelected: onArchive,
       ),
+      ...moveItems(targets),
       if (onDetach case final detach?)
         SidebarMenuItem(
           l10n.sidebarDetachAside,
@@ -4661,7 +4862,7 @@ class _ThreadRow extends StatelessWidget {
       TextSpan(
         children: [
           TextSpan(text: thread.localizedTitle(l10n)),
-          if (showProject) ...[
+          if (showProject && !projectAtEnd) ...[
             const TextSpan(text: '  '),
             if (projectIcon case final icon?) ...[
               WidgetSpan(alignment: PlaceholderAlignment.middle, child: icon),
@@ -4753,6 +4954,36 @@ class _ThreadRow extends StatelessWidget {
               pulls: pulls,
               color: selected ? foreground : AppColors.textMuted,
               onOpen: onOpenPull,
+            ),
+          ),
+        ),
+      // Its project, the last to give way: which one it is in is told.
+      if (showProject && projectAtEnd)
+        GiveWay(
+          priority: 5,
+          gap(
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 110),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (projectIcon case final icon?) ...[
+                    icon,
+                    const SizedBox(width: 3),
+                  ],
+                  Flexible(
+                    child: Text(
+                      thread.project.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selected ? foreground : AppColors.textFaint,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

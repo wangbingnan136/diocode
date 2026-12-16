@@ -2,22 +2,16 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../chat/floating/floating_layer.dart';
-import '../chat/floating/floating_placement.dart';
-import '../chat/floating/floating_registry.dart';
 import '../chat/widgets/hover_builder.dart';
-import '../icons/project_icon_view.dart';
 import '../ide/ide_hover.dart';
 import '../kernel/kernel_types.dart';
 import '../l10n/l10n.dart';
 import '../theme/app_theme.dart';
-import '../theme/codicons.dart';
 import '../theme/svg_icons.dart';
 import '../theme/theme_optical_widgets.dart';
-import '../theme/theme_surface_style.dart';
 import '../theme/workbench_theme.dart' show themeColors;
 import '../workspace/workspace.dart';
-import 'sidebar.dart' show StatusIndicator, relativeTime;
+import 'sidebar.dart' show StatusIndicator;
 
 /// How long an idle thread completed in this run gets the live-completion boost.
 const sidebarAttentionRecentWindow = Duration(hours: 2);
@@ -51,7 +45,7 @@ const _boostPinnedThread = 220.0;
 const _boostPinnedProject = 40.0;
 const _boostPendingDiff = 30.0;
 
-/// Which category an entry falls into inside the attention popover.
+/// Which category an entry falls into among those the bell ranks.
 enum AttentionBucket {
   /// Waiting on the user: approval, question, or a plan to start.
   needsInput,
@@ -96,7 +90,7 @@ class AttentionEntry {
       bucket == AttentionBucket.running;
 }
 
-/// The snapshot rendered by the bell button and its popover.
+/// The snapshot behind the bell button's badge and the sidebar's inbox.
 @immutable
 class SidebarAttentionSnapshot {
   const SidebarAttentionSnapshot({required this.entries});
@@ -131,7 +125,8 @@ int _compareEntries(AttentionEntry a, AttentionEntry b) {
   return b.at.compareTo(a.at);
 }
 
-/// Collects and ranks conversations for the sidebar attention popover across
+/// Collects and ranks conversations for the bell (its badge, the sidebar's
+/// inbox) across
 /// all hosts (local + SSH).
 ///
 /// Ranking combines three signals:
@@ -256,20 +251,22 @@ AttentionReason _needsInputReason(AgentThread thread) {
 /// Widget key for the bell trigger button, useful for testing.
 const sidebarAttentionButtonKey = Key('sidebar-attention-button');
 
-/// Bell button in the sidebar heading with a status dot badge and a popover
-/// listing ranked conversations needing attention, running, pinned, or
-/// recently completed.
-class SidebarAttentionButton extends StatefulWidget {
+/// Bell button in the sidebar heading with a status dot badge: shows the
+/// sidebar's inbox, what [collectSidebarAttention] ranks first, lit while
+/// it does.
+class SidebarAttentionButton extends StatelessWidget {
   const SidebarAttentionButton({
     super.key,
     required this.workspace,
-    required this.onSelect,
+    required this.onTap,
+    this.selected = false,
     this.surface,
     this.now,
   });
 
   final Workspace workspace;
-  final ValueChanged<AgentThread> onSelect;
+  final VoidCallback onTap;
+  final bool selected;
 
   /// Background color behind the button, used to outline the badge dot.
   final Color? surface;
@@ -278,119 +275,74 @@ class SidebarAttentionButton extends StatefulWidget {
   final DateTime Function()? now;
 
   @override
-  State<SidebarAttentionButton> createState() => _SidebarAttentionButtonState();
-}
-
-class _SidebarAttentionButtonState extends State<SidebarAttentionButton> {
-  final Object _tapRegion = Object();
-  bool _open = false;
-
-  @override
-  void dispose() {
-    if (_open) FloatingRegistry.closePopover(this);
-    super.dispose();
-  }
-
-  void _toggle() {
-    if (_open) {
-      _close();
-    } else {
-      setState(() => _open = true);
-      FloatingRegistry.openPopover(this, () {
-        if (mounted) _close();
-      });
-    }
-  }
-
-  void _close() {
-    if (!_open) return;
-    setState(() => _open = false);
-    FloatingRegistry.closePopover(this);
-  }
-
-  void _select(AgentThread thread) {
-    _close();
-    widget.onSelect(thread);
-  }
-
-  @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final clock = widget.now?.call() ?? DateTime.now();
-    final snapshot = collectSidebarAttention(widget.workspace, now: clock);
-    final badge = snapshot.badge;
-    final dotBorder = widget.surface ?? AppColors.sidebarSurface;
+    final clock = now?.call() ?? DateTime.now();
+    final badge = collectSidebarAttention(workspace, now: clock).badge;
+    final dotBorder = surface ?? AppColors.sidebarSurface;
+    // Lit, a tinted round, as the inbox it shows is on.
+    final radius = BorderRadius.circular(selected ? 10 : 5);
 
     return Padding(
       padding: const EdgeInsets.only(right: 2),
-      child: FloatingLayer(
-        visible: _open,
-        placement: (side: FloatingSide.bottom, align: FloatingAlign.end),
-        gap: 4,
-        tapRegionGroupId: _tapRegion,
-        onTapOutside: _close,
-        builder: (context) => _AttentionPopover(
-          workspace: widget.workspace,
-          now: widget.now,
-          onSelect: _select,
-        ),
-        child: TapRegion(
-          groupId: _tapRegion,
-          child: IdeHover(
-            message: l10n.sidebarAttentionTitle,
-            excludeFromSemantics: true,
-            child: Semantics(
-              button: true,
-              label: l10n.sidebarAttentionTitle,
-              child: HoverBuilder(
-                cursor: SystemMouseCursors.click,
-                builder: (context, hovered) => GestureDetector(
-                  key: sidebarAttentionButtonKey,
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _toggle,
-                  child: OpticalControlSurface(
-                    tier: OpticalControlTier.ghost,
-                    hovered: hovered,
-                    selected: _open,
-                    width: 20,
-                    height: 20,
-                    borderRadius: BorderRadius.circular(5),
-                    fallbackDecoration: BoxDecoration(
-                      color: hovered || _open
-                          ? themeColors['toolbar.hoverBackground']
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(5),
+      child: IdeHover(
+        message: l10n.sidebarAttentionTitle,
+        excludeFromSemantics: true,
+        child: Semantics(
+          button: true,
+          selected: selected,
+          label: l10n.sidebarAttentionTitle,
+          child: HoverBuilder(
+            cursor: SystemMouseCursors.click,
+            builder: (context, hovered) => GestureDetector(
+              key: sidebarAttentionButtonKey,
+              behavior: HitTestBehavior.opaque,
+              onTap: onTap,
+              child: OpticalControlSurface(
+                tier: OpticalControlTier.ghost,
+                hovered: hovered,
+                selected: selected,
+                width: 20,
+                height: 20,
+                borderRadius: radius,
+                fallbackDecoration: BoxDecoration(
+                  color: selected
+                      ? AppColors.accent.withValues(alpha: 0.16)
+                      : hovered
+                      ? themeColors['toolbar.hoverBackground']
+                      : Colors.transparent,
+                  borderRadius: radius,
+                ),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.center,
+                  children: [
+                    AppIcon(
+                      SvgIcons.bell,
+                      size: 13,
+                      color: selected
+                          ? AppColors.accent
+                          : hovered
+                          ? AppColors.text
+                          : AppColors.textMuted,
                     ),
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      alignment: Alignment.center,
-                      children: [
-                        AppIcon(
-                          SvgIcons.bell,
-                          size: 13,
-                          color: hovered || _open
-                              ? AppColors.text
-                              : AppColors.textMuted,
-                        ),
-                        if (badge != null)
-                          Positioned(
-                            right: 1,
-                            top: 1,
-                            child: Container(
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: badge == ThreadStatus.needsInput
-                                    ? StatusIndicator.needsInputColor
-                                    : AppColors.accent,
-                                border: Border.all(color: dotBorder, width: 1),
-                              ),
-                            ),
+                    if (badge != null)
+                      Positioned(
+                        right: 1,
+                        top: 1,
+                        child: Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: badge == ThreadStatus.needsInput
+                                ? StatusIndicator.needsInputColor
+                                : AppColors.accent,
+                            border: Border.all(color: dotBorder, width: 1),
                           ),
-                      ],
-                    ),
-                  ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -398,385 +350,5 @@ class _SidebarAttentionButtonState extends State<SidebarAttentionButton> {
         ),
       ),
     );
-  }
-}
-
-/// Widget key for the open attention popover, useful for testing.
-const sidebarAttentionPopoverKey = Key('sidebar-attention-popover');
-
-class _AttentionPopover extends StatelessWidget {
-  const _AttentionPopover({
-    required this.workspace,
-    required this.onSelect,
-    this.now,
-  });
-
-  final Workspace workspace;
-  final ValueChanged<AgentThread> onSelect;
-  final DateTime Function()? now;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: workspace,
-      builder: (context, _) {
-        final l10n = context.l10n;
-        final colors = themeColors;
-        final clock = now?.call() ?? DateTime.now();
-        final snapshot = collectSidebarAttention(workspace, now: clock);
-
-        final popover = OpticalDialogSurface.wrap(
-          width: 312,
-          constraints: const BoxConstraints(maxHeight: 420),
-          borderRadius: BorderRadius.circular(10),
-          blurSigma: 18,
-          showTopAura: false,
-          fallbackDecoration: BoxDecoration(
-            color: colors['menu.background'],
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: colors['menu.border']),
-            boxShadow: [
-              BoxShadow(
-                color: colors['widget.shadow'],
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: snapshot.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 20,
-                  ),
-                  child: Text(
-                    l10n.sidebarAttentionEmpty,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.textFaint, fontSize: 12),
-                  ),
-                )
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.all(4),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (snapshot.hasUnread)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(8, 2, 4, 2),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              _MarkAllReadButton(
-                                label: l10n.sidebarAttentionMarkAllRead,
-                                onTap: workspace.markAllUnreadSeen,
-                              ),
-                            ],
-                          ),
-                        ),
-                      for (final entry in snapshot.entries)
-                        _AttentionRow(
-                          workspace: workspace,
-                          entry: entry,
-                          now: clock,
-                          onTap: () => onSelect(entry.thread),
-                        ),
-                    ],
-                  ),
-                ),
-        );
-        return KeyedSubtree(key: sidebarAttentionPopoverKey, child: popover);
-      },
-    );
-  }
-}
-
-class _MarkAllReadButton extends StatelessWidget {
-  const _MarkAllReadButton({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return HoverBuilder(
-      cursor: SystemMouseCursors.click,
-      builder: (context, hovered) => GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: OpticalControlSurface(
-          tier: OpticalControlTier.ghost,
-          hovered: hovered,
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-          borderRadius: BorderRadius.circular(4),
-          fallbackDecoration: BoxDecoration(
-            color: hovered
-                ? themeColors['toolbar.hoverBackground']
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: hovered ? AppColors.text : AppColors.textMuted,
-              fontSize: 11,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AttentionRow extends StatefulWidget {
-  const _AttentionRow({
-    required this.workspace,
-    required this.entry,
-    required this.now,
-    required this.onTap,
-  });
-
-  final Workspace workspace;
-  final AttentionEntry entry;
-  final DateTime now;
-  final VoidCallback onTap;
-
-  @override
-  State<_AttentionRow> createState() => _AttentionRowState();
-}
-
-class _AttentionRowState extends State<_AttentionRow> {
-  bool _hovered = false;
-
-  String? _reasonLabel(AppLocalizations l10n) => switch (widget.entry.reason) {
-    AttentionReason.approval => l10n.sidebarAttentionApproval,
-    AttentionReason.question => l10n.sidebarAttentionQuestion,
-    AttentionReason.plan => l10n.sidebarAttentionPlan,
-    AttentionReason.unread => l10n.sidebarAttentionNewReply,
-    AttentionReason.running => l10n.sidebarRunning,
-    AttentionReason.completed => null,
-  };
-
-  Color _reasonColor() => switch (widget.entry.reason) {
-    AttentionReason.approval ||
-    AttentionReason.question ||
-    AttentionReason.plan => StatusIndicator.needsInputColor,
-    AttentionReason.unread => AppColors.accent,
-    AttentionReason.running => AppColors.textMuted,
-    AttentionReason.completed => AppColors.textFaint,
-  };
-
-  Widget? _leadingIndicator() => switch (widget.entry.bucket) {
-    AttentionBucket.needsInput => const StatusIndicator(
-      ThreadStatus.needsInput,
-    ),
-    AttentionBucket.unread => const StatusIndicator(ThreadStatus.unread),
-    AttentionBucket.running => const StatusIndicator(ThreadStatus.running),
-    AttentionBucket.pinned => Icon(
-      Icons.push_pin,
-      size: 11,
-      color: AppColors.textMuted,
-    ),
-    AttentionBucket.recentCompleted => null,
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final colors = themeColors;
-    final entry = widget.entry;
-    final thread = entry.thread;
-    final project = thread.project;
-    final titleColor =
-        colors[_hovered ? 'menu.selectionForeground' : 'menu.foreground'];
-    final outline = _hovered ? colors.get('menu.selectionBorder') : null;
-    final host = project.host;
-    final hostLabel = host == null ? null : widget.workspace.hostLabel(host);
-    final reason = _reasonLabel(l10n);
-    final reasonColor = _reasonColor();
-    final diff = thread.diff;
-    final leading = _leadingIndicator();
-    final emphasized = entry.isActive || entry.pinned;
-    final showInlinePin = entry.pinned && entry.isActive;
-
-    Widget row = MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: OpticalControlSurface(
-          tier: OpticalControlTier.row,
-          hovered: _hovered,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-          borderRadius: BorderRadius.circular(6),
-          fallbackDecoration: BoxDecoration(
-            color: _hovered
-                ? colors['menu.selectionBackground']
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (leading != null) ...[leading, const SizedBox(width: 6)],
-                  Expanded(
-                    child: Text(
-                      thread.localizedTitle(l10n),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: titleColor,
-                        fontSize: 12.5,
-                        fontWeight: emphasized
-                            ? FontWeight.w500
-                            : FontWeight.w400,
-                      ),
-                    ),
-                  ),
-                  if (showInlinePin) ...[
-                    const SizedBox(width: 4),
-                    Icon(
-                      Icons.push_pin,
-                      size: 10.5,
-                      color: AppColors.textFaint,
-                    ),
-                  ],
-                  if (diff != null) ...[
-                    const SizedBox(width: 6),
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: '+${diff.added}',
-                            style: TextStyle(
-                              color: colors['chat.linesAddedForeground'],
-                            ),
-                          ),
-                          TextSpan(
-                            text: ' −${diff.removed}',
-                            style: TextStyle(
-                              color: colors['chat.linesRemovedForeground'],
-                            ),
-                          ),
-                        ],
-                      ),
-                      maxLines: 1,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(width: 6),
-                  Text(
-                    relativeTime(entry.at, widget.now, l10n),
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: AppColors.textFaint,
-                      fontSize: 11,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 3),
-              Row(
-                children: [
-                  Expanded(
-                    child: Row(
-                      children: [
-                        ProjectIconView(
-                          icon: widget.workspace.iconOf(project),
-                          library: widget.workspace.icons,
-                          size: 13,
-                          color: AppColors.textFaint,
-                          fallback:
-                              widget.workspace.workspaceOf(project) != null
-                              ? Codicons.folderLibrary
-                              : Icons.folder_outlined,
-                        ),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            project.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: AppColors.textFaint,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ),
-                        if (host != null && hostLabel != null) ...[
-                          const SizedBox(width: 8),
-                          ProjectIconView(
-                            icon: widget.workspace.iconOf(
-                              widget.workspace.hostIconProject(host),
-                            ),
-                            library: widget.workspace.icons,
-                            size: 12,
-                            color: AppColors.textFaint,
-                            fallback: Codicons.remote,
-                          ),
-                          const SizedBox(width: 3),
-                          Flexible(
-                            child: Text(
-                              hostLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: AppColors.textFaint,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (reason != null)
-                    Container(
-                      margin: const EdgeInsets.only(left: 6),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: reasonColor.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        reason,
-                        maxLines: 1,
-                        style: TextStyle(
-                          color: reasonColor,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (outline != null && ThemeSurfaceStyle.current == null) {
-      row = DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: BoxDecoration(
-          border: Border.all(color: outline),
-          borderRadius: BorderRadius.circular(5),
-        ),
-        child: row,
-      );
-    }
-    return row;
   }
 }

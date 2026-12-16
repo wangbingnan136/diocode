@@ -1828,6 +1828,38 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sidebarByStatus => '按状态';
 
   @override
+  String get sidebarGroupingCustom => '分组';
+
+  @override
+  String get sidebarByCustom => '按分组';
+
+  @override
+  String get sidebarUngrouped => '未分组';
+
+  @override
+  String get sidebarNewGroup => '新建分组…';
+
+  @override
+  String get sidebarGroupName => '分组名称';
+
+  @override
+  String sidebarMoveToGroup(String group) {
+    return '移到「$group」';
+  }
+
+  @override
+  String get sidebarRemoveFromGroup => '移出分组';
+
+  @override
+  String get sidebarRenameGroup => '重命名分组…';
+
+  @override
+  String get sidebarDeleteGroup => '删除分组';
+
+  @override
+  String get sidebarPriority => '优先事项';
+
+  @override
   String get sidebarProjectSortRecent => '最近活动';
 
   @override
