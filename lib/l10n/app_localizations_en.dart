@@ -6689,7 +6689,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sidebarSearch => 'Search';
 
   @override
-  String get sidebarCustomize => 'Skills';
+  String get sidebarCustomize => 'Customize';
 
   @override
   String get sidebarOpenProject => 'Open Project';
@@ -15479,4 +15479,163 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get remoteDialogShortcutHint => '↑↓ Switch · ↵ Connect';
+
+  @override
+  String get scheduleTitle => 'Scheduled tasks';
+
+  @override
+  String get scheduleNew => 'New task';
+
+  @override
+  String get scheduleEditTitle => 'Edit task';
+
+  @override
+  String get scheduleOnGroup => 'On';
+
+  @override
+  String get schedulePausedGroup => 'Paused';
+
+  @override
+  String get scheduleEmpty =>
+      'No scheduled tasks yet. A task sends its prompt to a conversation on a schedule while BaoCode is open; a run missed while it was closed happens once it opens.';
+
+  @override
+  String get schedulePause => 'Pause';
+
+  @override
+  String get scheduleResume => 'Resume';
+
+  @override
+  String get scheduleRunNow => 'Run now';
+
+  @override
+  String get scheduleEdit => 'Edit';
+
+  @override
+  String get scheduleMore => 'More actions';
+
+  @override
+  String scheduleDeleteConfirm(String name) {
+    return 'Delete the scheduled task “$name”?';
+  }
+
+  @override
+  String get scheduleName => 'Name';
+
+  @override
+  String get scheduleNameHint => 'The prompt\'s first line if empty';
+
+  @override
+  String get schedulePromptHint => 'What to send each time it runs';
+
+  @override
+  String get scheduleRepeat => 'Repeat';
+
+  @override
+  String get scheduleRepeatMinutes => 'Every few minutes';
+
+  @override
+  String get scheduleRepeatHourly => 'Hourly';
+
+  @override
+  String get scheduleRepeatDaily => 'Daily';
+
+  @override
+  String get scheduleRepeatWeekdays => 'Weekdays';
+
+  @override
+  String get scheduleRepeatWeekly => 'Weekly';
+
+  @override
+  String get scheduleEveryMinutesField => 'Every (minutes)';
+
+  @override
+  String get scheduleEveryHoursField => 'Every (hours)';
+
+  @override
+  String get scheduleAtMinute => 'At minute';
+
+  @override
+  String get scheduleTime => 'Time';
+
+  @override
+  String get scheduleDays => 'Days';
+
+  @override
+  String get scheduleWeekdayNames => 'Mon,Tue,Wed,Thu,Fri,Sat,Sun';
+
+  @override
+  String get scheduleDaySeparator => ', ';
+
+  @override
+  String get scheduleAdvanced => 'Advanced';
+
+  @override
+  String get scheduleNewChat => 'Start a new chat each run';
+
+  @override
+  String get scheduleRunsIn => 'Runs in';
+
+  @override
+  String get scheduleNoConversations => 'Start a conversation first';
+
+  @override
+  String get scheduleConversationGone => 'Its conversation is gone';
+
+  @override
+  String scheduleEveryMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Every $count minutes',
+      one: 'Every minute',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String scheduleEveryHours(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Every $count hours',
+      one: 'Hourly',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String scheduleDailyAt(String time) {
+    return 'Daily at $time';
+  }
+
+  @override
+  String scheduleWeekdaysAt(String time) {
+    return 'Weekdays at $time';
+  }
+
+  @override
+  String scheduleWeeklyAt(String days, String time) {
+    return '$days at $time';
+  }
+
+  @override
+  String scheduleToday(String time) {
+    return 'Today $time';
+  }
+
+  @override
+  String scheduleTomorrow(String time) {
+    return 'Tomorrow $time';
+  }
+
+  @override
+  String scheduleOnDate(int month, int day, String time) {
+    return '$month/$day $time';
+  }
+
+  @override
+  String scheduleSentBy(String name) {
+    return 'Scheduled task · $name';
+  }
 }

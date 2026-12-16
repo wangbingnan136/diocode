@@ -205,8 +205,11 @@ class IdeListRow extends StatefulWidget {
     this.focusedItem,
     this.focused = false,
     this.keepSelectionActive = false,
+    this.showFocusOutline = true,
     this.paintSelection = true,
     this.height = IdeListColors.rowHeight,
+    this.inset = IdeListColors.inset,
+    this.borderRadius,
     this.tooltip,
   });
 
@@ -227,10 +230,16 @@ class IdeListRow extends StatefulWidget {
   /// moves keyboard focus to its content.
   final bool keepSelectionActive;
 
+  /// Whether to draw the focus outline on non-high-contrast themes; false lets
+  /// pointer-selected rows render as borderless pills until keyboard navigation.
+  final bool showFocusOutline;
+
   /// Whether this row paints its own selection fill and outline; false while
   /// a list's sliding selection highlight stands in for them.
   final bool paintSelection;
   final double height;
+  final double inset;
+  final double? borderRadius;
   final String? tooltip;
 
   @override
@@ -291,6 +300,7 @@ class _IdeListRowState extends State<IdeListRow> {
     if ((widget.focused && focusedItem) ||
         (widget.selected && widget.keepSelectionActive)) {
       if (!widget.paintSelection && widget.selected) return null;
+      if (!widget.showFocusOutline) return contrast;
       return widget.selected
           ? colors.get('list.focusAndSelectionOutline') ??
                 contrast ??
@@ -300,7 +310,9 @@ class _IdeListRowState extends State<IdeListRow> {
     if (widget.selected) {
       if (!widget.paintSelection) return null;
       return contrast ??
-          (focusedItem ? colors.get('list.inactiveFocusOutline') : null);
+          (widget.showFocusOutline && focusedItem
+              ? colors.get('list.inactiveFocusOutline')
+              : null);
     }
     return _hover ? contrast : null;
   }
@@ -312,7 +324,7 @@ class _IdeListRowState extends State<IdeListRow> {
     final style = ThemeSurfaceStyle.current;
     // Rounder where the parts are islands (see [IslandStyle]).
     final radius = BorderRadius.circular(
-      Islands.on(context) ? Islands.rowRadius : 4,
+      widget.borderRadius ?? (Islands.on(context) ? Islands.rowRadius : 4),
     );
     // Paint the outline over the row so the keyboard focus stays visible
     // without changing its layout.
@@ -367,8 +379,8 @@ class _IdeListRowState extends State<IdeListRow> {
       rowSurface = SizedBox(
         height: widget.height,
         child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: IdeListColors.inset,
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.inset,
             vertical: 1.0,
           ),
           child: DecoratedBox(
@@ -381,7 +393,7 @@ class _IdeListRowState extends State<IdeListRow> {
     } else {
       rowSurface = Container(
         height: widget.height,
-        margin: const EdgeInsets.symmetric(horizontal: IdeListColors.inset),
+        margin: EdgeInsets.symmetric(horizontal: widget.inset),
         decoration: BoxDecoration(
           borderRadius: radius,
           color: selected

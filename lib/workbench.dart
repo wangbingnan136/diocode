@@ -111,6 +111,8 @@ import 'platform/local_paths.dart'
     if (dart.library.io) 'platform/local_paths_io.dart';
 import 'platform/open_requests.dart';
 import 'platform/shell_command.dart';
+import 'schedule/scheduled_tasks.dart';
+import 'schedule/scheduled_tasks_view.dart';
 import 'search/conversation_search.dart';
 import 'search/search_palette.dart';
 import 'settings/app_settings.dart';
@@ -1569,15 +1571,31 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     setState(() {
       _customizing = true;
       _stashing = false;
+      _scheduling = false;
       if (kind != null) _customizeKind = kind;
     });
   }
 
-  /// The conversations show again, in place of Customize or the stashes.
+  /// The conversations show again, in place of Customize, the stashes or
+  /// the scheduled tasks.
   void _closeCustomize() {
-    if (_customizing || _stashing) {
-      setState(() => _customizing = _stashing = false);
+    if (_customizing || _stashing || _scheduling) {
+      setState(() => _customizing = _stashing = _scheduling = false);
     }
+  }
+
+  // --- The scheduled tasks ----------------------------------------------------
+
+  /// The scheduled tasks show in place of the chat.
+  bool _scheduling = false;
+
+  void _showSchedule() {
+    if (ScheduledTasks.current == null) return;
+    _closeDrawer();
+    setState(() {
+      _scheduling = true;
+      _customizing = _stashing = false;
+    });
   }
 
   // --- The stashes ------------------------------------------------------------
@@ -1591,7 +1609,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
   final GlobalKey<StashViewState> _stashKey = GlobalKey();
 
   /// Something shows in place of the conversations.
-  bool get _replacingChat => _customizing || _stashing;
+  bool get _replacingChat => _customizing || _stashing || _scheduling;
 
   /// Shows the stashes, [id]'s if given.
   void _showStash([int? id]) {
@@ -1601,6 +1619,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     setState(() {
       _stashing = true;
       _customizing = false;
+      _scheduling = false;
       _stashShown = id;
     });
   }
@@ -3609,6 +3628,10 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
           ? null
           : () => _stashing ? _closeCustomize() : _showStash(),
       stashing: _stashing,
+      onSchedule: agent != null || ScheduledTasks.current == null
+          ? null
+          : () => _scheduling ? _closeCustomize() : _showSchedule(),
+      scheduling: _scheduling,
       // Opened on the Stash page, which an agent's window has not.
       stashes: switch (StashController.current) {
         final stash? when agent == null => sidebarStashes(stash, _showStash),
@@ -5005,6 +5028,18 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
       };
 
   Widget _buildGrid({required bool showToggle}) {
+    if (_scheduling) {
+      if (ScheduledTasks.current case final tasks?) {
+        return _footless(
+          ScheduledTasksView(
+            tasks: tasks,
+            workspace: _workspace,
+            onOpen: _openAgent,
+            island: AppColors.conversationSurface,
+          ),
+        );
+      }
+    }
     if (_stashing) {
       if (StashController.current case final stash?) {
         return _footless(_buildStash(stash, showToggle: showToggle));

@@ -6301,7 +6301,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sidebarSearch => '搜索';
 
   @override
-  String get sidebarCustomize => '技能';
+  String get sidebarCustomize => '自定义';
 
   @override
   String get sidebarOpenProject => '打开项目';
@@ -14626,4 +14626,163 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get remoteDialogShortcutHint => '↑↓ 切换 · ↵ 连接';
+
+  @override
+  String get scheduleTitle => '定时任务';
+
+  @override
+  String get scheduleNew => '新建任务';
+
+  @override
+  String get scheduleEditTitle => '编辑任务';
+
+  @override
+  String get scheduleOnGroup => '已开启';
+
+  @override
+  String get schedulePausedGroup => '已暂停';
+
+  @override
+  String get scheduleEmpty =>
+      '还没有定时任务。定时任务会按时把提示词发到绑定的对话里；BaoCode 开着时才运行，关着时错过的会在下次打开时补跑一次。';
+
+  @override
+  String get schedulePause => '暂停';
+
+  @override
+  String get scheduleResume => '恢复';
+
+  @override
+  String get scheduleRunNow => '立即运行';
+
+  @override
+  String get scheduleEdit => '编辑';
+
+  @override
+  String get scheduleMore => '更多操作';
+
+  @override
+  String scheduleDeleteConfirm(String name) {
+    return '删除定时任务“$name”？';
+  }
+
+  @override
+  String get scheduleName => '名称';
+
+  @override
+  String get scheduleNameHint => '不填就用提示词的第一行';
+
+  @override
+  String get schedulePromptHint => '每次运行时要发送的内容';
+
+  @override
+  String get scheduleRepeat => '重复';
+
+  @override
+  String get scheduleRepeatMinutes => '每隔几分钟';
+
+  @override
+  String get scheduleRepeatHourly => '每小时';
+
+  @override
+  String get scheduleRepeatDaily => '每天';
+
+  @override
+  String get scheduleRepeatWeekdays => '工作日';
+
+  @override
+  String get scheduleRepeatWeekly => '每周';
+
+  @override
+  String get scheduleEveryMinutesField => '每隔（分钟）';
+
+  @override
+  String get scheduleEveryHoursField => '每隔（小时）';
+
+  @override
+  String get scheduleAtMinute => '在第几分钟';
+
+  @override
+  String get scheduleTime => '时间';
+
+  @override
+  String get scheduleDays => '星期';
+
+  @override
+  String get scheduleWeekdayNames => '周一,周二,周三,周四,周五,周六,周日';
+
+  @override
+  String get scheduleDaySeparator => '、';
+
+  @override
+  String get scheduleAdvanced => '高级';
+
+  @override
+  String get scheduleNewChat => '每次运行时都开启新聊天';
+
+  @override
+  String get scheduleRunsIn => '运行于';
+
+  @override
+  String get scheduleNoConversations => '先开始一个对话';
+
+  @override
+  String get scheduleConversationGone => '绑定的对话已不存在';
+
+  @override
+  String scheduleEveryMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '每 $count 分钟',
+      one: '每分钟',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String scheduleEveryHours(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '每 $count 小时',
+      one: '每小时',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String scheduleDailyAt(String time) {
+    return '每天 $time';
+  }
+
+  @override
+  String scheduleWeekdaysAt(String time) {
+    return '工作日 $time';
+  }
+
+  @override
+  String scheduleWeeklyAt(String days, String time) {
+    return '每$days $time';
+  }
+
+  @override
+  String scheduleToday(String time) {
+    return '今天 $time';
+  }
+
+  @override
+  String scheduleTomorrow(String time) {
+    return '明天 $time';
+  }
+
+  @override
+  String scheduleOnDate(int month, int day, String time) {
+    return '$month月$day日 $time';
+  }
+
+  @override
+  String scheduleSentBy(String name) {
+    return '定时任务 · $name';
+  }
 }

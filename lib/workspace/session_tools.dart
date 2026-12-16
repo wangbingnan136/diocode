@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
-
 import '../bots/bot_tools.dart';
 import '../chat/chat_models.dart';
 import '../chat/chat_session.dart';
@@ -728,8 +726,8 @@ abstract final class SessionTools {
     );
   }
 
-  /// [text] as a message from another agent, [from] it: shown as its card.
-  @visibleForTesting
+  /// [text] as a message from another agent, [from] it: shown as its card
+  /// (a scheduled task's too, scheduled_delivery.dart).
   static String agentMessage(String from, String text, {String? session}) =>
       '<agent-message from="${from.replaceAll('"', "'")}"'
       '${session == null ? '' : ' session="${session.replaceAll('"', '')}"'}>'
