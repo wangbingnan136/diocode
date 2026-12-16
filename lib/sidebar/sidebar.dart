@@ -1486,10 +1486,7 @@ class _SidebarState extends State<Sidebar>
         children: [
           GiveWay.fill(
             minWidth: 44,
-            Align(
-              alignment: Alignment.centerLeft,
-              child: _buildHostSwitcher(),
-            ),
+            Align(alignment: Alignment.centerLeft, child: _buildHostSwitcher()),
           ),
           GiveWay(
             SidebarAttentionButton(
@@ -4406,10 +4403,7 @@ class _MoreRow extends StatelessWidget {
         hovered: hovered,
         height: 26,
         margin: const EdgeInsets.symmetric(horizontal: Sidebar.rowInset),
-        padding: const EdgeInsets.only(
-          left: Sidebar._textIndent,
-          right: 8,
-        ),
+        padding: const EdgeInsets.only(left: Sidebar._textIndent, right: 8),
         borderRadius: BorderRadius.circular(Sidebar.rowRadius),
         alignment: Alignment.centerLeft,
         child: Text(

@@ -2810,22 +2810,25 @@ void main() {
     expect(tester.widget<IdeListRow>(rowOf('Chat a4')).paintSelection, isTrue);
   });
 
-  testWidgets('project headers, thread titles, and show more share one left rail', (
-    tester,
-  ) async {
-    await pumpKept(
-      tester,
-      KeptCatalog([
-        for (var i = 1; i <= 7; i++) kept('a$i', '/tmp/alpha', i),
-        kept('b1', '/tmp/beta', 10),
-      ]),
-    );
-    final projectLeft = tester.getTopLeft(inSidebar(find.text('alpha'))).dx;
-    final threadLeft = tester.getTopLeft(inSidebar(find.text('Chat a1'))).dx;
-    final moreLeft = tester.getTopLeft(inSidebar(find.textContaining('Show more'))).dx;
-    expect(threadLeft, closeTo(projectLeft, 0.5));
-    expect(moreLeft, closeTo(projectLeft, 0.5));
-  });
+  testWidgets(
+    'project headers, thread titles, and show more share one left rail',
+    (tester) async {
+      await pumpKept(
+        tester,
+        KeptCatalog([
+          for (var i = 1; i <= 7; i++) kept('a$i', '/tmp/alpha', i),
+          kept('b1', '/tmp/beta', 10),
+        ]),
+      );
+      final projectLeft = tester.getTopLeft(inSidebar(find.text('alpha'))).dx;
+      final threadLeft = tester.getTopLeft(inSidebar(find.text('Chat a1'))).dx;
+      final moreLeft = tester
+          .getTopLeft(inSidebar(find.textContaining('Show more')))
+          .dx;
+      expect(threadLeft, closeTo(projectLeft, 0.5));
+      expect(moreLeft, closeTo(projectLeft, 0.5));
+    },
+  );
 
   testWidgets('selection slide respects reduced motion', (tester) async {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
