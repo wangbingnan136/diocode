@@ -1,7 +1,7 @@
 import 'package:baocode/settings/user_settings.dart' show GlobalStorage;
 import 'package:baocode/workspace/pane_widths.dart';
 import 'package:baocode/workspace/workspace_page_header.dart'
-    show WorkspaceSearchHeader;
+    show WorkspaceSearchField, WorkspaceSearchHeader;
 import 'package:baocode/chat/chat_screen.dart';
 import 'package:baocode/customize/agent_plugins_pane.dart';
 import 'package:baocode/customize/customization_store.dart';
@@ -337,10 +337,11 @@ void main() {
 
       expect(find.byType(AgentPluginsPane), findsOneWidget);
       // The page has no title of its own (the sidebar and the title bar
-      // name it): the search header is the same as Customize's, its actions
-      // beside the search field.
+      // name it), and on this machine no header across it either: its
+      // search heads the list, and its actions the detail.
       expect(find.text('Plugins'), findsNothing);
-      expect(find.byType(WorkspaceSearchHeader), findsOneWidget);
+      expect(find.byType(WorkspaceSearchHeader), findsNothing);
+      expect(find.byType(WorkspaceSearchField), findsOneWidget);
       expect(find.text('Build with Chat'), findsOneWidget);
       // Only the single header Install plugin chip is shown when a plugin is
       // installed (no duplicate inside the Installed section header).
@@ -361,9 +362,14 @@ void main() {
       expect(inList('Codex'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 220));
       expect(inList('Codex'), findsNothing);
+      // What there is to install is on the list's other tab.
+      await tester.tap(find.byKey(const ValueKey('plugins-tab:discover')));
+      await tester.pump();
       expect(inList('Gemini CLI'), findsOneWidget);
 
       await tester.tap(find.byIcon(Codicons.close));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('plugins-tab:mine')));
       await tester.pump();
       expect(inList('Codex'), findsOneWidget);
 

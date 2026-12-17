@@ -1,6 +1,7 @@
 import 'dart:async' show Completer;
 
 import 'package:baocode/customize/agent_plugins_pane.dart';
+import 'package:baocode/feature_plugins.dart';
 import 'package:baocode/customize/customizations.dart';
 import 'package:baocode/ide/ide_button.dart';
 import 'package:baocode/ide/ide_hover.dart' show IdeActionButton, IdeHover;
@@ -448,6 +449,85 @@ void main() {
     await tester.pump();
   }
 
+  /// Shows the list's tab of what there is to install, which the catalog's
+  /// rows are on (the plugins the user has are on the first).
+  Future<void> showDiscover(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('plugins-tab:discover')));
+    await tester.pump();
+  }
+
+  testWidgets('the list: its two tabs, the kind it is narrowed to, its groups '
+      'folded; a feature picked shows beside it', (tester) async {
+    FeaturePlugins.register(
+      FeaturePlugin(
+        id: 'test',
+        icon: Codicons.note,
+        label: (_) => 'Test feature',
+        description: (_) => 'What it does',
+        start: () => () {},
+      ),
+    );
+    addTearDown(() => FeaturePlugins.unregister('test'));
+    final manager = _FakeKernelPluginManager(
+      installed: [_record(id: 'codex', label: 'Codex', version: '0.2.0')],
+      catalog: const [
+        CatalogEntry(
+          id: 'gemini',
+          name: '@baocode/kernel-gemini',
+          label: 'Gemini CLI',
+          description: 'Gemini',
+          source: 'bundled:gemini',
+          bundled: true,
+          protocol: 'acp',
+        ),
+      ],
+    );
+    await pumpPane(tester, manager: manager);
+    Finder group(String id) => find.byKey(ValueKey('plugins-group:$id'));
+    Finder inList(String text) =>
+        find.descendant(of: find.byType(ListView), matching: find.text(text));
+
+    // What the user has, by kind: the app's feature, then the agent.
+    expect(group('mine:feature'), findsOneWidget);
+    expect(group('mine:agent'), findsOneWidget);
+    expect(inList('Test feature'), findsOneWidget);
+    expect(inList('Codex'), findsOneWidget);
+    expect(inList('Gemini CLI'), findsNothing);
+    expect(find.text('Showing 2'), findsOneWidget);
+
+    // Narrowed to the features, and to all again.
+    await tester.tap(find.byKey(const ValueKey('plugins-kind:feature')));
+    await tester.pump();
+    expect(group('mine:agent'), findsNothing);
+    expect(find.text('Showing 1'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('plugins-kind:all')));
+    await tester.pump();
+
+    // A group folded hides its rows; all of them folded, and unfolded.
+    await tester.tap(group('mine:agent'));
+    await tester.pumpAndSettle();
+    expect(inList('Codex'), findsNothing);
+    expect(inList('Test feature'), findsOneWidget);
+    await tester.tap(find.text('Collapse all'));
+    await tester.pumpAndSettle();
+    expect(inList('Test feature'), findsNothing);
+    await tester.tap(find.text('Expand all'));
+    await tester.pumpAndSettle();
+    expect(inList('Codex'), findsOneWidget);
+
+    // A feature picked: its detail, and where it is among the plugins.
+    await tester.tap(inList('Test feature'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('feature-detail:test')), findsOneWidget);
+    expect(find.text('Plugins / Features / Test feature'), findsOneWidget);
+
+    // The other tab: what there is to install.
+    await showDiscover(tester);
+    expect(inList('Gemini CLI'), findsOneWidget);
+    expect(inList('Codex'), findsNothing);
+    expect(find.text('Showing 1'), findsOneWidget);
+  });
+
   testWidgets('renders desktop-only fallback when manager is null', (
     tester,
   ) async {
@@ -534,11 +614,18 @@ void main() {
       Finder inList(String text) =>
           find.descendant(of: find.byType(ListView), matching: find.text(text));
       expect(find.text('Check status'), findsOneWidget);
-      expect(find.text('Installed'), findsOneWidget);
-      expect(find.text('Claude Code Extensions'), findsOneWidget);
-      expect(find.text('Available'), findsOneWidget);
+      Finder group(String id) => find.byKey(ValueKey('plugins-group:$id'));
+      expect(group('mine:agent'), findsOneWidget);
+      expect(group('mine:extension'), findsOneWidget);
       expect(inList('Codex'), findsOneWidget);
       expect(find.text('context7'), findsOneWidget);
+      expect(find.text('Gemini CLI'), findsNothing);
+      // What there is to install is on the other tab, the ones whose CLI is
+      // on this machine in a group of their own, first.
+      await showDiscover(tester);
+      expect(group('discover:ready'), findsOneWidget);
+      expect(group('discover:agent'), findsOneWidget);
+      expect(inList('Codex'), findsNothing);
       expect(find.text('Gemini CLI'), findsOneWidget);
       expect(find.text('Pi'), findsOneWidget);
       expect(find.text('Ready'), findsOneWidget);
@@ -558,6 +645,8 @@ void main() {
       _expectNoForbiddenTerms(tester);
 
       // Clicking a Claude Code extension previews its detail view.
+      await tester.tap(find.byKey(const ValueKey('plugins-tab:mine')));
+      await tester.pump();
       await tester.tap(find.text('context7'));
       await tester.pump();
       expect(find.text('{"name":"context7"}'), findsOneWidget);
@@ -569,6 +658,7 @@ void main() {
         extensions: const [extension],
         query: 'pi-rpc',
       );
+      await showDiscover(tester);
       expect(inList('Pi'), findsOneWidget);
       expect(inList('Gemini CLI'), findsNothing);
       expect(inList('Codex'), findsNothing);
@@ -832,6 +922,7 @@ void main() {
     final manager = _FakeKernelPluginManager(initialized: false);
     await pumpPane(tester, manager: manager);
     expect(manager.probeCalls, 0);
+    await showDiscover(tester);
     expect(find.text('Loading available plugins…'), findsOneWidget);
 
     manager.finishInitialize();
@@ -866,6 +957,7 @@ void main() {
       );
 
       await pumpPane(tester, manager: manager);
+      await showDiscover(tester);
       await tester.tap(find.text('Install'));
       await tester.pump();
       expect(manager.installCalls, [const BundledPluginSource('pi')]);
@@ -1050,10 +1142,11 @@ void main() {
       size: const Size(600, 800),
     );
     expect(find.text('Check status'), findsOneWidget);
-    expect(find.text('Installed'), findsNothing);
+    final agents = find.byKey(const ValueKey('plugins-group:mine:agent'));
+    expect(agents, findsNothing);
     await tester.tap(find.bySemanticsLabel('Back'));
     await tester.pump();
-    expect(find.text('Installed'), findsOneWidget);
+    expect(agents, findsOneWidget);
 
     // Delayed init resolves pending deep-linked plugin id.
     final pending = _FakeKernelPluginManager(initialized: false);
@@ -1078,8 +1171,9 @@ void main() {
         onCreateWithChat: () => createTapped++,
       );
       expect(find.text('Extend BaoCode with plugins'), findsOneWidget);
-      expect(find.text('Build with Chat'), findsOneWidget);
-      await tester.tap(find.text('Build with Chat'));
+      // Over the detail, and in the welcome under it.
+      expect(find.text('Build with Chat'), findsNWidgets(2));
+      await tester.tap(find.text('Build with Chat').last);
       await tester.pump();
       expect(createTapped, 1);
       _expectNoForbiddenTerms(tester);
@@ -1121,6 +1215,7 @@ void main() {
         ],
       );
       await pumpPane(tester, manager: manager);
+      await showDiscover(tester);
 
       await tester.tap(find.text('Empty HTTPS'));
       await tester.pump();
@@ -1162,6 +1257,7 @@ void main() {
     );
 
     await pumpPane(tester, manager: manager);
+    await showDiscover(tester);
     final piInstall = find.descendant(
       of: find.byKey(const ValueKey('catalog-row:pi')),
       matching: find.text('Install'),
@@ -1226,6 +1322,8 @@ void main() {
         listWidth: 280,
         size: const Size(1200, 800),
       );
+      expect(tester.takeException(), isNull);
+      await showDiscover(tester);
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('Install'));
       await tester.pump();
@@ -1357,6 +1455,7 @@ void main() {
       expect(find.text('自定义 ACP'), findsNWidgets(2));
       expect(find.text('连接任意 ACP 智能体'), findsOneWidget);
       expect(find.text('运行 acp login 登录'), findsOneWidget);
+      await showDiscover(tester);
       expect(find.text('目录 ACP'), findsOneWidget);
       expect(find.text('目录描述'), findsOneWidget);
       // Multiple groups rendered with headings + General fallback for ungrouped.

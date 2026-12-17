@@ -47,6 +47,9 @@ import '../workspace/editor_launcher.dart' show openExternal;
 import '../workspace/window_controls.dart';
 import '../workspace/workspace_page_header.dart' show WorkspaceWidthBuilder;
 import 'customizations.dart';
+import '../feature_plugins.dart';
+import 'feature_plugin_row.dart';
+import 'plugin_list_chrome.dart';
 
 /// Builds a list row for an existing Claude Code extension inside
 /// [AgentPluginsPane].
@@ -187,6 +190,35 @@ final class _ExtensionSelection extends _PluginSelection {
   final String identity;
 }
 
+/// One of the app's own features ([FeaturePlugins]).
+final class _FeatureSelection extends _PluginSelection {
+  const _FeatureSelection(this.id);
+  final String id;
+}
+
+/// The list's two tabs: the plugins the user has, and the ones to get.
+enum _PluginTab { mine, discover }
+
+/// What the list is narrowed to.
+enum _PluginKind { feature, agent, extension }
+
+/// A group of the list's rows, folded and unfolded as a whole.
+class _PluginGroup {
+  const _PluginGroup({
+    required this.id,
+    required this.title,
+    required this.rows,
+    this.hint,
+    this.accent,
+  });
+
+  final String id;
+  final String title;
+  final List<Widget> rows;
+  final String? hint;
+  final Color? accent;
+}
+
 String _extensionIdentity(Customization item) =>
     '${item.kind.name}\u0000${item.scope.name}\u0000${item.path}\u0000${item.name}';
 
@@ -212,6 +244,13 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
   bool _userDismissed = false;
   _PluginSelection? _selection;
   String? _pendingPluginId;
+  _PluginTab _tab = _PluginTab.mine;
+
+  /// The kind the list is narrowed to; null for all of them.
+  _PluginKind? _kind;
+
+  /// The groups folded, by [_PluginGroup.id].
+  final Set<String> _folded = {};
   late double? _listWidth = widget.listWidth;
   ({double x, double width})? _dragStart;
 
@@ -343,7 +382,7 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
           _toggleErrors.remove(id);
           changed = true;
         }
-      case _ExtensionSelection() || null:
+      case _ExtensionSelection() || _FeatureSelection() || null:
         break;
     }
     if (changed && mounted) setState(() {});
@@ -368,6 +407,9 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
     _userDismissed = false;
     if (_resolvePluginSelection(manager, id) case final resolved?) {
       _selection = resolved;
+      _tab = resolved is _CatalogSelection
+          ? _PluginTab.discover
+          : _PluginTab.mine;
       _pendingPluginId = null;
     } else if (!manager.initialized) {
       _pendingPluginId = id;
@@ -594,11 +636,19 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
         );
         if (!wide) {
           if (detail != null) return detail;
-          return _buildListPane(
-            context,
-            manager,
-            selection: selection,
-            split: false,
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ?_buildDetailBar(context, manager, null),
+              Expanded(
+                child: _buildListPane(
+                  context,
+                  manager,
+                  selection: selection,
+                  split: false,
+                ),
+              ),
+            ],
           );
         }
         final width = _widthOfList(room);
@@ -619,7 +669,17 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
                   ),
                 ),
                 _sash(room, dragging: dragging),
-                Expanded(child: detail ?? _buildEmptyDetail(context, manager)),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ?_buildDetailBar(context, manager, selection),
+                      Expanded(
+                        child: detail ?? _buildEmptyDetail(context, manager),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
             if (dragging)
@@ -688,196 +748,258 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
           entry,
     ];
 
-    final showInstallChip =
-        widget.showInstallChip ?? (widget.listHeaderBuilder == null);
     final showExtensionsEmpty =
         !searching &&
         widget.showExtensionsEmptyHint &&
         extensions.isEmpty &&
         installedAll.isEmpty;
-    final showExtensions = extensions.isNotEmpty || showExtensionsEmpty;
-    final showAvailable =
-        manager != null &&
-        (available.isNotEmpty ||
-            (!searching && (!manager.initialized || manager.catalog.isEmpty)));
-    final hasAnySearchHit =
-        installed.isNotEmpty || extensions.isNotEmpty || available.isNotEmpty;
+    final features = featurePluginsMatching(context, query);
+    bool shows(_PluginKind kind) => _kind == null || _kind == kind;
+    bool ready(CatalogEntry entry) =>
+        manager?.cliProbes[entry.id]?.available ?? false;
+
+    // The groups of the tab that shows: what the user has, by kind; or what
+    // there is to get, the ones whose CLI is on this machine first.
+    final groups = <_PluginGroup>[
+      if (_tab == _PluginTab.mine) ...[
+        if (shows(_PluginKind.feature) && features.isNotEmpty)
+          _PluginGroup(
+            id: 'mine:feature',
+            title: l10n.pluginsCategoryFeatures,
+            rows: [
+              for (final feature in features)
+                FeaturePluginRow(
+                  key: ValueKey('feature-row:${feature.id}'),
+                  plugin: feature,
+                  selected:
+                      selection is _FeatureSelection &&
+                      selection.id == feature.id,
+                  onSelect: () => _select(_FeatureSelection(feature.id)),
+                ),
+            ],
+          ),
+        if (manager != null && shows(_PluginKind.agent) && installed.isNotEmpty)
+          _PluginGroup(
+            id: 'mine:agent',
+            title: l10n.pluginsCategoryAgents,
+            rows: [
+              for (final record in installed)
+                _InstalledListRow(
+                  key: ValueKey('installed-row:${record.id}'),
+                  record: record,
+                  iconBuilder: buildPluginIcon(
+                    record.manifest.icon,
+                    packageDir: manager.installDirOf(record.id),
+                  ),
+                  cliProbe: manager.cliProbes[record.id],
+                  selected:
+                      selection is _InstalledSelection &&
+                      selection.id == record.id,
+                  toggling: _togglingIds.contains(record.id),
+                  onSelect: () => _select(_InstalledSelection(record.id)),
+                  onToggle: (enabled) =>
+                      unawaited(_toggleEnabled(manager, record.id, enabled)),
+                ),
+            ],
+          ),
+        if (shows(_PluginKind.extension) && extensions.isNotEmpty)
+          _PluginGroup(
+            id: 'mine:extension',
+            title: l10n.pluginsSectionExtensions,
+            rows: [
+              for (final item in extensions)
+                _buildExtensionRow(context, item, selection),
+            ],
+          ),
+      ] else if (manager != null && shows(_PluginKind.agent))
+        for (final here in const [true, false])
+          if (available.any((entry) => ready(entry) == here))
+            _PluginGroup(
+              id: here ? 'discover:ready' : 'discover:agent',
+              title: here ? l10n.pluginsGroupReady : l10n.pluginsCategoryAgents,
+              hint: here ? l10n.pluginsGroupReadyHint : null,
+              accent: here ? AppColors.added : null,
+              rows: [
+                for (final entry in available)
+                  if (ready(entry) == here)
+                    _CatalogListRow(
+                      key: ValueKey('catalog-row:${entry.id}'),
+                      entry: entry,
+                      iconBuilder: manager.catalogIconOf(entry),
+                      cliProbe: manager.cliProbes[entry.id],
+                      selected:
+                          selection is _CatalogSelection &&
+                          selection.id == entry.id,
+                      installing: _catalogInstalling[entry.id],
+                      error: _catalogErrors[entry.id],
+                      onSelect: () => _select(_CatalogSelection(entry.id)),
+                      onInstall: () =>
+                          unawaited(_installCatalogEntry(manager, entry)),
+                    ),
+              ],
+            ),
+    ];
+    final shown = groups.fold(0, (count, group) => count + group.rows.length);
+    final allFolded =
+        groups.isNotEmpty && groups.every((g) => _folded.contains(g.id));
+    final faint = TextStyle(color: AppColors.textFaint, fontSize: 12.5);
 
     Widget buildColumn(double side) {
       final header = widget.listHeaderBuilder?.call(side);
-      var firstSection = true;
-      double sectionGap() {
-        final gap = firstSection ? (header == null ? 16.0 : 10.0) : 20.0;
-        firstSection = false;
-        return gap;
-      }
-
+      final inset = math.max(10.0, side - 6);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ?header,
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              side,
+              header == null ? 12 : 8,
+              side,
+              8,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PluginListTabs(
+                  tabs: [
+                    PluginListTab(
+                      id: _PluginTab.mine.name,
+                      label: l10n.pluginsTabMine,
+                      count:
+                          FeaturePlugins.all.length +
+                          installedAll.length +
+                          widget.extensions.length,
+                    ),
+                    PluginListTab(
+                      id: _PluginTab.discover.name,
+                      label: l10n.pluginsTabDiscover,
+                      count: catalogUninstalled.length,
+                      dot: catalogUninstalled.any(ready),
+                    ),
+                  ],
+                  selected: _tab.name,
+                  onSelect: (id) =>
+                      setState(() => _tab = _PluginTab.values.byName(id)),
+                ),
+                const SizedBox(height: 8),
+                PluginKindPills(
+                  all: l10n.paletteFilterAll,
+                  kinds: [
+                    (_PluginKind.feature.name, l10n.pluginsCategoryFeatures),
+                    (_PluginKind.agent.name, l10n.pluginsCategoryAgents),
+                    (
+                      _PluginKind.extension.name,
+                      l10n.pluginsCategoryExtensions,
+                    ),
+                  ],
+                  selected: _kind?.name,
+                  onSelect: (id) => setState(
+                    () => _kind = id == null
+                        ? null
+                        : _PluginKind.values.byName(id),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                PluginListSummary(
+                  text: l10n.pluginsShowing(shown),
+                  action: allFolded
+                      ? l10n.pluginsExpandAll
+                      : l10n.pluginsCollapseAll,
+                  onAction: () => setState(() {
+                    final ids = [for (final group in groups) group.id];
+                    allFolded ? _folded.removeAll(ids) : _folded.addAll(ids);
+                  }),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: AppColors.partBorder),
           Expanded(
             child: ScrollEdgeFade(
               fadeLength: 28,
               child: ListView(
                 controller: _listScroll,
-                padding: EdgeInsets.fromLTRB(side, 0, side, 32),
+                padding: EdgeInsets.fromLTRB(inset, 6, inset, 32),
                 children: [
-                  if (manager == null) ...[
-                    SizedBox(height: sectionGap()),
-                    _GroupCard(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 12,
-                          ),
-                          child: Text(
-                            l10n.pluginsUnsupported,
-                            style: TextStyle(
-                              color: AppColors.textMuted,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  if (searching && !hasAnySearchHit) ...[
-                    SizedBox(height: sectionGap()),
+                  if (manager == null)
                     Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
                       child: Text(
-                        l10n.pluginsNoMatches,
+                        l10n.pluginsUnsupported,
                         style: TextStyle(
-                          color: AppColors.textFaint,
+                          color: AppColors.textMuted,
                           fontSize: 12.5,
                         ),
                       ),
                     ),
-                  ] else ...[
-                    if (manager != null &&
-                        (installed.isNotEmpty || !searching)) ...[
-                      SizedBox(height: sectionGap()),
-                      _SectionHeader(
-                        title: l10n.pluginsSectionInstalled,
-                        count: installed.length,
-                        trailing: showInstallChip
-                            ? _PillButton(
-                                label: l10n.pluginsInstallButton,
-                                icon: Icons.add_rounded,
-                                outlined: true,
-                                onTap: _requestInstall,
-                              )
-                            : null,
-                      ),
-                      const SizedBox(height: 8),
-                      if (installed.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Text(
-                            l10n.pluginsEmptyInstalled,
-                            style: TextStyle(
-                              color: AppColors.textFaint,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        )
-                      else
-                        _GroupCard(
-                          children: [
-                            for (final record in installed)
-                              _InstalledListRow(
-                                key: ValueKey('installed-row:${record.id}'),
-                                record: record,
-                                iconBuilder: buildPluginIcon(
-                                  record.manifest.icon,
-                                  packageDir: manager.installDirOf(record.id),
-                                ),
-                                cliProbe: manager.cliProbes[record.id],
-                                selected:
-                                    selection is _InstalledSelection &&
-                                    selection.id == record.id,
-                                toggling: _togglingIds.contains(record.id),
-                                onSelect: () =>
-                                    _select(_InstalledSelection(record.id)),
-                                onToggle: (enabled) => unawaited(
-                                  _toggleEnabled(manager, record.id, enabled),
-                                ),
-                              ),
-                          ],
-                        ),
-                    ],
-                    if (showExtensions) ...[
-                      SizedBox(height: sectionGap()),
-                      _SectionHeader(
-                        title: l10n.pluginsSectionExtensions,
-                        count: extensions.length,
-                      ),
-                      const SizedBox(height: 8),
-                      if (extensions.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: SelectableText(
-                            l10n.customizeEmptyPlugins,
-                            style: TextStyle(
-                              color: AppColors.textFaint,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        )
-                      else
-                        _GroupCard(
-                          children: [
-                            for (final item in extensions)
-                              _buildExtensionRow(context, item, selection),
-                          ],
-                        ),
-                    ],
-                    if (showAvailable) ...[
-                      SizedBox(height: sectionGap()),
-                      _SectionHeader(
-                        title: l10n.pluginsSectionAvailable,
-                        count: available.length,
-                      ),
-                      const SizedBox(height: 8),
-                      if (manager.catalog.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Text(
-                            manager.initialized
-                                ? l10n.pluginsCatalogEmpty
-                                : l10n.pluginsCatalogLoading,
-                            style: TextStyle(
-                              color: AppColors.textFaint,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        )
-                      else
-                        _GroupCard(
-                          children: [
-                            for (final entry in available)
-                              _CatalogListRow(
-                                key: ValueKey('catalog-row:${entry.id}'),
-                                entry: entry,
-                                iconBuilder: manager.catalogIconOf(entry),
-                                cliProbe: manager.cliProbes[entry.id],
-                                selected:
-                                    selection is _CatalogSelection &&
-                                    selection.id == entry.id,
-                                installing: _catalogInstalling[entry.id],
-                                error: _catalogErrors[entry.id],
-                                onSelect: () =>
-                                    _select(_CatalogSelection(entry.id)),
-                                onInstall: () => unawaited(
-                                  _installCatalogEntry(manager, entry),
-                                ),
-                              ),
-                          ],
-                        ),
-                    ],
+                  for (final group in groups) ...[
+                    const SizedBox(height: 4),
+                    PluginGroupHeader(
+                      id: group.id,
+                      title: group.title,
+                      count: group.rows.length,
+                      hint: group.hint,
+                      accent: group.accent,
+                      // A search shows what it found, folded or not.
+                      folded: !searching && _folded.contains(group.id),
+                      onTap: () => setState(() {
+                        if (!_folded.remove(group.id)) _folded.add(group.id);
+                      }),
+                    ),
+                    if (searching || !_folded.contains(group.id))
+                      PluginGroupRows(children: group.rows),
                   ],
+                  if (groups.isEmpty && _tab == _PluginTab.mine)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 24, 6, 8),
+                      child: Column(
+                        children: [
+                          Text(
+                            searching
+                                ? l10n.pluginsNoMatches
+                                : l10n.pluginsMineEmpty,
+                            textAlign: TextAlign.center,
+                            style: faint,
+                          ),
+                          if (manager != null) ...[
+                            const SizedBox(height: 10),
+                            IdeButton(
+                              label: l10n.pluginsGoDiscover,
+                              secondary: true,
+                              onPressed: () =>
+                                  setState(() => _tab = _PluginTab.discover),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  if (groups.isEmpty &&
+                      _tab == _PluginTab.discover &&
+                      manager != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 24, 6, 8),
+                      child: Text(
+                        // Nothing to get yet, or nothing of what was asked.
+                        !searching &&
+                                shows(_PluginKind.agent) &&
+                                manager.catalog.isEmpty
+                            ? (manager.initialized
+                                  ? l10n.pluginsCatalogEmpty
+                                  : l10n.pluginsCatalogLoading)
+                            : l10n.pluginsNoMatches,
+                        textAlign: TextAlign.center,
+                        style: faint,
+                      ),
+                    ),
+                  if (showExtensionsEmpty && _tab == _PluginTab.mine)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 12, 6, 4),
+                      child: SelectableText(
+                        l10n.customizeEmptyPlugins,
+                        style: faint,
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -962,6 +1084,17 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
           onInstall: () => unawaited(_installCatalogEntry(manager, entry)),
           openUrl: _openUrl,
         );
+      case _FeatureSelection(:final id):
+        final plugin = FeaturePlugins.all
+            .where((plugin) => plugin.id == id)
+            .firstOrNull;
+        if (plugin == null) return null;
+        return _FeaturePluginDetail(
+          key: ValueKey('feature-detail:$id'),
+          plugin: plugin,
+          split: split,
+          onBack: () => _select(null),
+        );
       case _ExtensionSelection(:final identity):
         final item = widget.extensions
             .where((ext) => _extensionIdentity(ext) == identity)
@@ -981,6 +1114,88 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
           onBack: () => _select(null),
         );
     }
+  }
+
+  /// Over the detail: where it is among the plugins, and the page's two
+  /// actions (the page's header had them, before its search went into the
+  /// list). Null with neither.
+  Widget? _buildDetailBar(
+    BuildContext context,
+    KernelPluginManager? manager,
+    _PluginSelection? selection,
+  ) {
+    final l10n = context.l10n;
+    final locale = _localeTag(context);
+    final (String, String)? at = switch (selection) {
+      _FeatureSelection(:final id) => switch (FeaturePlugins.all
+          .where((plugin) => plugin.id == id)
+          .firstOrNull) {
+        final plugin? => (l10n.pluginsCategoryFeatures, plugin.label(context)),
+        null => null,
+      },
+      _InstalledSelection(:final id) => switch (manager?.installed
+          .where((record) => record.id == id)
+          .firstOrNull) {
+        final record? => (
+          l10n.pluginsCategoryAgents,
+          record.manifest.labelFor(locale),
+        ),
+        null => null,
+      },
+      _CatalogSelection(:final id) => switch (manager?.catalog
+          .where((entry) => entry.id == id)
+          .firstOrNull) {
+        final entry? => (l10n.pluginsCategoryAgents, entry.labelFor(locale)),
+        null => null,
+      },
+      _ExtensionSelection(:final identity) => switch (widget.extensions
+          .where((item) => _extensionIdentity(item) == identity)
+          .firstOrNull) {
+        final item? => (l10n.pluginsCategoryExtensions, item.name),
+        null => null,
+      },
+      null => null,
+    };
+    final actions =
+        manager != null &&
+        (widget.showInstallChip ?? (widget.listHeaderBuilder == null));
+    if (at == null && !actions) return null;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 8, 16, 8),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.partBorder)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              [l10n.sidebarPlugins, ?at?.$1, ?at?.$2].join(' / '),
+              key: const ValueKey('plugins-crumbs'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+            ),
+          ),
+          if (actions) ...[
+            if (widget.onCreateWithChat case final create?) ...[
+              const SizedBox(width: 8),
+              _PillButton(
+                label: l10n.pluginsCreateWithChat,
+                icon: Codicons.sparkle,
+                outlined: true,
+                onTap: create,
+              ),
+            ],
+            const SizedBox(width: 8),
+            _PillButton(
+              label: l10n.pluginsInstallButton,
+              icon: Icons.add_rounded,
+              onTap: _requestInstall,
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _buildEmptyDetail(BuildContext context, KernelPluginManager? manager) {
@@ -1082,76 +1297,78 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({
-    required this.title,
-    required this.count,
-    this.trailing,
+class _FeaturePluginDetail extends StatelessWidget {
+  const _FeaturePluginDetail({
+    super.key,
+    required this.plugin,
+    required this.split,
+    required this.onBack,
   });
 
-  final String title;
-  final int count;
-  final Widget? trailing;
+  final FeaturePlugin plugin;
+  final bool split;
+  final VoidCallback onBack;
 
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: const BoxConstraints(minHeight: 26),
-    child: Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      alignment: WrapAlignment.spaceBetween,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: AppColors.text,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: FeaturePlugins.changes,
+    builder: (context, _) {
+      final l10n = context.l10n;
+      final label = plugin.label(context);
+      final on = FeaturePlugins.isOn(plugin.id);
+      return _DetailScrollFrame(
+        split: split,
+        title: label,
+        onBack: onBack,
+        children: [
+          _DetailCard(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FeaturePluginIcon(plugin: plugin, size: 44),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            label,
+                            style: SettingsText.title.copyWith(fontSize: 16),
+                          ),
+                          _Badge(label: l10n.pluginsCategoryFeatures),
+                          _Badge(label: l10n.modelsBuiltinBadge),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        plugin.description(context),
+                        style: SettingsText.description,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+                const SizedBox(width: 12),
+                Text(
+                  on ? l10n.customizeEnabled : l10n.customizeDisabled,
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                ),
+                const SizedBox(width: 8),
+                IdeSwitch(
+                  value: on,
+                  semanticLabel: l10n.pluginsToggleSemantic(label),
+                  onChanged: (value) => FeaturePlugins.setOn(plugin.id, value),
+                ),
+              ],
             ),
-            const SizedBox(width: 6),
-            Text(
-              '$count',
-              style: TextStyle(color: AppColors.textFaint, fontSize: 12),
-            ),
-          ],
-        ),
-        ?trailing,
-      ],
-    ),
-  );
-}
-
-class _GroupCard extends StatelessWidget {
-  const _GroupCard({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    decoration: BoxDecoration(
-      color: themeColors['editorWidget.background'],
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: AppColors.partBorder),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (i, child) in children.indexed) ...[
-          if (i > 0) Divider(height: 1, color: AppColors.partBorder),
-          child,
+          ),
         ],
-      ],
-    ),
+      );
+    },
   );
 }
 

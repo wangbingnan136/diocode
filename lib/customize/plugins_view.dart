@@ -375,7 +375,9 @@ class PluginsViewState extends State<PluginsView> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildHeader(l10n),
+                // On this machine the search heads the list, and the actions
+                // the detail (agent_plugins_pane.dart).
+                if (_isRemote) _buildHeader(l10n),
                 if (_error case final error?)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
@@ -492,7 +494,15 @@ class PluginsViewState extends State<PluginsView> {
     query: _search.text,
     extensions: _extensions,
     showExtensionsEmptyHint: false,
-    showInstallChip: false,
+    showInstallChip: true,
+    listHeaderBuilder: (side) => Padding(
+      padding: EdgeInsets.fromLTRB(side, 12, side, 0),
+      child: WorkspaceSearchField(
+        controller: _query,
+        placeholder: context.l10n.pluginsSearchPlaceholder,
+        onSubmit: _search.flush,
+      ),
+    ),
     selectedPluginId: _selectedPluginId,
     selectionToken: _selectionNonce,
     onCreateWithChat: widget.onCreateWithChat,
