@@ -111,6 +111,7 @@ import 'platform/local_paths.dart'
     if (dart.library.io) 'platform/local_paths_io.dart';
 import 'platform/open_requests.dart';
 import 'platform/shell_command.dart';
+import 'schedule/schedule_tools.dart';
 import 'schedule/scheduled_tasks.dart';
 import 'schedule/scheduled_tasks_view.dart';
 import 'search/conversation_search.dart';
@@ -697,6 +698,10 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
       ImageTools.start();
       // The calls kept and the models' prices, for agents.
       UsageTools.start();
+      // The scheduled tasks, for agents: theirs show on the page.
+      if (ScheduledTasks.current case final tasks?) {
+        ScheduleTools.start(tasks, _workspace);
+      }
       // Agents on SSH hosts acting on this machine, and the ports
       // forwarded for them.
       LocalTools.start(l10n: () => context.l10n);
