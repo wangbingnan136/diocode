@@ -240,6 +240,8 @@ class Sidebar extends StatefulWidget {
     this.onOpenFolderOn,
     this.editSshHost,
     this.onOpenSettings,
+    this.onPlugins,
+    this.pluginsOpen = false,
     this.onSearch,
     this.onCustomize,
     this.customizing = false,
@@ -325,6 +327,13 @@ class Sidebar extends StatefulWidget {
 
   /// Opens the settings: the gear at the bottom; none without it.
   final VoidCallback? onOpenSettings;
+
+  /// Shows the plugins manager in place of the chat; no Plugins row
+  /// without it.
+  final VoidCallback? onPlugins;
+
+  /// It shows: the Plugins row is selected.
+  final bool pluginsOpen;
 
   /// Opens the search palette (agents, what was said in them, files,
   /// actions); no Search row without it.
@@ -556,7 +565,8 @@ class _SidebarState extends State<Sidebar>
     }
     // Opening a page moves selection away from the current conversation.
     if (_onPage &&
-        !(oldWidget.customizing ||
+        !(oldWidget.pluginsOpen ||
+            oldWidget.customizing ||
             oldWidget.stashing ||
             oldWidget.scheduling)) {
       _listSelection.select(null);
@@ -565,7 +575,10 @@ class _SidebarState extends State<Sidebar>
 
   /// A sidebar page is shown in place of the chat.
   bool get _onPage =>
-      widget.customizing || widget.stashing || widget.scheduling;
+      widget.pluginsOpen ||
+      widget.customizing ||
+      widget.stashing ||
+      widget.scheduling;
 
   @override
   void dispose() {
@@ -1455,6 +1468,13 @@ class _SidebarState extends State<Sidebar>
                 label: context.l10n.sidebarOpenProject,
                 onTap: open,
               ),
+            if (widget.onPlugins case final plugins?)
+              _NavRow(
+                icon: Codicons.extensions,
+                label: context.l10n.sidebarPlugins,
+                selected: widget.pluginsOpen,
+                onTap: plugins,
+              ),
             if (widget.onSearch case final search?)
               _NavRow(
                 icon: Codicons.search,
@@ -1500,7 +1520,8 @@ class _SidebarState extends State<Sidebar>
                 selected: widget.scheduling,
                 onTap: schedule,
               ),
-            if (widget.onSearch != null ||
+            if (widget.onPlugins != null ||
+                widget.onSearch != null ||
                 widget.onCustomize != null ||
                 widget.onStash != null ||
                 widget.onSchedule != null)

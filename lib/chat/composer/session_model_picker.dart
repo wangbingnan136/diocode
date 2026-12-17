@@ -3,14 +3,20 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../channel/channel_setup.dart' show ChannelSetup;
+import '../../customize/customizations.dart' show CustomizationKind;
+import '../../customize/customize_opener.dart' show CustomizeOpener;
+import '../../icons/brand_logos.dart' show ClaudeColorLogo;
 import '../../kernel/agent_kernel.dart';
 import '../../kernel/kernel_types.dart';
+import '../../kernel/plugins/kernel_plugin_manager.dart';
+import '../../kernel/plugins/plugin_icon.dart' show buildPluginIcon;
 import '../../l10n/l10n.dart';
 import '../../models/model_provider.dart'
     show ProviderProtocol, builtinProviderId, parseModelRef;
 import '../../models/model_providers.dart';
 import '../../models/model_runtime.dart' show codexService;
 import '../../models/model_welcome.dart';
+import '../../remote/remote_location.dart';
 import '../../settings/settings_dialog.dart'
     show SettingsOpener, SettingsSection;
 import '../../theme/app_theme.dart';
@@ -19,13 +25,17 @@ import '../../theme/theme_optical_widgets.dart';
 import '../chat_session.dart';
 import '../resume_after_reset.dart';
 import '../widgets/hover_builder.dart';
+import '../widgets/kernel_switch_block.dart' show KernelSwitchEndpoint;
 import 'composer_picker.dart';
 
 /// The pill that picks [session]'s model, each model's settings (its
 /// effort, its context) beside it: the composer's, and the one a plan is
-/// started with. With no model to run on, one that sets a model up
+/// started with. When two or more kernels have models available on the session
+/// (the session's primary kernel such as Claude Code plus enabled agent
+/// plugins), a left rail switches between them; a single kernel stays a
+/// single-pane model list. With no model to run on, one that sets a model up
 /// ([showModelWelcome]); nothing where the kernel picks no model.
-class SessionModelPicker extends StatelessWidget {
+class SessionModelPicker extends StatefulWidget {
   const SessionModelPicker({
     super.key,
     required this.session,
@@ -46,6 +56,28 @@ class SessionModelPicker extends StatelessWidget {
   final Object? tapRegionGroupId;
   final FocusNode? focusNode;
 
+  @override
+  State<SessionModelPicker> createState() => _SessionModelPickerState();
+}
+
+class _SessionModelPickerState extends State<SessionModelPicker> {
+  static const _builtinRailId = '_builtin';
+
+  bool _menuOpen = false;
+  String? _viewedRailId;
+  String _searchQuery = '';
+
+  ChatSession get _session => widget.session;
+
+  /// The model's non-default settings joined by ` · ` (empty when none).
+  List<String> _settingLabels(String modelId) => [
+    for (final setting in _session.modelSettings(modelId))
+      if (setting.selected case final selected?
+          when setting.kind != KernelChoiceKind.context ||
+              selected != setting.options.first)
+        selected.label,
+  ];
+
   /// The model with its settings, e.g. "Opus · 1M · High": the context
   /// only when it is not the standard one; its upstream before it only
   /// when another upstream has a model of its name. The one answering in
@@ -63,11 +95,7 @@ class SessionModelPicker extends StatelessWidget {
           ))
         group.label,
     fallback ?? model.label,
-    for (final setting in session.modelSettings(model.id))
-      if (setting.selected case final selected?
-          when setting.kind != KernelChoiceKind.context ||
-              selected != setting.options.first)
-        selected.label,
+    ..._settingLabels(model.id),
   ].join(' · ');
 
   /// Beside a model of the account's plan, last: whether an agent stopped
@@ -75,7 +103,7 @@ class SessionModelPicker extends StatelessWidget {
   /// cannot be set.
   ModelSettingChoice? _resumeAfterLimit(BuildContext context, String model) {
     final write = ResumeAfterResetSetting.write;
-    if (write == null || !session.continuesAfterLimit(model)) return null;
+    if (write == null || !_session.continuesAfterLimit(model)) return null;
     final on = KernelOption(
       'on',
       context.l10n.resumeAfterLimitToggle,
@@ -126,73 +154,389 @@ class SessionModelPicker extends StatelessWidget {
     );
   }
 
+  /// Forwards the theme's foreground color instead of the picker's muted idle
+  /// color so plugin icons pick their dark/light SVG variant accurately while
+  /// keeping colorful SVGs in their original colors.
+  Widget Function(double size, Color color)? _foregroundPluginIcon(
+    Widget Function(double size, Color color)? builder,
+  ) {
+    if (builder == null) return null;
+    return (size, _) => builder(size, AppColors.textPrimary);
+  }
+
+  String? get _cwd => _session.kernelContext.cwd ?? _session.root;
+  String? get _host => _cwd == null ? null : RemoteLocation.hostOf(_cwd!);
+
+  void _maybeRefreshPlugin(String railId) {
+    if (railId == _builtinRailId) return;
+    final manager = KernelPluginManager.current;
+    final host = _host;
+    if (manager == null ||
+        manager.hasLoadedModels(railId, host: host) ||
+        manager.isLoadingModels(railId, host: host)) {
+      return;
+    }
+    unawaited(manager.refreshPluginModels(railId, cwd: _cwd));
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    // Its switches turned, as settings.json says.
-    listenable: Listenable.merge([
-      ?ResumeAfterResetSetting.changes,
-      ModelProviders.current,
-    ]),
-    builder: (context, _) => _build(context),
+    // Re-subscribe when the active plugin manager instance is installed or
+    // replaced (e.g. during startup or in tests).
+    listenable: KernelPluginManager.currentChanges,
+    builder: (context, _) => ListenableBuilder(
+      // Its switches turned, as settings.json says; plus plugin catalog/model
+      // updates while the menu is open.
+      listenable: Listenable.merge([
+        ?ResumeAfterResetSetting.changes,
+        ModelProviders.current,
+        ?KernelPluginManager.current,
+      ]),
+      builder: (context, _) => _build(context),
+    ),
   );
 
   Widget _build(BuildContext context) {
-    final model = session.models;
+    final model = _session.models;
     final l10n = context.l10n;
     if (model == null) {
-      if (!session.health.noModel) return const SizedBox.shrink();
+      if (!_session.health.noModel) return const SizedBox.shrink();
       return _SetUpPill(
         label: l10n.modelSetUp,
         onTap: () => unawaited(showModelWelcome(context)),
       );
     }
+
+    final locale =
+        Localizations.maybeLocaleOf(context)?.toLanguageTag() ?? 'en';
+    final manager = KernelPluginManager.current;
+    final cwd = _cwd;
+    final isRemote = cwd != null && RemoteLocation.isRemote(cwd);
+    final enabledPlugins = [
+      for (final plugin
+          in manager?.enabledPlugins ?? const <InstalledPluginRecord>[])
+        if (!isRemote || plugin.manifest.supportsRemote) plugin,
+    ];
+    final builtinOptions = <KernelOption>[];
+    final pluginOptions = <String, List<KernelOption>>{};
+    for (final option in model.options) {
+      final pluginId =
+          parsePluginGroupId(option.group?.id) ??
+          parsePluginModelRef(option.id)?.pluginId;
+      if (pluginId == null) {
+        builtinOptions.add(option);
+      } else {
+        (pluginOptions[pluginId] ??= []).add(option);
+      }
+    }
+
+    final primaryEndpoint = KernelSwitchEndpoint.resolve(
+      _session.kernel.id,
+      name: _session.kernel.label,
+    );
+    final railItems = <ComposerPickerRailItem>[
+      if (builtinOptions.isNotEmpty)
+        ComposerPickerRailItem(
+          id: _builtinRailId,
+          label: primaryEndpoint.name,
+          icon: _session.kernel.icon,
+          iconBuilder: (size, _) => _session.kernel.id == 'claude-code'
+              ? ClaudeColorLogo(size: size)
+              : primaryEndpoint.buildIcon(
+                  context,
+                  size: size,
+                  color: AppColors.textPrimary,
+                ),
+        ),
+      for (final plugin in enabledPlugins)
+        if (pluginOptions[plugin.id]?.isNotEmpty ?? false)
+          ComposerPickerRailItem(
+            id: plugin.id,
+            label: plugin.manifest.labelFor(locale),
+            icon: Icons.hub_outlined,
+            iconBuilder: _foregroundPluginIcon(
+              buildPluginIcon(
+                plugin.manifest.icon,
+                packageDir: manager?.installDirOf(plugin.id),
+              ),
+            ),
+          ),
+    ];
+    final hasRail = railItems.length >= 2;
+    final railIds = {for (final item in railItems) item.id};
+
+    final selectedRef = parsePluginModelRef(model.selected.id);
+    final activeRailId = selectedRef?.pluginId ?? _builtinRailId;
+    final fallbackRailId = railIds.contains(activeRailId)
+        ? activeRailId
+        : (railItems.firstOrNull?.id ?? _builtinRailId);
+    final viewedRailId = _menuOpen && railIds.contains(_viewedRailId)
+        ? _viewedRailId!
+        : fallbackRailId;
+
     // Another answering in the picked one's place: its name, cautioned,
     // the picked one a click away.
-    final fallback = session.fallbackModel;
+    final fallback = _session.fallbackModel;
     final picked = model.selected.label;
+
+    final String pillLabel;
+    Widget Function(double size, Color color)? pillIconBuilder;
+    if (selectedRef != null) {
+      final plugin = manager?.installedById(selectedRef.pluginId);
+      final pluginLabel =
+          plugin?.manifest.labelFor(locale) ??
+          model.selected.group?.label ??
+          selectedRef.pluginId;
+      if (selectedRef.modelId == pluginDefaultModelId) {
+        pillLabel = [
+          fallback ?? pluginLabel,
+          ..._settingLabels(model.selected.id),
+        ].join(' · ');
+      } else {
+        final inner = _label(
+          model.selected,
+          pluginOptions[selectedRef.pluginId] ?? const [],
+          fallback: fallback,
+        );
+        pillLabel = fallback != null ? inner : '$pluginLabel · $inner';
+      }
+      pillIconBuilder = _foregroundPluginIcon(
+        plugin == null
+            ? model.selected.group?.iconBuilder
+            : buildPluginIcon(
+                    plugin.manifest.icon,
+                    packageDir: manager?.installDirOf(plugin.id),
+                  ) ??
+                  model.selected.group?.iconBuilder,
+      );
+    } else {
+      pillLabel = _label(
+        model.selected,
+        hasRail ? builtinOptions : model.options,
+        fallback: fallback,
+      );
+    }
+
+    final builtinFooters = <ComposerPickerFooter>[
+      if (fallback != null)
+        (
+          label: l10n.modelsFallbackSwitchBack(picked),
+          icon: Icons.undo_rounded,
+          onTap: _session.endModelFallback,
+        ),
+      if (SettingsOpener.maybeOf(context) case final open?)
+        (
+          label: ChannelSetup.channelBuild
+              ? l10n.channelAccountTitle
+              : l10n.modelsManage,
+          icon: Icons.tune_rounded,
+          onTap: () => open(SettingsSection.models),
+        ),
+    ];
+
+    final List<KernelOption> paneOptions;
+    final bool alwaysShowGroups;
+    final Widget? headerNotice;
+    final List<ComposerPickerFooter> footers;
+    final ValueChanged<KernelOption> onSelected;
+    final searchingAll = hasRail && _searchQuery.trim().isNotEmpty;
+
+    if (searchingAll) {
+      paneOptions = [
+        ...builtinOptions,
+        for (final plugin in enabledPlugins) ...?pluginOptions[plugin.id],
+      ];
+      alwaysShowGroups = paneOptions.any((option) => option.group != null);
+      headerNotice = null;
+      footers = builtinFooters;
+      onSelected = model.onSelected;
+    } else if (viewedRailId == _builtinRailId) {
+      paneOptions = hasRail ? builtinOptions : model.options;
+      alwaysShowGroups = paneOptions.any(
+        (option) =>
+            option.group != null && option.group!.id != builtinProviderId,
+      );
+      headerNotice = null;
+      footers = builtinFooters;
+      onSelected = model.onSelected;
+    } else {
+      final pluginId = viewedRailId;
+      final rawOptions = pluginOptions[pluginId] ?? const [];
+      final singleDefault =
+          rawOptions.length == 1 &&
+          parsePluginModelRef(rawOptions.first.id)?.modelId ==
+              pluginDefaultModelId;
+      if (singleDefault) {
+        final raw = rawOptions.first;
+        paneOptions = [
+          KernelOption(
+            raw.id,
+            l10n.modelPickerDefaultModel,
+            raw.icon,
+            raw.description,
+            caution: raw.caution,
+            iconBuilder: raw.iconBuilder,
+            group: raw.group,
+          ),
+        ];
+        onSelected = (option) =>
+            model.onSelected(option.id == raw.id ? raw : option);
+      } else {
+        paneOptions = rawOptions;
+        onSelected = model.onSelected;
+      }
+      alwaysShowGroups = false;
+      headerNotice = _buildPluginNotice(context, manager, pluginId);
+      footers = [
+        if (CustomizeOpener.maybeOf(context) case final open?)
+          (
+            label: l10n.modelPickerConfigurePlugin,
+            icon: Icons.tune_rounded,
+            onTap: () => open(CustomizationKind.plugins, pluginId: pluginId),
+          ),
+      ];
+    }
+
+    final railFooters = <ComposerPickerFooter>[
+      if (hasRail)
+        if (CustomizeOpener.maybeOf(context) case final open?)
+          (
+            label: l10n.modelPickerManagePlugins,
+            icon: Codicons.package,
+            onTap: () => open(CustomizationKind.plugins),
+          ),
+    ];
+
     return ComposerPicker(
-      key: pickerKey,
-      options: model.options,
+      key: widget.pickerKey,
+      options: paneOptions,
       selected: model.selected,
-      label: _label(model.selected, model.options, fallback: fallback),
+      label: pillLabel,
+      pillIconBuilder: pillIconBuilder,
       foreground: fallback == null ? null : AppColors.caution,
       // Each its name alone, one line; its maker's logo and its upstream's
       // heading tell the rest.
       describes: false,
-      settingsOf: (option) => [
-        ...session.modelSettings(option.id),
-        ?_resumeAfterLimit(context, option.id),
-        ?_autoResetCredits(context, option.id),
-      ],
+      settingsOf: (option) {
+        final isPlugin = parsePluginModelRef(option.id) != null;
+        return [
+          ..._session.modelSettings(option.id),
+          if (!isPlugin) ?_resumeAfterLimit(context, option.id),
+          if (!isPlugin) ?_autoResetCredits(context, option.id),
+        ];
+      },
       tooltip: fallback == null
-          ? tooltip
+          ? widget.tooltip
           : l10n.modelsFallbackHint(picked, fallback),
-      menuWidth: 260,
+      headerNotice: headerNotice,
+      menuWidth: 340,
+      railWidth: 180,
       searchPlaceholder: l10n.modelsSearch,
-      alwaysShowGroups: model.options.any(
-        (option) =>
-            option.group != null && option.group!.id != builtinProviderId,
-      ),
-      footers: [
-        if (fallback != null)
-          (
-            label: l10n.modelsFallbackSwitchBack(picked),
-            icon: Icons.undo_rounded,
-            onTap: session.endModelFallback,
-          ),
-        if (SettingsOpener.maybeOf(context) case final open?)
-          (
-            label: ChannelSetup.channelBuild
-                ? l10n.channelAccountTitle
-                : l10n.modelsManage,
-            icon: Icons.tune_rounded,
-            onTap: () => open(SettingsSection.models),
-          ),
-      ],
-      tapRegionGroupId: tapRegionGroupId,
-      focusNode: focusNode,
-      onSelected: model.onSelected,
+      onQueryChanged: hasRail
+          ? (query) {
+              if (_searchQuery == query) return;
+              setState(() => _searchQuery = query);
+            }
+          : null,
+      alwaysShowGroups: alwaysShowGroups,
+      footers: footers,
+      railItems: hasRail ? railItems : const [],
+      activeRailId: hasRail && railIds.contains(activeRailId)
+          ? activeRailId
+          : null,
+      viewedRailId: hasRail ? viewedRailId : null,
+      onRailViewed: hasRail
+          ? (id) {
+              if (_viewedRailId == id && _searchQuery.isEmpty) return;
+              setState(() {
+                _viewedRailId = id;
+                _searchQuery = '';
+              });
+              _maybeRefreshPlugin(id);
+            }
+          : null,
+      railFooters: railFooters,
+      onMenuOpenChanged: (open) {
+        if (hasRail) {
+          setState(() {
+            _menuOpen = open;
+            _viewedRailId = open ? fallbackRailId : null;
+            _searchQuery = '';
+          });
+        } else {
+          _menuOpen = open;
+          if (!open) _viewedRailId = null;
+          _searchQuery = '';
+        }
+        if (open) _maybeRefreshPlugin(fallbackRailId);
+      },
+      tapRegionGroupId: widget.tapRegionGroupId,
+      focusNode: widget.focusNode,
+      onSelected: onSelected,
     );
+  }
+
+  Widget? _buildPluginNotice(
+    BuildContext context,
+    KernelPluginManager? manager,
+    String pluginId,
+  ) {
+    if (manager == null) return null;
+    final host = _host;
+    if (manager.isLoadingModels(pluginId, host: host)) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+        child: Row(
+          children: [
+            SizedBox.square(
+              dimension: 11,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.5,
+                color: AppColors.textFaint,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                context.l10n.modelPickerLoadingModels,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AppColors.textFaint, fontSize: 11.5),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    if (manager.modelLoadError(pluginId, host: host) case final error?
+        when error.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(
+                Icons.warning_amber_rounded,
+                size: 13,
+                color: AppColors.caution,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                error,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AppColors.textFaint, fontSize: 11),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return null;
   }
 }
 
