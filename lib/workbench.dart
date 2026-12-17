@@ -116,9 +116,6 @@ import 'platform/local_paths.dart'
     if (dart.library.io) 'platform/local_paths_io.dart';
 import 'platform/open_requests.dart';
 import 'platform/shell_command.dart';
-import 'schedule/schedule_tools.dart';
-import 'schedule/scheduled_tasks.dart';
-import 'schedule/scheduled_tasks_view.dart';
 import 'search/conversation_search.dart';
 import 'search/search_palette.dart';
 import 'settings/app_settings.dart';
@@ -162,6 +159,7 @@ import 'stash/stash_controller.dart';
 import 'stash/stash_thread_view.dart' show sidebarStashes;
 import 'stash/stash_view.dart';
 import 'stash/stash_welcome.dart' show showStashWelcome;
+import 'workbench_pages.dart';
 import 'workspace/agent_work_path.dart';
 import 'workspace/aside_card.dart';
 import 'workspace/chat_branch_bar.dart';
@@ -690,6 +688,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     }
     widget.window?.attach(this);
     _windows?.addListener(_windowsChanged);
+    WorkbenchPages.changes.addListener(_pagesChanged);
     if (_main) {
       // A link to a stash (#12 references) shows it here.
       StashController.current?.showPage = _showStash;
@@ -705,10 +704,6 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
       ImageTools.start();
       // The calls kept and the models' prices, for agents.
       UsageTools.start();
-      // The scheduled tasks, for agents: theirs show on the page.
-      if (ScheduledTasks.current case final tasks?) {
-        ScheduleTools.start(tasks, _workspace);
-      }
       // Agent plugins: skill and management tools, for agents.
       PluginTools.start();
       // Agents on SSH hosts acting on this machine, and the ports
@@ -1184,6 +1179,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     }
     widget.window?.detach(this);
     _windows?.removeListener(_windowsChanged);
+    WorkbenchPages.changes.removeListener(_pagesChanged);
     _editedTimer?.cancel();
     for (final subscription in _editedSubscriptions.values) {
       unawaited(subscription.cancel());
@@ -1624,7 +1620,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     setState(() {
       _customizing = true;
       _stashing = false;
-      _scheduling = false;
+      _pageId = null;
       _pluginsOpen = false;
       if (kind != null) _customizeKind = kind;
     });
@@ -1639,7 +1635,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
       _pluginsOpen = true;
       _customizing = false;
       _stashing = false;
-      _scheduling = false;
+      _pageId = null;
       _selectedPluginId = pluginId;
     });
   }
@@ -1674,25 +1670,36 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
   }
 
   /// The conversations show again, in place of Plugins, Customize, the
-  /// stashes or the scheduled tasks.
+  /// stashes or a registered page.
   void _closeCustomize() {
-    if (_customizing || _stashing || _scheduling || _pluginsOpen) {
-      setState(
-        () => _customizing = _stashing = _scheduling = _pluginsOpen = false,
-      );
+    if (_customizing || _stashing || _pageId != null || _pluginsOpen) {
+      setState(() {
+        _customizing = _stashing = _pluginsOpen = false;
+        _pageId = null;
+      });
     }
   }
 
-  // --- The scheduled tasks ----------------------------------------------------
+  // --- The registered pages (workbench_pages.dart) ----------------------------
 
-  /// The scheduled tasks show in place of the chat.
-  bool _scheduling = false;
+  /// The registered page that shows in place of the chat; null for none.
+  String? _pageId;
 
-  void _showSchedule() {
-    if (ScheduledTasks.current == null) return;
+  /// A page was registered or taken back (a feature turned on or off): the
+  /// sidebar's rows follow, and the chat shows again in place of one gone.
+  void _pagesChanged() {
+    if (!mounted) return;
+    setState(() {
+      if (_pageId case final id? when WorkbenchPages.byId(id) == null) {
+        _pageId = null;
+      }
+    });
+  }
+
+  void _showPage(String id) {
     _closeDrawer();
     setState(() {
-      _scheduling = true;
+      _pageId = id;
       _customizing = _stashing = _pluginsOpen = false;
     });
   }
@@ -1709,7 +1716,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
 
   /// Something shows in place of the conversations.
   bool get _replacingChat =>
-      _customizing || _stashing || _scheduling || _pluginsOpen;
+      _customizing || _stashing || _pageId != null || _pluginsOpen;
 
   /// Shows the stashes, [id]'s if given.
   void _showStash([int? id]) {
@@ -1719,7 +1726,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     setState(() {
       _stashing = true;
       _customizing = false;
-      _scheduling = false;
+      _pageId = null;
       _pluginsOpen = false;
       _stashShown = id;
     });
@@ -3754,10 +3761,9 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
           ? null
           : () => _stashing ? _closeCustomize() : _showStash(),
       stashing: _stashing,
-      onSchedule: agent != null || ScheduledTasks.current == null
-          ? null
-          : () => _scheduling ? _closeCustomize() : _showSchedule(),
-      scheduling: _scheduling,
+      pages: agent != null ? const [] : WorkbenchPages.all,
+      shownPage: _pageId,
+      onPageTap: (id) => _pageId == id ? _closeCustomize() : _showPage(id),
       // Opened on the Stash page, which an agent's window has not.
       stashes: switch (StashController.current) {
         final stash? when agent == null => sidebarStashes(stash, _showStash),
@@ -5162,14 +5168,12 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
       };
 
   Widget _buildGrid({required bool showToggle}) {
-    if (_scheduling) {
-      if (ScheduledTasks.current case final tasks?) {
+    if (_pageId case final id?) {
+      if (WorkbenchPages.byId(id) case final page?) {
         return _footless(
-          ScheduledTasksView(
-            tasks: tasks,
-            workspace: _workspace,
-            onOpen: _openAgent,
-            island: AppColors.conversationSurface,
+          page.build(
+            context,
+            WorkbenchPageHost(workspace: _workspace, openAgent: _openAgent),
           ),
         );
       }

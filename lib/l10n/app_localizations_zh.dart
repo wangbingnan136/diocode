@@ -14455,6 +14455,47 @@ class AppLocalizationsZh extends AppLocalizations {
   String get scheduleTitle => '定时任务';
 
   @override
+  String get scheduleFeatureHint => '按时把提示词发到绑定的对话里。';
+
+  @override
+  String get pluginsCategoryFeatures => '效率功能';
+
+  @override
+  String get pluginsCategoryAgents => '编程智能体';
+
+  @override
+  String get pluginsCategoryExtensions => '扩展';
+
+  @override
+  String get pluginsTabMine => '我的插件';
+
+  @override
+  String get pluginsTabDiscover => '发现商店';
+
+  @override
+  String get pluginsGroupReady => '本机已就绪';
+
+  @override
+  String get pluginsGroupReadyHint => '点一下即可连上';
+
+  @override
+  String pluginsShowing(int count) {
+    return '当前显示 $count 个';
+  }
+
+  @override
+  String get pluginsCollapseAll => '全部收起';
+
+  @override
+  String get pluginsExpandAll => '全部展开';
+
+  @override
+  String get pluginsMineEmpty => '当前筛选下还没有已安装插件';
+
+  @override
+  String get pluginsGoDiscover => '去发现商店逛逛';
+
+  @override
   String get scheduleNew => '新建任务';
 
   @override

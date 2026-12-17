@@ -131,6 +131,8 @@ import 'forge/forge_io_stub.dart'
     if (dart.library.io) 'forge/forge_io.dart'
     show IoForgeHttp;
 import 'stash/stash_controller.dart';
+import 'feature_plugins.dart';
+import 'schedule/schedule_feature.dart';
 import 'schedule/scheduled_delivery.dart';
 import 'schedule/scheduled_tasks.dart';
 import 'stash/stash_forge.dart';
@@ -378,7 +380,16 @@ Future<void> main(List<String> arguments) async {
             .scheduleSentBy(task.name),
       ),
     );
-    unawaited(tasks.start());
+    // One of the Plugins page's Features: on, they run, with their page
+    // and their tools for agents. The ones the user has off are kept.
+    FeaturePlugins.restore(
+      files?.storage
+              .get<List<Object?>>(FeaturePlugins.offKey)
+              ?.whereType<String>() ??
+          const [],
+      (off) => unawaited(files?.storage.set(FeaturePlugins.offKey, off)),
+    );
+    FeaturePlugins.register(scheduleFeature(tasks, workspace));
   }
   // The app's windows: the chat's, and the IDE's own, one per folder,
   // where the system can open them (see lib/window/).

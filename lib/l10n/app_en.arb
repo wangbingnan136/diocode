@@ -9647,6 +9647,26 @@
   "remoteOpenSshConfig": "Open ~/.ssh/config",
   "remoteDialogShortcutHint": "↑↓ Switch · ↵ Connect",
   "scheduleTitle": "Scheduled tasks",
+  "scheduleFeatureHint": "Runs prompts on a schedule, each in its conversation.",
+  "pluginsCategoryFeatures": "Features",
+  "pluginsCategoryAgents": "Coding agents",
+  "pluginsCategoryExtensions": "Extensions",
+  "pluginsTabMine": "My plugins",
+  "pluginsTabDiscover": "Discover",
+  "pluginsGroupReady": "Ready on this machine",
+  "pluginsGroupReadyHint": "Install to connect",
+  "pluginsShowing": "Showing {count}",
+  "@pluginsShowing": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pluginsCollapseAll": "Collapse all",
+  "pluginsExpandAll": "Expand all",
+  "pluginsMineEmpty": "No installed plugins match this filter.",
+  "pluginsGoDiscover": "Browse Discover",
   "scheduleNew": "New task",
   "scheduleEditTitle": "Edit task",
   "scheduleOnGroup": "On",

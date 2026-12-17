@@ -21,6 +21,19 @@ abstract final class ScheduleTools {
       'a new conversation of the bound one\'s project unless new_chat is '
       'false. CronCreate is only for checks within this conversation.';
 
+  /// Takes the tools back (the feature is turned off); [start] gives them
+  /// again.
+  static void stop() {
+    ClaudeSdkTools.instruct(_feature, null);
+    for (final name in const [
+      'schedule_list',
+      'schedule_set',
+      'schedule_remove',
+    ]) {
+      ClaudeSdkTools.unregister(name);
+    }
+  }
+
   static void start(ScheduledTasks tasks, Workspace workspace) {
     String? titleOf(String id) => SessionTools.threadOf(workspace, id)?.title;
     ClaudeSdkTools.instruct(_feature, _instructions);

@@ -23,6 +23,7 @@ import 'package:baocode/main.dart';
 import 'package:baocode/settings/user_settings.dart' show GlobalStorage;
 import 'package:baocode/sidebar/sidebar.dart';
 import 'package:baocode/theme/codicons.dart';
+import 'package:baocode/workbench_pages.dart';
 import 'package:baocode/workspace/pane_widths.dart';
 import 'package:baocode/workspace/workspace.dart';
 import 'package:baocode/workspace/workspace_page_header.dart'
@@ -188,6 +189,34 @@ void main() {
     expect(find.byType(CustomizeView), findsNothing);
     expect(workspace.selected.title, 'Rate limit per API key');
   }, variant: _mac);
+
+  testWidgets('Customize and a registered page take each other\'s place', (
+    tester,
+  ) async {
+    WorkbenchPages.register(
+      WorkbenchPage(
+        id: 'test',
+        icon: Codicons.note,
+        label: (_) => 'Test page',
+        build: (_, _) => const Text('Test page body'),
+      ),
+    );
+    addTearDown(() => WorkbenchPages.unregister('test'));
+    await _pumpApp(tester, _MemoryStore());
+    await tester.tap(_inSidebar(find.text('Test page')));
+    await tester.pumpAndSettle();
+    expect(find.text('Test page body'), findsOneWidget);
+
+    await tester.tap(_inSidebar(find.text('Customize')));
+    await tester.pumpAndSettle();
+    expect(find.byType(CustomizeView), findsOneWidget);
+    expect(find.text('Test page body'), findsNothing);
+
+    await tester.tap(_inSidebar(find.text('Test page')));
+    await tester.pumpAndSettle();
+    expect(find.text('Test page body'), findsOneWidget);
+    expect(find.byType(CustomizeView), findsNothing);
+  });
 
   testWidgets('Customize has no side panel rail, the agent\'s', (tester) async {
     await _pumpApp(tester, _MemoryStore());

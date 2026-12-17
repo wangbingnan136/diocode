@@ -15313,6 +15313,48 @@ class AppLocalizationsEn extends AppLocalizations {
   String get scheduleTitle => 'Scheduled tasks';
 
   @override
+  String get scheduleFeatureHint =>
+      'Runs prompts on a schedule, each in its conversation.';
+
+  @override
+  String get pluginsCategoryFeatures => 'Features';
+
+  @override
+  String get pluginsCategoryAgents => 'Coding agents';
+
+  @override
+  String get pluginsCategoryExtensions => 'Extensions';
+
+  @override
+  String get pluginsTabMine => 'My plugins';
+
+  @override
+  String get pluginsTabDiscover => 'Discover';
+
+  @override
+  String get pluginsGroupReady => 'Ready on this machine';
+
+  @override
+  String get pluginsGroupReadyHint => 'Install to connect';
+
+  @override
+  String pluginsShowing(int count) {
+    return 'Showing $count';
+  }
+
+  @override
+  String get pluginsCollapseAll => 'Collapse all';
+
+  @override
+  String get pluginsExpandAll => 'Expand all';
+
+  @override
+  String get pluginsMineEmpty => 'No installed plugins match this filter.';
+
+  @override
+  String get pluginsGoDiscover => 'Browse Discover';
+
+  @override
   String get scheduleNew => 'New task';
 
   @override

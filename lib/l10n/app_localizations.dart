@@ -24831,6 +24831,84 @@ abstract class AppLocalizations {
   /// **'Scheduled tasks'**
   String get scheduleTitle;
 
+  /// No description provided for @scheduleFeatureHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Runs prompts on a schedule, each in its conversation.'**
+  String get scheduleFeatureHint;
+
+  /// No description provided for @pluginsCategoryFeatures.
+  ///
+  /// In en, this message translates to:
+  /// **'Features'**
+  String get pluginsCategoryFeatures;
+
+  /// No description provided for @pluginsCategoryAgents.
+  ///
+  /// In en, this message translates to:
+  /// **'Coding agents'**
+  String get pluginsCategoryAgents;
+
+  /// No description provided for @pluginsCategoryExtensions.
+  ///
+  /// In en, this message translates to:
+  /// **'Extensions'**
+  String get pluginsCategoryExtensions;
+
+  /// No description provided for @pluginsTabMine.
+  ///
+  /// In en, this message translates to:
+  /// **'My plugins'**
+  String get pluginsTabMine;
+
+  /// No description provided for @pluginsTabDiscover.
+  ///
+  /// In en, this message translates to:
+  /// **'Discover'**
+  String get pluginsTabDiscover;
+
+  /// No description provided for @pluginsGroupReady.
+  ///
+  /// In en, this message translates to:
+  /// **'Ready on this machine'**
+  String get pluginsGroupReady;
+
+  /// No description provided for @pluginsGroupReadyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Install to connect'**
+  String get pluginsGroupReadyHint;
+
+  /// No description provided for @pluginsShowing.
+  ///
+  /// In en, this message translates to:
+  /// **'Showing {count}'**
+  String pluginsShowing(int count);
+
+  /// No description provided for @pluginsCollapseAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Collapse all'**
+  String get pluginsCollapseAll;
+
+  /// No description provided for @pluginsExpandAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Expand all'**
+  String get pluginsExpandAll;
+
+  /// No description provided for @pluginsMineEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No installed plugins match this filter.'**
+  String get pluginsMineEmpty;
+
+  /// No description provided for @pluginsGoDiscover.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse Discover'**
+  String get pluginsGoDiscover;
+
   /// No description provided for @scheduleNew.
   ///
   /// In en, this message translates to:

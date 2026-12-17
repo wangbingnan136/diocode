@@ -7,8 +7,10 @@ import 'package:baocode/kernel/agent_kernel.dart';
 import 'package:baocode/kernel/kernel_event.dart';
 import 'package:baocode/kernel/kernel_types.dart';
 import 'package:baocode/main.dart';
+import 'package:baocode/schedule/schedule_feature.dart';
 import 'package:baocode/schedule/scheduled_delivery.dart';
 import 'package:baocode/schedule/scheduled_tasks.dart';
+import 'package:baocode/workbench_pages.dart';
 import 'package:baocode/workspace/preference_store.dart';
 import 'package:baocode/schedule/scheduled_tasks_view.dart';
 import 'package:baocode/workspace/workspace.dart';
@@ -189,6 +191,8 @@ void main() {
       deliver: (t) async => t.session,
     );
     addTearDown(() => ScheduledTasks.current = null);
+    WorkbenchPages.register(schedulePage(tasks));
+    addTearDown(() => WorkbenchPages.unregister(schedulePageId));
     await tester.pumpWidget(BaoCodeApp(workspace: ws));
     await tester.runAsync(ws.load);
     ws.select(ws.threads.firstWhere((t) => t.id == 'beta'));

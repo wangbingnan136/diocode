@@ -295,6 +295,13 @@ class ScheduledTasks extends ChangeNotifier {
     );
   }
 
+  /// Stops running them (the feature is turned off); [start] runs them
+  /// again. One that is running goes on to its end.
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
   @override
   void dispose() {
     _timer?.cancel();

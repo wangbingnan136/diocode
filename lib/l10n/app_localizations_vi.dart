@@ -15389,6 +15389,48 @@ class AppLocalizationsVi extends AppLocalizations {
   String get scheduleTitle => 'Tác vụ định kỳ';
 
   @override
+  String get scheduleFeatureHint =>
+      'Chạy lời nhắc theo lịch, mỗi lời nhắc trong cuộc trò chuyện của nó.';
+
+  @override
+  String get pluginsCategoryFeatures => 'Tính năng';
+
+  @override
+  String get pluginsCategoryAgents => 'Agent lập trình';
+
+  @override
+  String get pluginsCategoryExtensions => 'Tiện ích mở rộng';
+
+  @override
+  String get pluginsTabMine => 'Plugin của tôi';
+
+  @override
+  String get pluginsTabDiscover => 'Khám phá';
+
+  @override
+  String get pluginsGroupReady => 'Sẵn sàng trên máy này';
+
+  @override
+  String get pluginsGroupReadyHint => 'Cài đặt để kết nối';
+
+  @override
+  String pluginsShowing(int count) {
+    return 'Đang hiển thị $count';
+  }
+
+  @override
+  String get pluginsCollapseAll => 'Thu gọn tất cả';
+
+  @override
+  String get pluginsExpandAll => 'Mở rộng tất cả';
+
+  @override
+  String get pluginsMineEmpty => 'Không có plugin đã cài nào khớp bộ lọc này.';
+
+  @override
+  String get pluginsGoDiscover => 'Xem mục Khám phá';
+
+  @override
   String get scheduleNew => 'Tác vụ mới';
 
   @override
