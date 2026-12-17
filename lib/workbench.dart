@@ -129,6 +129,7 @@ import 'theme/code_font.dart';
 import 'theme/codicons.dart';
 import 'icons/project_icon_view.dart';
 import 'theme/app_theme.dart';
+import 'theme/theme_background.dart';
 import 'theme/theme_optical_widgets.dart';
 import 'theme/workbench_theme.dart' show WorkbenchThemeService, themeColors;
 import 'tips/feature_tip.dart';
@@ -3109,6 +3110,14 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
           child: Stack(
             fit: StackFit.expand,
             children: [
+              // The theme's background image, under the tinted sidebar and
+              // conversations (AppColors.sidebarSurface).
+              if (ThemeBackground.current case final background?)
+                Image.file(
+                  background.image,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                ),
               // The header too: it opens the current session's project.
               ListenableBuilder(
                 listenable: _workspace,

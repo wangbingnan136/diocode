@@ -4,6 +4,7 @@ import '../ide/terminal/terminal_colors.dart';
 import '../platform/app_platform.dart';
 import 'code_font.dart';
 import 'linux_code_fonts.dart';
+import 'theme_background.dart';
 import 'theme_surface_style.dart';
 import 'window_blur.dart';
 import 'workbench_theme.dart' hide ColorScheme;
@@ -197,26 +198,48 @@ abstract final class AppColors {
   /// agents' window's about its cards too.
   static Color get background => _snap.background;
 
-  /// Under everything: the material itself where there is one. All but the
-  /// sidebar cover it (see Workbench).
+  /// Under everything: the material itself where there is one, or the
+  /// theme's background image. All but the sidebar cover it (see
+  /// Workbench).
   static Color get windowCanvas =>
-      usesSystemMaterial ? Colors.transparent : _snap.background;
+      usesSystemMaterial || ThemeBackground.current != null
+      ? Colors.transparent
+      : _snap.background;
 
-  /// The sidebar's: [background] as a tint over the material, or opaque.
-  static Color get sidebarSurface =>
-      usesSystemMaterial ? _snap.sidebarMaterialSurface : _snap.background;
+  /// The sidebar's: [background] as a tint over the material or the
+  /// theme's image (as dense as its `tint`), or opaque.
+  static Color get sidebarSurface => switch (ThemeBackground.current) {
+    final image? => _tinted(_snap.background, image.tint),
+    null when usesSystemMaterial => _snap.sidebarMaterialSurface,
+    null => _snap.background,
+  };
 
   /// The conversation's: `editor.background`, as VS Code's agent sessions
-  /// window has it; over the material a denser tint than the sidebar's.
-  static Color get conversationSurface =>
-      usesSystemMaterial ? _snap.conversationMaterialSurface : _snap.code;
+  /// window has it; over the material or the image a denser tint than the
+  /// sidebar's.
+  static Color get conversationSurface => switch (ThemeBackground.current) {
+    final image? => _tinted(_snap.code, _denser(image.tint)),
+    null when usesSystemMaterial => _snap.conversationMaterialSurface,
+    null => _snap.code,
+  };
 
   /// An unfocused conversation's, of several side by side, to tell them
   /// apart: [background] (`sideBar.background`), over
   /// [conversationSurface] as dense as that is over the material.
-  static Color get unfocusedConversationSurface => usesSystemMaterial
-      ? _snap.unfocusedConversationMaterialSurface
-      : _snap.background;
+  static Color get unfocusedConversationSurface =>
+      switch (ThemeBackground.current) {
+        final image? => _tinted(_snap.background, _denser(image.tint)),
+        null when usesSystemMaterial =>
+          _snap.unfocusedConversationMaterialSurface,
+        null => _snap.background,
+      };
+
+  static Color _tinted(Color color, double tint) =>
+      color.withValues(alpha: color.a * tint);
+
+  /// Half of what [tint] leaves showing covered too: the material's 0.8
+  /// side bar under a 0.9 conversation.
+  static double _denser(double tint) => 1 - (1 - tint) / 2;
 
   /// `editorWidget.background`: cards and panels.
   static Color get surface => _snap.surface;
