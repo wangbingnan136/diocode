@@ -151,7 +151,7 @@ void main() {
     ]);
     await open(tester, 'Default');
     final input = FocusManager.instance.primaryFocus;
-    await tester.tap(find.text('Search models'));
+    await tester.tap(find.byType(EditableText));
     await tester.pump();
     final search = find.byType(EditableText);
     expect(tester.widget<EditableText>(search).focusNode.hasFocus, isTrue);
@@ -172,7 +172,7 @@ void main() {
 
     // Enter in it picks.
     await open(tester, 'Default');
-    await tester.tap(find.text('Search models'));
+    await tester.tap(find.byType(EditableText));
     await tester.enterText(find.byType(EditableText), '1x');
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
@@ -187,7 +187,7 @@ void main() {
       for (var i = 0; i < 12; i++) _option('@gw/m$i', 'Model $i', _gateway),
     ]);
     await open(tester, 'Default');
-    await tester.tap(find.text('Search models'));
+    await tester.tap(find.byType(EditableText));
     await tester.pump();
 
     // Composing text: Enter is ignored by the menu, nothing is picked.
