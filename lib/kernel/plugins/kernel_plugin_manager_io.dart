@@ -354,8 +354,9 @@ class IoKernelPluginManager extends KernelPluginManager {
   Future<bool> _refreshCatalog() async {
     final entries = await _assets.refreshCatalog();
     if (entries == null || _disposed) return false;
-    // Both at once: the catalog is not seen before its pictures' folder.
+    // Publish entries and their icon directory together.
     final icons = await _assets.ensureCatalogIcons();
+    if (_disposed) return false;
     _takeCatalog(entries);
     _catalogIconDir = icons;
     _notify();
@@ -892,9 +893,17 @@ class IoKernelPluginManager extends KernelPluginManager {
     for (final record in _installed) {
       if (record.manifest.cli case final cli?) specs[record.id] = cli;
     }
-    if (specs.isEmpty) return;
+    if (specs.isEmpty) {
+      if (_cliProbes.isNotEmpty) {
+        _cliProbes = const {};
+        _notify();
+      }
+      return;
+    }
 
+    final catalog = _catalog;
     final env = await _safeEnvironment();
+    if (_disposed || !identical(catalog, _catalog)) return;
     final home = AppPaths.home(env);
     final searchDirs = _binarySearchDirs(env, home);
     final next = <String, PluginCliProbe>{};
