@@ -1137,11 +1137,28 @@ void main() {
       const svg =
           '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
           '<rect width="16" height="16"/></svg>';
+      final temp = Directory.systemTemp.createTempSync('kpm-catalog-test-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final kernelsDir = p.join(temp.path, 'kernels');
+      var interrupt = false;
       final requested = <String>[];
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       server.listen((req) async {
         requested.add(req.uri.path);
+        if (interrupt && req.uri.path.startsWith('/demo/')) {
+          // Lose the staged directory after the manifest has been written.
+          for (final dir in Directory(
+            kernelsDir,
+          ).listSync().whereType<Directory>()) {
+            if (p.basename(dir.path).startsWith('.catalog.staging-')) {
+              dir.deleteSync(recursive: true);
+            }
+          }
+          req.response.statusCode = HttpStatus.notFound;
+          await req.response.close();
+          return;
+        }
         final body = switch (req.uri.path) {
           '/catalog.json' => jsonEncode([
             {
@@ -1167,9 +1184,6 @@ void main() {
         await req.response.close();
       });
 
-      final temp = Directory.systemTemp.createTempSync('kpm-catalog-test-');
-      addTearDown(() => temp.deleteSync(recursive: true));
-      final kernelsDir = p.join(temp.path, 'kernels');
       IoPluginRuntimeAssets assetsAt(String baseUrl) => IoPluginRuntimeAssets(
         kernelsDir: kernelsDir,
         environment: const {},
@@ -1219,6 +1233,12 @@ void main() {
         p.basename((dark.bytesLoader as SvgFileLoader).file.path),
         'demo-dark.svg',
       );
+
+      // A failed final rename must also preserve the copy on disk.
+      interrupt = true;
+      expect(await manager.refreshCatalog(), isFalse);
+      expect((await assets.loadCatalog()).map((e) => e.id), ['demo', 'evil']);
+      expect(File(p.join(iconDir, 'demo.svg')).existsSync(), isTrue);
 
       // Offline: the download fails and the last copy stays.
       final offline = assetsAt('http://127.0.0.1:1');

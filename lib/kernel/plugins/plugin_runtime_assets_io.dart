@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../../network/network_proxy_io.dart';
 import '../../platform/data_dir.dart' show DataDirectory, writeBytesAtomically;
+import 'plugin_directory_io.dart';
 import 'plugin_icon.dart' show maxPluginIconBytes;
 import 'plugin_manifest.dart';
 import 'plugin_runtime_assets.dart';
@@ -253,22 +254,14 @@ class IoPluginRuntimeAssets implements PluginRuntimeAssets {
               when KernelPluginManifest.idPattern.hasMatch(entry.id))
             _downloadIcons(entry.id, icon, staging.path),
       ]);
-      final target = Directory(_catalogDir);
-      if (await target.exists()) await target.delete(recursive: true);
-      await staging.rename(target.path);
+      await replacePluginDirectory(staging.path, _catalogDir);
       _extractingIcons = null; // the icon dir may have only just appeared
       return entries;
     } on Object catch (error) {
       debugPrint('Could not refresh kernel plugin catalog: $error');
       return null;
     } finally {
-      if (await staging.exists()) {
-        try {
-          await staging.delete(recursive: true);
-        } on FileSystemException {
-          // Best-effort cleanup.
-        }
-      }
+      await deleteTemporaryPluginDirectory(staging);
     }
   }
 
@@ -307,10 +300,7 @@ class IoPluginRuntimeAssets implements PluginRuntimeAssets {
           .timeout(_downloadTimeout);
       request.headers.set(HttpHeaders.userAgentHeader, 'baocode-ide');
       final response = await request.close().timeout(_downloadTimeout);
-      if (response.statusCode != HttpStatus.ok) {
-        await response.drain<void>();
-        return null;
-      }
+      if (response.statusCode != HttpStatus.ok) return null;
       return await response
           .fold<List<int>>(<int>[], (all, chunk) => all..addAll(chunk))
           .timeout(_downloadTimeout);

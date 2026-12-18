@@ -16,6 +16,7 @@ import 'package:path/path.dart' as p;
 import '../../network/network_proxy_io.dart';
 import '../../platform/data_dir.dart' show expandDataDirectory;
 import 'bun_runtime.dart';
+import 'plugin_directory_io.dart';
 import 'plugin_manifest.dart';
 import 'plugin_runtime_assets.dart';
 import 'plugin_source.dart';
@@ -44,8 +45,7 @@ class PluginInstaller {
     String githubCodeloadBaseUrl = 'https://codeload.github.com',
     this.timeout = const Duration(seconds: 60),
     DateTime Function()? clock,
-    @visibleForTesting
-    Future<void> Function(String from, String to)? moveDirectory,
+    @visibleForTesting this._moveDirectory,
   }) : _bun = bunRuntime,
        _assets = runtimeAssets,
        _client = client ?? _proxiedClient,
@@ -53,15 +53,10 @@ class PluginInstaller {
        _environment = environment ?? ClaudeEnvironment.of,
        _githubApiBaseUrl = _stripTrailingSlash(githubApiBaseUrl),
        _githubCodeloadBaseUrl = _stripTrailingSlash(githubCodeloadBaseUrl),
-       _clock = clock ?? DateTime.now,
-       _moveDirectory = moveDirectory ?? _defaultMoveDirectory;
+       _clock = clock ?? DateTime.now;
 
   static HttpClient _proxiedClient() =>
       HttpClient()..findProxy = NetworkProxy.instance.findProxy;
-
-  static Future<void> _defaultMoveDirectory(String from, String to) async {
-    await Directory(from).rename(to);
-  }
 
   static String _stripTrailingSlash(String value) =>
       value.endsWith('/') ? value.substring(0, value.length - 1) : value;
@@ -76,7 +71,7 @@ class PluginInstaller {
   final String _githubCodeloadBaseUrl;
   final Duration timeout;
   final DateTime Function() _clock;
-  final Future<void> Function(String from, String to) _moveDirectory;
+  final Future<void> Function(String from, String to)? _moveDirectory;
 
   String get installedRoot => p.join(kernelsDir, 'installed');
   String get stagingRoot => p.join(kernelsDir, '.staging');
@@ -258,7 +253,11 @@ class PluginInstaller {
           'Plugin id "${manifest.id}" escapes the installed directory.',
         );
       }
-      await _atomicReplace(packageDir, targetPath);
+      await replacePluginDirectory(
+        packageDir,
+        targetPath,
+        move: _moveDirectory,
+      );
 
       final record = InstalledPluginRecord(
         id: manifest.id,
@@ -284,7 +283,7 @@ class PluginInstaller {
         detail: '$error',
       );
     } finally {
-      await _deleteQuietly(stagingDir);
+      await deleteTemporaryPluginDirectory(stagingDir);
     }
   }
 
@@ -531,32 +530,6 @@ class PluginInstaller {
     }
   }
 
-  Future<void> _atomicReplace(String stagedDir, String targetPath) async {
-    final target = Directory(targetPath);
-    Directory? backup;
-    if (await target.exists()) {
-      backup = Directory(
-        '$targetPath.backup-$pid-${DateTime.now().microsecondsSinceEpoch}',
-      );
-      await target.rename(backup.path);
-    }
-    try {
-      await _moveDirectory(stagedDir, targetPath);
-    } on Object {
-      if (backup != null && await backup.exists() && !await target.exists()) {
-        try {
-          await backup.rename(targetPath);
-        } on FileSystemException {
-          // Best-effort rollback.
-        }
-      }
-      rethrow;
-    }
-    if (backup != null) {
-      await _deleteQuietly(backup);
-    }
-  }
-
   /// Reads and validates `package.json` and ensures the resolved entry file
   /// exists inside [packageDir].
   KernelPluginManifest readAndValidateManifest(String packageDir) {
@@ -764,13 +737,5 @@ class PluginInstaller {
     }
     final at = spec.indexOf('@');
     return at < 0 ? spec : spec.substring(0, at);
-  }
-
-  static Future<void> _deleteQuietly(Directory dir) async {
-    try {
-      if (await dir.exists()) await dir.delete(recursive: true);
-    } on FileSystemException {
-      // Best-effort cleanup.
-    }
   }
 }
