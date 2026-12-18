@@ -156,6 +156,61 @@ void main() {
     expect(asked, isEmpty);
   }, timeout: const Timeout(Duration(minutes: 5)));
 
+  test(
+    'a real SSH login bypasses a shared ControlPath with ControlMaster off',
+    () async {
+      // Keep the socket path short on macOS. Any attempt to join it fails.
+      final sockets = await Directory('/tmp').createTemp('dio-mux-');
+      addTearDown(() => sockets.delete(recursive: true));
+      final socket = p.join(sockets.path, 'master');
+      final listener = await ServerSocket.bind(
+        InternetAddress(socket, type: InternetAddressType.unix),
+        0,
+      );
+      var contacts = 0;
+      listener.listen((client) {
+        contacts++;
+        client.destroy();
+      });
+      addTearDown(listener.close);
+      final config = File(p.join(dir.path, 'shared.conf'));
+      await config.writeAsString(
+        'Host shared\n'
+        '  HostName $address\n'
+        '  Port 2222\n'
+        '  User tester\n'
+        '  IdentityFile "$key"\n'
+        '  IdentitiesOnly yes\n'
+        '  UserKnownHostsFile "${knownHosts.path}"\n'
+        '  GlobalKnownHostsFile $noFile\n'
+        '  ControlMaster no\n'
+        '  ControlPath "$socket"\n',
+      );
+      final launcher = SshLauncher(
+        ssh: findSsh(Platform.environment)!,
+        binaries: bundledServerBinaries()!,
+      );
+      final target = SshTarget.configured(
+        'shared',
+        destination: 'shared',
+        configFile: config.path,
+      );
+      final resolved = await launcher.configOf(target);
+      expect(resolved['controlpath'], socket);
+      expect(resolved['controlmaster'], anyOf('false', 'no'));
+      final connection = await launcher.connect(target);
+      addTearDown(connection.close);
+      expect(connection.hello.home, '/home/tester');
+      expect(
+        await connection.client.read('/home/tester', '/etc/hostname'),
+        isNotEmpty,
+      );
+      expect(contacts, 0);
+    },
+    testOn: 'mac-os || linux',
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
   test("through a jump host, its password the jump's own", () async {
     await hosts.passwords.keep(
       SshPasswords.serverId('bastion'),
@@ -259,10 +314,7 @@ void main() {
     }
     expect(hosts['inner-3hop'].state, SshHostState.connected);
     expect(identical(hosts['inner-3hop'].client, client), isTrue);
-    expect(
-      await client.read('/home/tester', '/etc/hostname'),
-      isNotEmpty,
-    );
+    expect(await client.read('/home/tester', '/etc/hostname'), isNotEmpty);
     expect(otpAsks, 1);
   }, timeout: const Timeout(Duration(minutes: 5)));
 

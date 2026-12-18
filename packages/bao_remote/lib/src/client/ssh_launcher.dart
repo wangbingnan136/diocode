@@ -1528,7 +1528,8 @@ class SshLauncher {
   /// - `ControlMaster=no` and `ControlPath=none` on the outermost connection
   ///   when the resolved config enables `ControlMaster`, so the target itself
   ///   never attaches to a stale master on reconnect while jump hops still
-  ///   multiplex over their own persistent control sockets.
+  ///   multiplex over their own persistent control sockets; `ControlPath=none`
+  ///   alone when the config only names a ControlPath to reuse.
   Future<List<String>> connectionOptions(SshTarget target) async {
     if (target.wslDistro != null) return const [];
     final config = await configOf(target);
@@ -1548,14 +1549,25 @@ class SshLauncher {
         configured(controlMaster) &&
         controlMaster != 'false' &&
         controlMaster != 'no';
+    // `ControlMaster no` with a ControlPath still attaches to a master
+    // someone else keeps open there, wedged or not.
+    final reusesMaster =
+        !_askpass.windows &&
+        !hasControlMaster &&
+        configured(config['controlpath']);
     final proxyKind = configured(config['proxyjump'])
         ? 'jump'
         : configured(config['proxycommand'])
         ? 'command'
         : 'none';
+    final mux = hasControlMaster
+        ? 'on'
+        : reusesMaster
+        ? 'reuse'
+        : 'off';
     _log(
       target,
-      'options (proxy=$proxyKind, mux=${hasControlMaster ? 'on' : 'off'}, '
+      'options (proxy=$proxyKind, mux=$mux, '
       'strict=${strict ?? 'default'}, timeout=${config['connecttimeout'] ?? 'none'})',
     );
     return [
@@ -1570,6 +1582,7 @@ class SshLauncher {
         '-o',
         'ControlPath=none',
       ],
+      if (reusesMaster) ...['-o', 'ControlPath=none'],
     ];
   }
 
