@@ -9,9 +9,10 @@ import 'package:path/path.dart' as p;
 /// - `runner.js` (`kernels/host/src/runner.ts`)
 /// - `sdk.js` (`kernels/sdk/src/index.ts`)
 /// - `acp.js` (`kernels/acp/src/index.ts`, with `@baocode/kernel-sdk` external)
-/// - `bundled.tar.gz` (deterministic gzipped tar of `kernels/plugins/*`)
-/// - `catalog.json` (`kernels/catalog.json`)
-/// - `VERSION` (first 16 hex chars of SHA-256 over the five outputs above)
+/// - `VERSION` (first 16 hex chars of SHA-256 over the three outputs above)
+///
+/// The plugins themselves live in the baocode-plugins repository and are
+/// downloaded by the app, not bundled.
 ///
 /// Usage:
 ///   dart run tool/bundle_kernel_host.dart [--check] [--bun /path/to/bun]
@@ -103,25 +104,7 @@ Future<void> main(List<String> args) async {
       workingDirectory: kernelsDir,
     );
 
-    final pluginsDir = p.join(kernelsDir, 'plugins');
-    final bundledBytes = _buildBundledArchive(pluginsDir);
-    File(p.join(tempDir.path, 'bundled.tar.gz')).writeAsBytesSync(bundledBytes);
-
-    final catalogSrc = File(p.join(kernelsDir, 'catalog.json'));
-    if (!catalogSrc.existsSync()) {
-      stderr.writeln('Missing ${catalogSrc.path}');
-      exitCode = 1;
-      return;
-    }
-    catalogSrc.copySync(p.join(tempDir.path, 'catalog.json'));
-
-    const payloadFiles = [
-      'acp.js',
-      'bundled.tar.gz',
-      'catalog.json',
-      'runner.js',
-      'sdk.js',
-    ];
+    const payloadFiles = ['acp.js', 'runner.js', 'sdk.js'];
     final hashInput = BytesBuilder(copy: false);
     final outputs = <String, Uint8List>{};
     for (final name in payloadFiles) {
@@ -196,156 +179,6 @@ Future<void> _bunBuild(
       'bun build failed for $entry:\n${result.stdout}\n${result.stderr}'.trim(),
     );
   }
-}
-
-/// Packs all valid plugin directories under [pluginsDir] into a deterministic
-/// gzipped POSIX ustar tar archive (sorted entries, mtime 0, mode 0644, Unix
-/// gzip OS header byte).
-Uint8List _buildBundledArchive(String pluginsDir) {
-  final root = Directory(pluginsDir);
-  final entries = <({String tarPath, File file})>[];
-  if (root.existsSync()) {
-    final pluginDirs = [
-      for (final entity in root.listSync(followLinks: false))
-        if (entity is Directory &&
-            File(p.join(entity.path, 'package.json')).existsSync())
-          entity,
-    ]..sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
-
-    for (final pluginDir in pluginDirs) {
-      final pluginId = p.basename(pluginDir.path);
-      _collectFiles(pluginDir, pluginId, entries);
-    }
-  }
-  entries.sort((a, b) => a.tarPath.compareTo(b.tarPath));
-
-  final tar = BytesBuilder(copy: false);
-  for (final entry in entries) {
-    final bytes = entry.file.readAsBytesSync();
-    _writeTarEntry(tar, entry.tarPath, bytes);
-  }
-  // End-of-archive marker: two 512-byte zero blocks.
-  tar.add(Uint8List(1024));
-
-  final compressed = Uint8List.fromList(gzip.encode(tar.takeBytes()));
-  // Normalize gzip header mtime (bytes 4..7) to 0 and OS (byte 9) to Unix (3)
-  // so builds match across operating systems and timestamps.
-  if (compressed.length >= 10 &&
-      compressed[0] == 0x1f &&
-      compressed[1] == 0x8b) {
-    compressed[4] = 0;
-    compressed[5] = 0;
-    compressed[6] = 0;
-    compressed[7] = 0;
-    compressed[9] = 3;
-  }
-  return compressed;
-}
-
-void _collectFiles(
-  Directory dir,
-  String posixPrefix,
-  List<({String tarPath, File file})> out,
-) {
-  final children = dir.listSync(followLinks: false)
-    ..sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
-  for (final entity in children) {
-    final name = p.basename(entity.path);
-    if (_shouldExclude(name)) continue;
-    final nextPath = '$posixPrefix/$name';
-    if (entity is Directory) {
-      _collectFiles(entity, nextPath, out);
-    } else if (entity is File) {
-      out.add((tarPath: nextPath, file: entity));
-    }
-  }
-}
-
-bool _shouldExclude(String name) =>
-    name == 'node_modules' ||
-    name == 'test' ||
-    name == 'dist' ||
-    name == '.DS_Store' ||
-    name.contains('.test.');
-
-void _writeTarEntry(BytesBuilder out, String path, Uint8List data) {
-  final nameBytes = utf8.encode(path);
-  String nameField = path;
-  String prefixField = '';
-  if (nameBytes.length > 100) {
-    // Emit a GNU LongLink ('L') header when the path does not fit in ustar.
-    final split = _splitUstar(path);
-    if (split != null) {
-      prefixField = split.$1;
-      nameField = split.$2;
-    } else {
-      final longBytes = Uint8List.fromList([...nameBytes, 0]);
-      out.add(_tarHeader('././@LongLink', '', longBytes.length, 0x4c));
-      out.add(longBytes);
-      _padBlock(out, longBytes.length);
-      nameField = utf8.decode(nameBytes.sublist(0, 100), allowMalformed: true);
-    }
-  }
-
-  out.add(_tarHeader(nameField, prefixField, data.length, 0x30));
-  out.add(data);
-  _padBlock(out, data.length);
-}
-
-(String, String)? _splitUstar(String path) {
-  for (var i = path.lastIndexOf('/'); i > 0; i = path.lastIndexOf('/', i - 1)) {
-    final prefix = path.substring(0, i);
-    final name = path.substring(i + 1);
-    if (utf8.encode(prefix).length <= 155 && utf8.encode(name).length <= 100) {
-      return (prefix, name);
-    }
-  }
-  return null;
-}
-
-Uint8List _tarHeader(String name, String prefix, int size, int typeFlag) {
-  final header = Uint8List(512);
-  void writeString(int offset, int length, String value) {
-    final bytes = utf8.encode(value);
-    final count = bytes.length < length ? bytes.length : length;
-    header.setRange(offset, offset + count, bytes);
-  }
-
-  void writeOctal(int offset, int length, int value) {
-    final digits = value.toRadixString(8).padLeft(length - 1, '0');
-    writeString(offset, length - 1, digits);
-    header[offset + length - 1] = 0;
-  }
-
-  writeString(0, 100, name);
-  writeOctal(100, 8, 0x1a4); // 0644
-  writeOctal(108, 8, 0); // uid
-  writeOctal(116, 8, 0); // gid
-  writeOctal(124, 12, size);
-  writeOctal(136, 12, 0); // mtime
-  // Checksum field filled with spaces while computing checksum.
-  for (var i = 148; i < 156; i++) {
-    header[i] = 0x20;
-  }
-  header[156] = typeFlag;
-  writeString(257, 6, 'ustar\x00');
-  writeString(263, 2, '00');
-  writeString(345, 155, prefix);
-
-  var checksum = 0;
-  for (final byte in header) {
-    checksum += byte;
-  }
-  final chk = checksum.toRadixString(8).padLeft(6, '0');
-  writeString(148, 6, chk);
-  header[154] = 0;
-  header[155] = 0x20;
-  return header;
-}
-
-void _padBlock(BytesBuilder out, int length) {
-  final rem = length % 512;
-  if (rem != 0) out.add(Uint8List(512 - rem));
 }
 
 List<String> _diffOutputs(String outDir, Map<String, Uint8List> expected) {

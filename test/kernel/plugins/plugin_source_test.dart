@@ -142,6 +142,17 @@ void main() {
 
       const thirdParty = GitHubPluginSource('someone', 'plugin');
       expect(thirdParty.isOfficial, isFalse);
+      expect(
+        PluginSource.parse(
+          'github:$officialPluginsOwner/$officialPluginsRepo/codex',
+        ).isOfficial,
+        isTrue,
+      );
+      expect(
+        PluginSource.parse('github:someone/$officialPluginsRepo/codex')
+            .isOfficial,
+        isFalse,
+      );
 
       const npm = NpmPluginSource('@acme/foo');
       expect(npm.isOfficial, isFalse);

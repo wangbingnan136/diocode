@@ -16,6 +16,9 @@ class _StubPluginRuntimeAssets implements PluginRuntimeAssets {
   Future<List<CatalogEntry>> loadCatalog() async => const [];
 
   @override
+  Future<List<CatalogEntry>?> refreshCatalog() async => null;
+
+  @override
   Future<String?> ensureCatalogIcons() async => null;
 
   @override

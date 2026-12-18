@@ -5,8 +5,7 @@
   "workspaces": [
     "sdk",
     "acp",
-    "host",
-    "plugins/*"
+    "host"
   ],
   "scripts": {
     "test": "bun test"

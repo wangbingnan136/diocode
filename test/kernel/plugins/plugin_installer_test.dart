@@ -65,6 +65,9 @@ class _FakeAssets implements PluginRuntimeAssets {
   Future<List<CatalogEntry>> loadCatalog() async => entries;
 
   @override
+  Future<List<CatalogEntry>?> refreshCatalog() async => null;
+
+  @override
   Future<String?> ensureCatalogIcons() async => null;
 
   @override
@@ -1105,96 +1108,103 @@ void main() {
       expect(manager.cliProbes['demo']?.available, isFalse);
     });
 
-    test(
-      'validates real kernels/catalog.json and icons for all 18 plugins',
-      () async {
-        final saved = List.of(KernelRegistry.all);
-        addTearDown(() => KernelRegistry.use(saved));
+    test('downloads catalog.json and its icons from the plugins repository, '
+        'keeping the last copy when offline', () async {
+      final saved = List.of(KernelRegistry.all);
+      addTearDown(() => KernelRegistry.use(saved));
 
-        final kernelsSrc = p.join(Directory.current.path, 'kernels');
-        final catalogFile = File(p.join(kernelsSrc, 'catalog.json'));
-        expect(catalogFile.existsSync(), isTrue);
+      const svg =
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
+          '<rect width="16" height="16"/></svg>';
+      final requested = <String>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        requested.add(req.uri.path);
+        final body = switch (req.uri.path) {
+          '/catalog.json' => jsonEncode([
+            {
+              'id': 'demo',
+              'label': 'Demo',
+              'source': 'github:owner/repo/demo',
+              'icon': {'svg': './icon.svg', 'svgDark': './icon-dark.svg'},
+            },
+            {
+              'id': 'evil',
+              'label': 'Evil',
+              'source': 'github:owner/repo/evil',
+              'icon': {'svg': '../../escape.svg'},
+            },
+          ]),
+          '/demo/icon.svg' || '/demo/icon-dark.svg' || '/escape.svg' => svg,
+          _ => null,
+        };
+        req.response.statusCode = body == null
+            ? HttpStatus.notFound
+            : HttpStatus.ok;
+        if (body != null) req.response.write(body);
+        await req.response.close();
+      });
 
-        final temp = Directory.systemTemp.createTempSync('kpm-catalog-test-');
-        addTearDown(() => temp.deleteSync(recursive: true));
-        final kernelsDir = p.join(temp.path, 'kernels');
-        final assets = IoPluginRuntimeAssets(
-          kernelsDir: kernelsDir,
-          hostDirOverride: kernelsSrc,
-        );
-        final bun = _FakeBun();
-        final manager = IoKernelPluginManager(
-          secrets: MemorySecretStore(),
-          bun: bun,
-          kernelsDir: kernelsDir,
-          logsDir: p.join(temp.path, 'logs'),
-          runtimeAssets: assets,
-          environment: () async => const {},
-        );
-        addTearDown(() async {
-          await manager.disposeAll();
-          manager.dispose();
-          bun.dispose();
-        });
+      final temp = Directory.systemTemp.createTempSync('kpm-catalog-test-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final kernelsDir = p.join(temp.path, 'kernels');
+      IoPluginRuntimeAssets assetsAt(String baseUrl) => IoPluginRuntimeAssets(
+        kernelsDir: kernelsDir,
+        environment: const {},
+        client: HttpClient.new,
+        catalogBaseUrl: baseUrl,
+      );
+      final assets = assetsAt('http://127.0.0.1:${server.port}');
+      expect(await assets.loadCatalog(), isEmpty);
+      expect(await assets.ensureCatalogIcons(), isNull);
 
-        await manager.initialize();
-        expect(manager.catalog, hasLength(19));
-        expect(manager.catalog.first.id, 'codex');
-        expect(manager.catalog[2].id, 'antigravity');
-        expect(manager.catalog[9].id, 'acp-generic');
-        for (final entry in manager.catalog) {
-          expect(entry.bundled, isTrue, reason: entry.id);
-          expect(entry.source, 'bundled:${entry.id}', reason: entry.id);
-          expect(
-            entry.remoteSource,
-            'github:baocode-dev/baocode/kernels/plugins/${entry.id}',
-            reason: entry.id,
-          );
-          expect(entry.updateSource, entry.remoteSource, reason: entry.id);
-          final iconBuilder = manager.catalogIconOf(entry);
-          expect(
-            iconBuilder,
-            isNotNull,
-            reason: 'Expected icon for ${entry.id}',
-          );
-          final fileSpec = entry.icon! as FilePluginIcon;
-          if (!fileSpec.isSvg) {
-            final lightWidget = iconBuilder!(16, Colors.black) as Image;
-            final darkWidget = iconBuilder(16, Colors.white) as Image;
-            final ext = p.posix.extension(fileSpec.path).toLowerCase();
-            expect(
-              p.basename((lightWidget.image as FileImage).file.path),
-              '${entry.id}$ext',
-              reason: entry.id,
-            );
-            expect(
-              p.basename((darkWidget.image as FileImage).file.path),
-              '${entry.id}$ext',
-              reason: entry.id,
-            );
-            continue;
-          }
-          final lightWidget = iconBuilder!(16, Colors.black) as SvgPicture;
-          final darkWidget = iconBuilder(16, Colors.white) as SvgPicture;
-          expect(lightWidget.colorFilter, isNull, reason: entry.id);
-          expect(darkWidget.colorFilter, isNull, reason: entry.id);
-          expect(
-            p.basename((lightWidget.bytesLoader as SvgFileLoader).file.path),
-            '${entry.id}.svg',
-            reason: entry.id,
-          );
-          expect(
-            p.basename((darkWidget.bytesLoader as SvgFileLoader).file.path),
-            fileSpec.darkRelativePath != null
-                ? '${entry.id}-dark.svg'
-                : '${entry.id}.svg',
-            reason: entry.id,
-          );
-        }
-        expect(manager.endpointOf('codex')?.label, isNotEmpty);
-        expect(manager.endpointOf('codex')?.iconBuilder, isNotNull);
-      },
-    );
+      final bun = _FakeBun();
+      final manager = IoKernelPluginManager(
+        secrets: MemorySecretStore(),
+        bun: bun,
+        kernelsDir: kernelsDir,
+        logsDir: p.join(temp.path, 'logs'),
+        runtimeAssets: assets,
+        environment: () async => const {},
+      );
+      addTearDown(() async {
+        await manager.disposeAll();
+        manager.dispose();
+        bun.dispose();
+      });
+
+      // initialize shows the (empty) cache, then swaps in the download.
+      await manager.initialize();
+      for (var i = 0; i < 500 && manager.catalog.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(manager.catalog.map((e) => e.id), ['demo', 'evil']);
+      final iconDir = manager.catalogIconDir!;
+      expect(
+        Directory(iconDir).listSync().map((e) => p.basename(e.path)).toSet(),
+        {'catalog.json', 'demo.svg', 'demo-dark.svg'},
+      );
+      expect(requested, isNot(contains('/escape.svg')));
+
+      final iconBuilder = manager.catalogIconOf(manager.catalog.first)!;
+      final light = iconBuilder(16, Colors.black) as SvgPicture;
+      final dark = iconBuilder(16, Colors.white) as SvgPicture;
+      expect(
+        p.basename((light.bytesLoader as SvgFileLoader).file.path),
+        'demo.svg',
+      );
+      expect(
+        p.basename((dark.bytesLoader as SvgFileLoader).file.path),
+        'demo-dark.svg',
+      );
+
+      // Offline: the download fails and the last copy stays.
+      final offline = assetsAt('http://127.0.0.1:1');
+      expect(await offline.refreshCatalog(), isNull);
+      expect((await offline.loadCatalog()).map((e) => e.id), ['demo', 'evil']);
+      expect(await offline.ensureCatalogIcons(), iconDir);
+    });
 
     test('persists models-cache.json across restart, emits runtime stage and friendly error on runtime failure, and fires currentChanges', () async {
       final temp = Directory.systemTemp.createTempSync('kpm-cache-test-');

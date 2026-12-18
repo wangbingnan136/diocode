@@ -1,6 +1,6 @@
 # BaoCode Kernel Plugins
 
-This workspace contains the Bun plugin host runtime, shared SDK packages, and official agent kernel plugins for BaoCode.
+This workspace contains the Bun plugin host runtime and shared SDK packages for BaoCode. The official agent kernel plugins, and the `catalog.json` that lists them, live in the separate [baocode-plugins](https://github.com/wangbingnan136/baocode-plugins) repository: the app downloads the catalog from there and installs and updates each plugin from `github:wangbingnan136/baocode-plugins/<id>`.
 
 Each kernel plugin is a standalone standard npm package. Bun executes TypeScript (`.ts`, `.mts`) and JavaScript (`.js`, `.mjs`, `.cjs`, ESM or CJS) directly with no build step required.
 
@@ -11,8 +11,6 @@ Each kernel plugin is a standalone standard npm package. Bun executes TypeScript
 | `sdk/` | `@baocode/kernel-sdk` | Types, `defineKernel`, `createSessionEmitter`, `ForeignBrief` formatters, MCP loopback bridge helpers, and CLI/diff utilities. |
 | `acp/` | `@baocode/kernel-acp` | Stdio JSON-RPC 2.0 `AcpClient` and `createAcpKernel` bridge. |
 | `host/` | `@baocode/kernel-host` | Bun stdio JSON-RPC 2.0 runner (`src/runner.ts`) launched by BaoCode. |
-| `plugins/<id>/` | `@baocode/kernel-<id>` | Official agent kernel plugins. |
-| `catalog.json` | — | Index of official plugins displayed in **Customize → Plugins**. |
 
 `sdk`, `acp`, and `host` have zero external npm runtime dependencies so they bundle offline via `bun build --target=bun`.
 
@@ -274,6 +272,8 @@ To rebuild the app's embedded host bundle from the repository root:
 ```sh
 dart run tool/bundle_kernel_host.dart
 ```
+
+Upstream (baocode-dev/baocode) still keeps the plugins in `kernels/plugins/` and `kernels/catalog.json`. When an upstream merge conflicts there (modified upstream, deleted here), keep them deleted with `git rm -r kernels/plugins kernels/catalog.json`, and take the plugin changes into baocode-plugins as its README describes.
 
 ## Installing a Plugin
 

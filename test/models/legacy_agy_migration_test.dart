@@ -187,6 +187,9 @@ class _NoopRuntimeAssets implements PluginRuntimeAssets {
   Future<List<CatalogEntry>> loadCatalog() async => const [];
 
   @override
+  Future<List<CatalogEntry>?> refreshCatalog() async => null;
+
+  @override
   Future<void> extractBundledPlugin(String id, String destDir) async {}
 }
 

@@ -7,10 +7,12 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show AssetBundle, rootBundle;
 import 'package:path/path.dart' as p;
 
+import '../../network/network_proxy_io.dart';
 import '../../platform/data_dir.dart' show DataDirectory, writeBytesAtomically;
 import 'plugin_icon.dart' show maxPluginIconBytes;
 import 'plugin_manifest.dart';
 import 'plugin_runtime_assets.dart';
+import 'plugin_source.dart' show officialPluginsOwner, officialPluginsRepo;
 
 PluginRuntimeAssets createPluginRuntimeAssets({
   String? kernelsDir,
@@ -22,16 +24,31 @@ PluginRuntimeAssets createPluginRuntimeAssets({
 
 /// Extracts bundled `assets/kernel_host/` artifacts into
 /// `<kernelsDir>/.runtime/<version>/`, or reads directly from
-/// `BAOCODE_KERNEL_HOST_DIR` during local development.
+/// `BAOCODE_KERNEL_HOST_DIR` during local development. The plugin catalog and
+/// its icons are downloaded from the official plugins repository into
+/// `<kernelsDir>/.catalog/`.
 class IoPluginRuntimeAssets implements PluginRuntimeAssets {
   IoPluginRuntimeAssets({
     String? kernelsDir,
     this._hostDirOverride,
     AssetBundle? bundle,
     Map<String, String>? environment,
+    HttpClient Function()? client,
+    String? catalogBaseUrl,
   }) : _kernelsDirOverride = kernelsDir,
        _bundle = bundle ?? rootBundle,
-       _environment = environment ?? Platform.environment;
+       _environment = environment ?? Platform.environment,
+       _client = client ?? _proxiedClient,
+       _catalogBaseUrl = catalogBaseUrl ?? defaultCatalogBaseUrl;
+
+  /// Where `catalog.json` and `<id>/<icon>` are downloaded from.
+  static const defaultCatalogBaseUrl =
+      'https://raw.githubusercontent.com/'
+      '$officialPluginsOwner/$officialPluginsRepo/main';
+  static const _downloadTimeout = Duration(seconds: 20);
+
+  static HttpClient _proxiedClient() =>
+      HttpClient()..findProxy = NetworkProxy.instance.findProxy;
 
   static const _requiredFiles = ['runner.js', 'sdk.js', 'acp.js'];
   static const _optionalFiles = ['catalog.json', 'bundled.tar.gz'];
@@ -48,12 +65,16 @@ class IoPluginRuntimeAssets implements PluginRuntimeAssets {
   final String? _hostDirOverride;
   final AssetBundle _bundle;
   final Map<String, String> _environment;
+  final HttpClient Function() _client;
+  final String _catalogBaseUrl;
 
   Future<KernelHostRuntimePaths?>? _extracting;
   Future<String?>? _extractingIcons;
 
   String get _kernelsDir =>
       _kernelsDirOverride ?? DataDirectory.current.kernelsDir;
+
+  String get _catalogDir => p.join(_kernelsDir, '.catalog');
 
   String? get _overrideDir {
     final explicit = _hostDirOverride?.trim();
@@ -199,22 +220,105 @@ class IoPluginRuntimeAssets implements PluginRuntimeAssets {
           return CatalogEntry.parseList(jsonDecode(await file.readAsString()));
         }
       }
-      final raw = await _tryLoadString(
-        '${PluginRuntimeAssets.assetPrefix}/catalog.json',
-      );
-      if (raw != null) {
-        return CatalogEntry.parseList(jsonDecode(raw));
-      }
-      final extracted = await ensureExtracted();
-      if (extracted?.catalogPath case final path?) {
-        return CatalogEntry.parseList(
-          jsonDecode(await File(path).readAsString()),
-        );
+      final cached = File(p.join(_catalogDir, 'catalog.json'));
+      if (await cached.exists()) {
+        return CatalogEntry.parseList(jsonDecode(await cached.readAsString()));
       }
     } on Object catch (error) {
       debugPrint('Could not load kernel plugin catalog: $error');
     }
     return const [];
+  }
+
+  @override
+  Future<List<CatalogEntry>?> refreshCatalog() async {
+    // A development host dir with its own catalog.json wins over the download.
+    if (_overrideDir case final dir?
+        when File(p.join(dir, 'catalog.json')).existsSync()) {
+      return null;
+    }
+    final staging = Directory(
+      '$_catalogDir.staging-$pid-${DateTime.now().microsecondsSinceEpoch}',
+    );
+    try {
+      final raw = await _download('catalog.json');
+      if (raw == null) return null;
+      final entries = CatalogEntry.parseList(jsonDecode(utf8.decode(raw)));
+      if (entries.isEmpty) return null;
+      await staging.create(recursive: true);
+      await File(p.join(staging.path, 'catalog.json')).writeAsBytes(raw);
+      await Future.wait([
+        for (final entry in entries)
+          if (entry.icon case final FilePluginIcon icon
+              when KernelPluginManifest.idPattern.hasMatch(entry.id))
+            _downloadIcons(entry.id, icon, staging.path),
+      ]);
+      final target = Directory(_catalogDir);
+      if (await target.exists()) await target.delete(recursive: true);
+      await staging.rename(target.path);
+      _extractingIcons = null; // the icon dir may have only just appeared
+      return entries;
+    } on Object catch (error) {
+      debugPrint('Could not refresh kernel plugin catalog: $error');
+      return null;
+    } finally {
+      if (await staging.exists()) {
+        try {
+          await staging.delete(recursive: true);
+        } on FileSystemException {
+          // Best-effort cleanup.
+        }
+      }
+    }
+  }
+
+  /// Saves [icon] (and its dark variant) of plugin [id] into [dir] as
+  /// `<id>.<ext>` / `<id>-dark.<ext>`, skipping any that fail or are too big.
+  Future<void> _downloadIcons(
+    String id,
+    FilePluginIcon icon,
+    String dir,
+  ) async {
+    for (final (path, suffix) in [
+      (icon.path, ''),
+      if (icon.darkRelativePath case final dark?) (dark, '-dark'),
+    ]) {
+      final rel = p.posix.normalize(path.replaceAll('\\', '/'));
+      final ext = p.posix.extension(rel).toLowerCase();
+      if (p.posix.isAbsolute(rel) ||
+          rel.startsWith('..') ||
+          !_iconExtensions.contains(ext)) {
+        continue;
+      }
+      final bytes = await _download('$id/$rel');
+      if (bytes == null || bytes.isEmpty || bytes.length > maxPluginIconBytes) {
+        continue;
+      }
+      await File(p.join(dir, '$id$suffix$ext')).writeAsBytes(bytes);
+    }
+  }
+
+  /// GETs [path] under the catalog base URL; null on any failure.
+  Future<List<int>?> _download(String path) async {
+    final client = _client()..connectionTimeout = _downloadTimeout;
+    try {
+      final request = await client
+          .getUrl(Uri.parse('$_catalogBaseUrl/$path'))
+          .timeout(_downloadTimeout);
+      request.headers.set(HttpHeaders.userAgentHeader, 'baocode-ide');
+      final response = await request.close().timeout(_downloadTimeout);
+      if (response.statusCode != HttpStatus.ok) {
+        await response.drain<void>();
+        return null;
+      }
+      return await response
+          .fold<List<int>>(<int>[], (all, chunk) => all..addAll(chunk))
+          .timeout(_downloadTimeout);
+    } on Object {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   @override
@@ -241,36 +345,10 @@ class IoPluginRuntimeAssets implements PluginRuntimeAssets {
         await _stageIconsFromArchive(await archiveFile.readAsBytes(), devDir);
         return devDir;
       }
-      return null;
     }
 
-    final versionRaw = await _tryLoadString(
-      '${PluginRuntimeAssets.assetPrefix}/VERSION',
-    );
-    if (versionRaw == null) return null;
-    final version = versionRaw.trim();
-    if (!_isValidVersion(version)) return null;
-
-    final targetDir = p.join(iconsRoot, version);
-    final marker = File(p.join(targetDir, '.complete'));
-    if (await marker.exists()) return targetDir;
-
-    List<int>? archiveBytes;
-    final extractedArchive = File(
-      p.join(_kernelsDir, '.runtime', version, 'bundled.tar.gz'),
-    );
-    if (await extractedArchive.exists()) {
-      archiveBytes = await extractedArchive.readAsBytes();
-    } else {
-      archiveBytes = await _tryLoadBytes(
-        '${PluginRuntimeAssets.assetPrefix}/bundled.tar.gz',
-      );
-    }
-    if (archiveBytes == null) return null;
-
-    await _stageIconsFromArchive(archiveBytes, targetDir);
-    unawaited(_pruneOldVersions(iconsRoot, keep: version));
-    return targetDir;
+    final downloaded = Directory(_catalogDir);
+    return await downloaded.exists() ? downloaded.path : null;
   }
 
   Future<void> _stageIconsFromArchive(

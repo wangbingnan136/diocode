@@ -34,12 +34,18 @@ abstract interface class PluginRuntimeAssets {
   /// disk, returning null if no runtime assets are available.
   Future<KernelHostRuntimePaths?> ensureExtracted();
 
-  /// Loads `catalog.json` entries (empty list if unavailable or unreadable).
+  /// Loads the last downloaded `catalog.json` entries (empty list if none yet
+  /// or unreadable).
   Future<List<CatalogEntry>> loadCatalog();
 
-  /// Extracts bundled plugin icon files (`<id>/icon.{svg,png,webp,jpg,jpeg}`)
-  /// into a cached directory named `<id>.<ext>` for rendering uninstalled
-  /// catalog entries. Returns the directory path, or null when unavailable.
+  /// Downloads `catalog.json` and its entries' icons from the official
+  /// plugins repository into the cache [loadCatalog] and [ensureCatalogIcons]
+  /// read, returning the new entries, or null when it could not.
+  Future<List<CatalogEntry>?> refreshCatalog();
+
+  /// Returns the directory of catalog icons named `<id>.<ext>` (and
+  /// `<id>-dark.<ext>`) for rendering uninstalled catalog entries, or null
+  /// when unavailable.
   Future<String?> ensureCatalogIcons();
 
   /// Extracts bundled plugin [id] from `bundled.tar.gz` (or the dev override

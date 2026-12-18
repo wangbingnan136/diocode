@@ -1,3 +1,8 @@
+/// The GitHub repository the official kernel plugins, and their
+/// `catalog.json`, are downloaded from.
+const officialPluginsOwner = 'wangbingnan136';
+const officialPluginsRepo = 'baocode-plugins';
+
 /// A validated source from which a kernel plugin can be installed.
 sealed class PluginSource {
   const PluginSource();
@@ -70,7 +75,10 @@ sealed class PluginSource {
   bool get isOfficial => switch (this) {
     BundledPluginSource() => true,
     GitHubPluginSource(:final owner, :final repo) =>
-      owner.toLowerCase() == 'baocode-dev' && repo.toLowerCase() == 'baocode',
+      (owner.toLowerCase() == 'baocode-dev' &&
+              repo.toLowerCase() == 'baocode') ||
+          (owner.toLowerCase() == officialPluginsOwner.toLowerCase() &&
+              repo.toLowerCase() == officialPluginsRepo),
     NpmPluginSource() || LocalPluginSource() => false,
   };
 

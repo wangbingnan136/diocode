@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bao_agent/bao_agent.dart' show ForeignBrief, SessionStore;
-import 'package:bao_remote/lsp_install.dart' show extractTar;
 import 'package:baocode/chat/chat_models.dart';
 import 'package:baocode/customize/customization_store.dart';
 import 'package:baocode/customize/customizations.dart';
@@ -24,11 +23,8 @@ import 'package:baocode/kernel/plugins/plugin_tools.dart';
 import 'package:baocode/kernel/transcript.dart';
 import 'package:baocode/models/secret_store.dart';
 import 'package:baocode/swarm/swarm_model.dart';
-import 'package:flutter/material.dart' show Colors, FileImage, Icon, Image;
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:vector_graphics_compiler/vector_graphics_compiler.dart' as vgc;
 
 String? _locateBun() {
   final candidates = [
@@ -92,6 +88,7 @@ IoKernelPluginManager _createManager({
   final assets = IoPluginRuntimeAssets(
     kernelsDir: kernelsDir,
     environment: {...env, PluginRuntimeAssets.envOverrideKey: hostDir},
+    catalogBaseUrl: 'http://127.0.0.1:1', // offline: no catalog download
   );
   return IoKernelPluginManager(
     kernelsDir: kernelsDir,
@@ -175,45 +172,6 @@ Future<String> _runPluginTurn(
   }
 }
 
-void _verifySvgCompiles(File file, String label) {
-  final xml = file.readAsStringSync();
-  expect(xml, isNotEmpty, reason: '$label is empty');
-  expect(
-    xml,
-    isNot(matches(RegExp(r'<foreignObject\b', caseSensitive: false))),
-    reason: '$label must not contain <foreignObject>',
-  );
-  expect(
-    xml,
-    isNot(matches(RegExp(r'data:image/', caseSensitive: false))),
-    reason: '$label must not embed data:image/',
-  );
-  final instructions = vgc.parseWithoutOptimizers(
-    xml,
-    key: label,
-    warningsAsErrors: true,
-  );
-  expect(
-    instructions.width > 0 && instructions.height > 0,
-    isTrue,
-    reason: '$label has non-positive dimensions',
-  );
-  expect(
-    instructions.paths.length + instructions.vertices.length,
-    greaterThan(0),
-    reason: '$label produced empty vector instructions',
-  );
-  final encoded = vgc.encodeSvg(
-    xml: xml,
-    debugName: label,
-    enableClippingOptimizer: false,
-    enableMaskingOptimizer: false,
-    enableOverdrawOptimizer: false,
-    warningsAsErrors: true,
-  );
-  expect(encoded, isNotEmpty, reason: '$label encoded empty vector bytes');
-}
-
 void main() {
   final bunPath = _locateBun();
   final repoRoot = Directory.current.path;
@@ -276,16 +234,8 @@ void main() {
       if (temp.existsSync()) temp.deleteSync(recursive: true);
     });
 
-    test('loads assets/kernel_host via BAOCODE_KERNEL_HOST_DIR, installs bundled:codex offline, and validates all 19 icons + SVGs', () async {
-      // Verify required bundled host artifacts exist on disk.
-      for (final name in const [
-        'runner.js',
-        'sdk.js',
-        'acp.js',
-        'bundled.tar.gz',
-        'catalog.json',
-        'VERSION',
-      ]) {
+    test('loads assets/kernel_host via BAOCODE_KERNEL_HOST_DIR', () async {
+      for (final name in const ['runner.js', 'sdk.js', 'acp.js', 'VERSION']) {
         expect(
           File(p.join(hostDir, name)).existsSync(),
           isTrue,
@@ -297,7 +247,6 @@ void main() {
         isNotEmpty,
       );
 
-      // Verify IoPluginRuntimeAssets resolves BAOCODE_KERNEL_HOST_DIR.
       final assets = IoPluginRuntimeAssets(
         kernelsDir: p.join(temp.path, 'assets-check'),
         environment: {PluginRuntimeAssets.envOverrideKey: hostDir},
@@ -307,361 +256,6 @@ void main() {
       expect(File(paths!.runnerPath).existsSync(), isTrue);
       expect(File(paths.sdkPath).existsSync(), isTrue);
       expect(File(paths.acpPath).existsSync(), isTrue);
-      expect(paths.bundledArchivePath, p.join(hostDir, 'bundled.tar.gz'));
-      expect(paths.catalogPath, p.join(hostDir, 'catalog.json'));
-
-      // Catalog contains all 19 official plugins.
-      expect(manager.catalog, hasLength(19));
-      final iconDir = manager.catalogIconDir;
-      expect(iconDir, isNotNull);
-      expect(Directory(iconDir!).existsSync(), isTrue);
-
-      // Install bundled:codex completely offline (no network, no runtime deps).
-      final codexRecord = await manager.install(
-        const BundledPluginSource('codex'),
-      );
-      expect(codexRecord.id, 'codex');
-      expect(codexRecord.enabled, isTrue);
-      final codexDir = manager.installDirOf('codex');
-      expect(codexDir, isNotNull);
-      expect(File(p.join(codexDir!, 'package.json')).existsSync(), isTrue);
-
-      // catalogIconOf returns valid icon widgets for all 19 plugins on
-      // both dark (light foreground) and light (dark foreground) themes.
-      var darkVariantCount = 0;
-      var svgIconCount = 0;
-      for (final entry in manager.catalog) {
-        final builder = manager.catalogIconOf(entry);
-        expect(
-          builder,
-          isNotNull,
-          reason: 'catalogIconOf returned null for ${entry.id}',
-        );
-        final fileSpec = entry.icon! as FilePluginIcon;
-        final onLight = builder!(24, Colors.black);
-        final onDark = builder(24, Colors.white);
-        expect(onLight, isNot(isA<Icon>()));
-        expect(onDark, isNot(isA<Icon>()));
-        if (!fileSpec.isSvg) {
-          expect(onLight, isA<Image>(), reason: '${entry.id} light image icon');
-          expect(onDark, isA<Image>(), reason: '${entry.id} dark image icon');
-          final lightImage = (onLight as Image).image as FileImage;
-          final darkImage = (onDark as Image).image as FileImage;
-          expect(lightImage.file.existsSync(), isTrue);
-          expect(darkImage.file.existsSync(), isTrue);
-          continue;
-        }
-        svgIconCount++;
-        expect(onLight, isA<SvgPicture>(), reason: '${entry.id} light icon');
-        expect(onDark, isA<SvgPicture>(), reason: '${entry.id} dark icon');
-
-        final lightLoader =
-            (onLight as SvgPicture).bytesLoader as SvgFileLoader;
-        final darkLoader = (onDark as SvgPicture).bytesLoader as SvgFileLoader;
-        expect(lightLoader.file.existsSync(), isTrue);
-        expect(darkLoader.file.existsSync(), isTrue);
-        if (fileSpec.darkRelativePath != null) {
-          darkVariantCount++;
-          expect(
-            darkLoader.file.path,
-            contains('-dark'),
-            reason: '${entry.id} should select dark SVG on light foreground',
-          );
-          expect(
-            lightLoader.file.path,
-            isNot(contains('-dark')),
-            reason: '${entry.id} should select primary SVG on dark foreground',
-          );
-        }
-      }
-      expect(darkVariantCount, greaterThan(0));
-
-      // Compile every extracted catalog SVG (<id>.svg and <id>-dark.svg).
-      final extractedCatalogSvgs =
-          Directory(iconDir)
-              .listSync()
-              .whereType<File>()
-              .where((f) => f.path.endsWith('.svg'))
-              .toList()
-            ..sort((a, b) => a.path.compareTo(b.path));
-      expect(extractedCatalogSvgs.length, svgIconCount + darkVariantCount);
-      for (final file in extractedCatalogSvgs) {
-        _verifySvgCompiles(file, 'catalog/${p.basename(file.path)}');
-      }
-
-      // Unpack bundled.tar.gz and verify every plugin icon (compiling SVGs).
-      final unpackDir = Directory(p.join(temp.path, 'unpacked-bundle'))
-        ..createSync(recursive: true);
-      await extractTar(
-        gzip.decode(File(paths.bundledArchivePath!).readAsBytesSync()),
-        unpackDir.path,
-      );
-      var archiveIconCount = 0;
-      for (final entry in manager.catalog) {
-        final dir = p.join(unpackDir.path, entry.id);
-        final fileSpec = entry.icon! as FilePluginIcon;
-        if (!fileSpec.isSvg) {
-          final rel = p.posix.normalize(fileSpec.path);
-          final primary = File(p.join(dir, rel));
-          expect(primary.existsSync(), isTrue, reason: '${entry.id}/$rel');
-          expect(primary.lengthSync(), greaterThan(0));
-          archiveIconCount++;
-          continue;
-        }
-        final primary = File(p.join(dir, 'icon.svg'));
-        expect(primary.existsSync(), isTrue, reason: '${entry.id}/icon.svg');
-        _verifySvgCompiles(primary, 'bundle/${entry.id}/icon.svg');
-        archiveIconCount++;
-        final dark = File(p.join(dir, 'icon-dark.svg'));
-        if (fileSpec.darkRelativePath != null) {
-          expect(
-            dark.existsSync(),
-            isTrue,
-            reason: '${entry.id}/icon-dark.svg missing from bundled.tar.gz',
-          );
-          _verifySvgCompiles(dark, 'bundle/${entry.id}/icon-dark.svg');
-          archiveIconCount++;
-        } else if (dark.existsSync()) {
-          _verifySvgCompiles(dark, 'bundle/${entry.id}/icon-dark.svg');
-          archiveIconCount++;
-        }
-      }
-      expect(
-        archiveIconCount,
-        greaterThanOrEqualTo(manager.catalog.length + darkVariantCount),
-      );
-    });
-
-    test('installs bundled:antigravity offline with icon.png, claude-stream, supportsRemote, and legacyKernelIds', () async {
-      final record = await manager.install(
-        const BundledPluginSource('antigravity'),
-      );
-      expect(record.id, 'antigravity');
-      expect(record.enabled, isTrue);
-      expect(record.manifest.apiVersion, 2);
-      expect(record.manifest.protocolMode, 'claude-stream');
-      expect(record.manifest.supportsRemote, isTrue);
-      expect(record.manifest.legacyKernelIds, ['antigravity-acp']);
-      expect(manager.findByKernelId('antigravity-acp')?.id, 'antigravity');
-
-      final installDir = manager.installDirOf('antigravity');
-      expect(installDir, isNotNull);
-      final iconFile = File(p.join(installDir!, 'icon.png'));
-      expect(
-        iconFile.existsSync(),
-        isTrue,
-        reason: 'Expected extracted icon.png at ${iconFile.path}',
-      );
-      expect(iconFile.lengthSync(), greaterThan(0));
-
-      final entry = manager.catalog.firstWhere((e) => e.id == 'antigravity');
-      expect(entry.protocolMode, 'claude-stream');
-      expect(entry.supportsRemote, isTrue);
-      expect(entry.legacyKernelIds, ['antigravity-acp']);
-      final iconWidget = manager.catalogIconOf(entry)!(24, Colors.white);
-      expect(iconWidget, isA<Image>());
-      expect(
-        ((iconWidget as Image).image as FileImage).file.existsSync(),
-        isTrue,
-      );
-    });
-
-    test('migrates legacy antigravity once without re-installing after uninstall, resumes antigravity-session marker, and emits no spurious switch pill', () async {
-      // 1. No legacy provider & no legacy dir -> stays uninstalled.
-      await manager.ensureLegacyAntigravityMigrated(hasLegacyProvider: false);
-      expect(manager.installedById('antigravity'), isNull);
-
-      // 2. Legacy provider present -> auto-installs once.
-      await manager.ensureLegacyAntigravityMigrated(hasLegacyProvider: true);
-      expect(manager.installedById('antigravity')?.enabled, isTrue);
-
-      // 3. Uninstall and retry -> must NOT auto-reinstall.
-      await manager.uninstall('antigravity');
-      expect(manager.installedById('antigravity'), isNull);
-      await manager.ensureLegacyAntigravityMigrated(hasLegacyProvider: true);
-      expect(manager.installedById('antigravity'), isNull);
-
-      // 4. Legacy dataDir/antigravity folder -> also triggers one-time install.
-      final legacyTemp = Directory.systemTemp.createTempSync('plg-legacy-dir-');
-      final legacyData = Directory(p.join(legacyTemp.path, 'data'))
-        ..createSync(recursive: true);
-      Directory(p.join(legacyData.path, 'antigravity'))
-          .createSync(recursive: true);
-      final legacyMgr = _createManager(
-        temp: legacyTemp,
-        hostDir: hostDir,
-        bunPath: bunPath!,
-        dataDir: legacyData.path,
-      );
-      addTearDown(() async {
-        await legacyMgr.disposeAll();
-        legacyMgr.dispose();
-        if (legacyTemp.existsSync()) legacyTemp.deleteSync(recursive: true);
-      });
-      await legacyMgr.initialize();
-      await legacyMgr.ensureLegacyAntigravityMigrated();
-      expect(legacyMgr.installedById('antigravity')?.enabled, isTrue);
-
-      // 5. Resume a SessionStore seeded with legacy `antigravity-session`
-      //    marker via real Bun stub plugin declaring legacyKernelIds.
-      final agyLog = File(p.join(temp.path, 'agy-stub-calls.jsonl'));
-      final agyStubDir = Directory(p.join(temp.path, 'agy-stub'))
-        ..createSync(recursive: true);
-      File(p.join(agyStubDir.path, 'package.json')).writeAsStringSync(
-        jsonEncode({
-          'name': 'test-antigravity-stub',
-          'version': '0.1.0',
-          'type': 'module',
-          'peerDependencies': {'@baocode/kernel-sdk': '^0.1.0'},
-          'baocode': {
-            'type': 'kernel',
-            'apiVersion': 2,
-            'id': 'antigravity',
-            'legacyKernelIds': ['antigravity-acp'],
-            'label': 'Antigravity',
-            'description': 'Stub for legacy resume verification',
-            'entry': './index.ts',
-            'capabilities': [],
-          },
-        }),
-      );
-      File(p.join(agyStubDir.path, 'index.ts')).writeAsStringSync('''
-import { defineKernel } from "@baocode/kernel-sdk";
-import { appendFileSync } from "node:fs";
-
-const LOG = ${jsonEncode(agyLog.path)};
-
-export default defineKernel({
-  capabilities: [],
-  createSession(ctx) {
-    const resumeId = ctx.resume?.id ?? null;
-    return {
-      async send(turn, emit) {
-        appendFileSync(LOG, JSON.stringify({
-          resumeId,
-          text: turn.text,
-          notes: turn.notes ?? [],
-        }) + "\\n");
-        emit.state({ sessionId: resumeId ?? "agy-new" });
-        emit.turnStarted(turn.id);
-        emit.assistantDone(`\${turn.id}:a`, `Resumed: \${turn.text}`, { final: true });
-        emit.turnEnded(turn.id);
-      },
-    };
-  },
-});
-''');
-      await manager.install(LocalPluginSource(agyStubDir.path, link: true));
-      final prevCurrent = KernelPluginManager.current;
-      KernelPluginManager.current = manager;
-      addTearDown(() => KernelPluginManager.current = prevCurrent);
-
-      expect(
-        ClaudeTranslator.canonicalKernelId('antigravity-acp'),
-        'antigravity',
-      );
-      expect(
-        ClaudeTranslator.sameKernel('antigravity-acp', 'antigravity'),
-        isTrue,
-      );
-
-      final projectDir = Directory(p.join(temp.path, 'legacy-proj'))
-        ..createSync(recursive: true);
-      const sessionId = 'sess-legacy-agy';
-      final sessionFile = p.join(temp.path, '$sessionId.jsonl');
-      final seed = SessionStore(
-        sessionId: sessionId,
-        cwd: projectDir.path,
-        file: sessionFile,
-      );
-      final u1 = seed.append({
-        'type': 'user',
-        'uuid': 'u-legacy-1',
-        'message': {'role': 'user', 'content': 'Already synced legacy turn'},
-      });
-      seed.append({
-        'type': 'assistant',
-        'uuid': 'a-legacy-1',
-        'kernelId': 'antigravity-acp',
-        'message': {
-          'id': 'msg_agy_1',
-          'role': 'assistant',
-          'model': 'gemini-3-pro',
-          'content': [
-            {'type': 'text', 'text': 'Legacy reply 1'},
-          ],
-        },
-      });
-      seed.note({
-        'type': 'antigravity-session',
-        'agySessionId': 'agy-legacy-42',
-        'syncedUuid': 'a-legacy-1',
-      });
-      expect(u1['uuid'], 'u-legacy-1');
-
-      final resumedStore = await SessionStore.resumeAsync(
-        sessionId: sessionId,
-        cwd: projectDir.path,
-        file: sessionFile,
-      );
-      final transport = await PluginClaudeTransport.start(
-        ClaudeLaunch(
-          cwd: projectDir.path,
-          resume: sessionId,
-          pluginId: 'antigravity',
-        ),
-        pluginId: 'antigravity',
-        label: 'Antigravity',
-        legacyKernelIds: const ['antigravity-acp'],
-        handoffDir: p.join(temp.path, 'handoff-legacy'),
-        store: resumedStore,
-        createKernel: (ctx) => manager.createSession('antigravity', ctx)!,
-      );
-      final res = await _sendTransportTurn(
-        transport,
-        'u-legacy-2',
-        'Continue after cutover',
-      );
-      expect(res['is_error'], isFalse);
-      transport.close();
-      await transport.exited;
-
-      final calls = [
-        for (final line in agyLog.readAsLinesSync())
-          if (line.trim().isNotEmpty) jsonDecode(line) as Map<String, Object?>,
-      ];
-      expect(calls, hasLength(1));
-      expect(calls.single['resumeId'], 'agy-legacy-42');
-      final notesJoined = (calls.single['notes'] as List).join('\n');
-      expect(notesJoined, isNot(contains('Already synced legacy turn')));
-
-      // Replay must emit ZERO spurious switch pills between antigravity-acp and antigravity.
-      final entries = [
-        for (final line in File(sessionFile).readAsLinesSync())
-          if (line.trim().isNotEmpty) jsonDecode(line) as Map<String, Object?>,
-      ];
-      final transcript = Transcript();
-      var seq = 0;
-      final translator = ClaudeTranslator(
-        emit: transcript.apply,
-        nextSeq: () => ++seq,
-      )..replaying = true;
-      translator.prepareReplayKernels(entries);
-      for (final entry in entries) {
-        translator.translate(entry);
-      }
-      translator.endReplay();
-      final switches = [
-        for (var i = 0; i < transcript.length; i++)
-          if (transcript.itemAt(i) case final KernelSwitchItem item) item,
-      ];
-      expect(
-        switches,
-        isEmpty,
-        reason:
-            'Unexpected switch pills: '
-            '${switches.map((s) => '${s.fromKernel}->${s.toKernel}').toList()}',
-      );
     });
 
     test('forwards ForeignBrief and McpHttpServer pass-through over real Bun, exposes bundled skills in CustomizationStore, and resolves locales/zh.json %title%', () async {
@@ -869,6 +463,11 @@ export default defineKernel({
     });
 
     test('matches SwarmSnapshot JSON parity between Bun swarm_model.ts and Dart SwarmSnapshot.fromJson', () async {
+      final pluginsCheckout = p.join(repoRoot, '..', 'baocode-plugins');
+      if (!Directory(pluginsCheckout).existsSync()) {
+        markTestSkipped('needs baocode-plugins checked out next to this repo');
+        return;
+      }
       const script = r'''
 import {
   SwarmAttention,
@@ -882,7 +481,7 @@ import {
   SwarmSnapshot,
   SwarmWorkerStep,
   SwarmWorkstream,
-} from "./kernels/plugins/antigravity/src/swarm_model.ts";
+} from "../baocode-plugins/antigravity/src/swarm_model.ts";
 
 const updatedAt = new Date(1765900800123);
 const snapshot = new SwarmSnapshot({
