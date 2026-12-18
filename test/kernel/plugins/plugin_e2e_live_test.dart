@@ -397,6 +397,12 @@ export default defineKernel({
         pluginId: 'brief-skill',
         label: 'Brief Demo',
         store: sessionStore,
+        // An empty home keeps this machine's own MCP servers out of the
+        // session, so only the SDK server below reaches the plugin.
+        environment: {
+          ...noProxyEnv,
+          'HOME': p.join(localTemp.path, 'claude-home'),
+        }..remove('CLAUDE_CONFIG_DIR'),
         brief: const ForeignBrief(
           text: 'Custom brief body',
           files: [(path: '/CLAUDE.md', type: 'project', text: 'Strict mode')],
