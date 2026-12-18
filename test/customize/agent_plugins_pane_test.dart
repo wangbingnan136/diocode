@@ -146,6 +146,20 @@ class _FakeKernelPluginManager extends KernelPluginManager {
   @override
   Future<void> initialize() async {}
 
+  /// What [refreshCatalog] swaps in; null for a download that failed.
+  List<CatalogEntry>? refreshed;
+  int refreshCalls = 0;
+
+  @override
+  Future<bool> refreshCatalog() async {
+    refreshCalls++;
+    final next = refreshed;
+    if (next == null) return false;
+    _catalog = List.of(next);
+    notifyListeners();
+    return true;
+  }
+
   @override
   Future<InstalledPluginRecord> install(
     PluginSource source, {
@@ -932,6 +946,45 @@ void main() {
     manager.finishInitialize();
     await tester.pump();
     expect(manager.probeCalls, 1);
+  });
+
+  testWidgets('Discover downloads the catalog again from its refresh button; '
+      'a download that failed is said, the last catalog kept', (tester) async {
+    final refresh = find.byKey(const ValueKey('plugins-refresh-catalog'));
+    final manager = _FakeKernelPluginManager();
+    await pumpPane(tester, manager: manager);
+    expect(refresh, findsNothing, reason: 'the catalog is on Discover');
+    await showDiscover(tester);
+    expect(find.text('Gemini CLI'), findsNothing);
+
+    manager.refreshed = const [
+      CatalogEntry(
+        id: 'gemini',
+        name: '@baocode/kernel-gemini',
+        label: 'Gemini CLI',
+        description: 'Gemini',
+        source: 'github:owner/plugins/gemini',
+        bundled: false,
+        protocol: 'acp',
+      ),
+    ];
+    await tester.tap(refresh);
+    await tester.pump();
+    await tester.pump();
+    expect(manager.refreshCalls, 1);
+    expect(find.text('Gemini CLI'), findsOneWidget);
+    expect(find.text('Something went wrong. Please try again.'), findsNothing);
+
+    manager.refreshed = null;
+    await tester.tap(refresh);
+    await tester.pump();
+    await tester.pump();
+    expect(manager.refreshCalls, 2);
+    expect(
+      find.text('Something went wrong. Please try again.'),
+      findsOneWidget,
+    );
+    expect(find.text('Gemini CLI'), findsOneWidget);
   });
 
   testWidgets(

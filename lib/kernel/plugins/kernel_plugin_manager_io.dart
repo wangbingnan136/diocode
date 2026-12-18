@@ -300,16 +300,24 @@ class IoKernelPluginManager extends KernelPluginManager {
     _catalogIconDir = await _assets.ensureCatalogIcons();
     _initialized = true;
     _notify();
-    unawaited(_refreshCatalog());
+    unawaited(refreshCatalog());
   }
 
+  Future<bool>? _refreshingCatalog;
+
   /// Swaps in the catalog freshly downloaded from the plugins repository.
-  Future<void> _refreshCatalog() async {
+  /// One download at a time: two would race on the folder they swap.
+  @override
+  Future<bool> refreshCatalog() => _refreshingCatalog ??= _refreshCatalog()
+      .whenComplete(() => _refreshingCatalog = null);
+
+  Future<bool> _refreshCatalog() async {
     final entries = await _assets.refreshCatalog();
-    if (entries == null || _disposed) return;
+    if (entries == null || _disposed) return false;
     _catalog = entries;
     _catalogIconDir = await _assets.ensureCatalogIcons();
     _notify();
+    return true;
   }
 
   @override

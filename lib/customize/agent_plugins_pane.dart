@@ -251,6 +251,10 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
 
   /// The groups folded, by [_PluginGroup.id].
   final Set<String> _folded = {};
+
+  /// The catalog downloaded again at the user's word, and that it failed.
+  bool _refreshingCatalog = false;
+  bool _refreshFailed = false;
   late double? _listWidth = widget.listWidth;
   ({double x, double width})? _dragStart;
 
@@ -430,6 +434,20 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
       return;
     }
     unawaited(openInstallModal());
+  }
+
+  Future<void> _refreshCatalog(KernelPluginManager manager) async {
+    if (_refreshingCatalog) return;
+    setState(() {
+      _refreshingCatalog = true;
+      _refreshFailed = false;
+    });
+    final refreshed = await manager.refreshCatalog();
+    if (!mounted) return;
+    setState(() {
+      _refreshingCatalog = false;
+      _refreshFailed = !refreshed;
+    });
   }
 
   /// Opens the "Install Plugin" modal for installing from GitHub, npm, or a
@@ -910,7 +928,26 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
                     final ids = [for (final group in groups) group.id];
                     allFolded ? _folded.removeAll(ids) : _folded.addAll(ids);
                   }),
+                  trailing: manager != null && _tab == _PluginTab.discover
+                      ? SidebarIconButton(
+                          key: const ValueKey('plugins-refresh-catalog'),
+                          icon: Codicons.refresh,
+                          tooltip: l10n.commonRefresh,
+                          size: 20,
+                          iconSize: 14,
+                          spinning: _refreshingCatalog,
+                          onTap: () => unawaited(_refreshCatalog(manager)),
+                        )
+                      : null,
                 ),
+                if (_refreshFailed && _tab == _PluginTab.discover) ...[
+                  const SizedBox(height: 8),
+                  _Banner(
+                    message: l10n.pluginsErrorGeneric,
+                    tone: _BannerTone.error,
+                    onDismiss: () => setState(() => _refreshFailed = false),
+                  ),
+                ],
               ],
             ),
           ),

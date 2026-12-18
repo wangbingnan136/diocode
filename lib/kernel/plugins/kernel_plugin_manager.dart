@@ -283,6 +283,10 @@ abstract class KernelPluginManager extends ChangeNotifier {
   /// any plugin process.
   Future<void> initialize();
 
+  /// Downloads the catalog again from the plugins repository; false where
+  /// it could not be had, the last one then kept.
+  Future<bool> refreshCatalog() async => false;
+
   Future<InstalledPluginRecord> install(
     PluginSource source, {
     void Function(String stage, double? progress)? onProgress,
