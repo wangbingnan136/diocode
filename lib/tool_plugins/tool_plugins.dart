@@ -30,6 +30,7 @@ FeaturePlugin toolFeature(
     icon: Icons.terminal_rounded,
     iconBuilder: iconBuilder,
     builtIn: false,
+    activationSource: '${spec.repository}|${spec.binary}',
     label: (context) => entry.labelFor(locale(context)),
     description: (context) {
       final l10n = context.l10n;

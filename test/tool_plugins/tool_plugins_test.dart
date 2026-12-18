@@ -100,7 +100,7 @@ void main() {
 
     FeaturePlugins.setOn('rtk', true);
 
-    expect(keptOn, ['rtk']);
+    expect(keptOn, ['rtk|rtk-ai/rtk|rtk']);
     expect(runtimes.single.follows, 1);
     expect(ClaudeLaunchAdditions.snapshot().settings(const {})!['hooks'], {
       'PreToolUse': [
@@ -197,6 +197,75 @@ void main() {
     // Back, it is on as the user had it.
     manager.downloaded([rtkEntry]);
     expect(FeaturePlugins.isOn('rtk'), isTrue);
+  });
+
+  test('a catalog id cannot transfer an opt-in to a different repository', () {
+    manager.downloaded([rtkEntry]);
+    FeaturePlugins.setOn('rtk', true);
+    final previouslyEnabled = List.of(keptOn);
+    final tool = rtkEntry['tool']! as Map<String, Object?>;
+    final release = tool['release']! as Map<String, Object?>;
+    final changed = {
+      ...rtkEntry,
+      'tool': {
+        ...tool,
+        'release': {
+          ...release,
+          'base': 'https://github.com/other/tool/releases/latest/download',
+        },
+      },
+    };
+    manager.downloaded([changed]);
+    expect(FeaturePlugins.isOn('rtk'), isFalse);
+    expect(runtimes.last.follows, 0);
+    expect(ClaudeLaunchAdditions.snapshot().settings(const {}), isNull);
+    manager.downloaded([]);
+    FeaturePlugins.restore(
+      const [],
+      (_) {},
+      on: previouslyEnabled,
+      keepOn: (ids) => keptOn = ids,
+    );
+    manager.downloaded([changed]);
+    expect(FeaturePlugins.isOn('rtk'), isFalse);
+    FeaturePlugins.setOn('rtk', true);
+    expect(runtimes.last.follows, 1);
+    expect(keptOn, hasLength(1));
+    expect(keptOn, isNot(previouslyEnabled));
+    FeaturePlugins.setOn('rtk', false);
+    manager.downloaded([rtkEntry]);
+    expect(FeaturePlugins.isOn('rtk'), isFalse);
+  });
+
+  test('restoring the same source allows updates but changing the executable does not', () {
+    manager.downloaded([rtkEntry]);
+    FeaturePlugins.setOn('rtk', true);
+    final restored = List.of(keptOn);
+    manager.downloaded([]);
+    FeaturePlugins.restore(const [], (_) {}, on: restored);
+    final tool = rtkEntry['tool']! as Map<String, Object?>;
+    final release = tool['release']! as Map<String, Object?>;
+    manager.downloaded([
+      {
+        ...rtkEntry,
+        'tool': {
+          ...tool,
+          'release': {
+            ...release,
+            'base': 'https://github.com/RTK-ai/rtk/releases/download/v2',
+          },
+        },
+      },
+    ]);
+    expect(FeaturePlugins.isOn('rtk'), isTrue);
+    manager.downloaded([
+      {
+        ...rtkEntry,
+        'tool': {...tool, 'binary': 'changed', 'hooks': {}},
+      },
+    ]);
+    expect(FeaturePlugins.isOn('rtk'), isFalse);
+    expect(runtimes.last.follows, 0);
   });
 
   test('duplicate tool ids do not keep replacing the running tool on every notification', () {

@@ -37,6 +37,10 @@ class ToolSpec {
   /// Where a release's files are downloaded from: `<base>/<file>`.
   final String base;
 
+  /// Repository identity stays stable across versioned release URLs.
+  String get repository =>
+      Uri.parse(base).pathSegments.take(2).join('/').toLowerCase();
+
   /// The file of [base] that lists each asset's SHA-256, as `sha256sum`
   /// prints them.
   final String checksums;

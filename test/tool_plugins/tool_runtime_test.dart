@@ -49,6 +49,9 @@ void main() {
   late List<int> archive;
   String? checksum;
   final requests = <String>[];
+  var largeChecksums = false;
+  var wrongOrigin = false;
+  var sameOrigin = false;
 
   // The tests' own stands in for every server: here a real one is asked.
   final overrides = HttpOverrides.current;
@@ -75,7 +78,10 @@ void main() {
   }
 
   // As the catalog would have it, but for where its releases are: here.
-  IoToolRuntime runtime() => IoToolRuntime(
+  IoToolRuntime runtime({
+    CommandRunner? commandRunner,
+    Duration? versionTimeout,
+  }) => IoToolRuntime(
     'rtk',
     ToolSpec(
       binary: 'rtk',
@@ -84,7 +90,8 @@ void main() {
     ),
     root: p.join(temp.path, 'rtk'),
     client: HttpClient.new,
-    runner: runner,
+    runner: commandRunner ?? runner,
+    versionTimeout: versionTimeout ?? const Duration(seconds: 30),
     platform: () => const RemotePlatform('darwin', 'arm64'),
     now: () => now,
   );
@@ -94,11 +101,29 @@ void main() {
     runner = _Runner();
     now = DateTime(2026, 12, 18, 9);
     requests.clear();
+    largeChecksums = false;
+    wrongOrigin = false;
+    sameOrigin = false;
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       final name = request.uri.pathSegments.last;
       requests.add(name);
-      if (name == 'checksums.txt') {
+      if (sameOrigin && name == 'checksums.txt') {
+        request.response.statusCode = HttpStatus.found;
+        request.response.headers.set(HttpHeaders.locationHeader, '/redirected');
+      } else if (wrongOrigin && name == 'checksums.txt') {
+        // Same loopback server, another origin. The request must stop here.
+        request.response.statusCode = HttpStatus.found;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://localhost:${server.port}/redirected',
+        );
+      } else if (name == 'checksums.txt' || name == 'redirected') {
+        if (largeChecksums) {
+          request.response.write('#');
+          request.response.write('x' * (1024 * 1024));
+          request.response.write('\n');
+        }
         request.response.write('$checksum  $_asset\n');
       } else if (name == _asset) {
         request.response.add(archive);
@@ -265,6 +290,138 @@ void main() {
       await tool.follow();
       expect(requests, ['checksums.txt', _asset]);
       expect(tool.version, '1.4.0');
+    },
+  );
+
+  test(
+    'cancelling a real version check kills the downloaded process',
+    () async {
+      final pidFile = File(p.join(temp.path, 'version.pid'));
+      await release(
+        '#!/bin/sh\necho \$\$ > "${pidFile.path}"\nexec /bin/sleep 30\n',
+      );
+      final rtk = runtime(commandRunner: const ProcessCommandRunner());
+      final following = rtk.follow();
+      for (var i = 0; i < 200 && !pidFile.existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(pidFile.existsSync(), isTrue);
+      final child = int.parse(await pidFile.readAsString());
+
+      rtk.cancel();
+      await following.timeout(const Duration(seconds: 2));
+
+      expect((await Process.run('kill', ['-0', '$child'])).exitCode, isNot(0));
+      expect(rtk.folder, isNull);
+      expect(rtk.downloading, isFalse);
+    },
+  );
+
+  test('a timed out real version check kills the downloaded process', () async {
+    final pidFile = File(p.join(temp.path, 'timeout.pid'));
+    await release(
+      '#!/bin/sh\necho \$\$ > "${pidFile.path}"\nexec /bin/sleep 30\n',
+    );
+    final rtk = runtime(
+      commandRunner: const ProcessCommandRunner(),
+      versionTimeout: const Duration(seconds: 1),
+    );
+
+    await rtk.follow().timeout(const Duration(seconds: 4));
+
+    expect(pidFile.existsSync(), isTrue);
+    final child = int.parse(await pidFile.readAsString());
+    expect((await Process.run('kill', ['-0', '$child'])).exitCode, isNot(0));
+    expect(rtk.error, contains('does not run'));
+    expect(rtk.folder, isNull);
+  });
+
+  test(
+    'the version deadline includes stdout left open by a child process',
+    () async {
+      await release('#!/bin/sh\n/bin/sleep 2 &\necho "rtk 1.5.0"\n');
+      final rtk = runtime(
+        commandRunner: const ProcessCommandRunner(),
+        versionTimeout: const Duration(milliseconds: 150),
+      );
+      final started = DateTime.now();
+
+      await rtk.follow().timeout(const Duration(seconds: 2));
+
+      expect(
+        DateTime.now().difference(started),
+        lessThan(const Duration(seconds: 1)),
+      );
+      expect(rtk.error, contains('does not run'));
+      expect(rtk.folder, isNull);
+    },
+  );
+
+  test(
+    'a version check closes stdin and accepts a normal short response',
+    () async {
+      await release('#!/bin/sh\ncat >/dev/null\necho "demo 2.1"\n');
+      final tool = runtime(
+        commandRunner: const ProcessCommandRunner(),
+        versionTimeout: const Duration(seconds: 1),
+      );
+      await tool.follow();
+      expect(tool.version, '2.1');
+    },
+  );
+
+  test('an oversized version response is discarded', () async {
+    await release('#!/bin/sh\nprintf "%32768s" x\necho "demo 2.1"\n');
+    final tool = runtime(commandRunner: const ProcessCommandRunner());
+    await tool.follow();
+    expect(tool.folder, isNull);
+    expect(tool.error, contains('does not run'));
+  });
+
+  test(
+    'oversized checksums and unrelated redirects keep the working release',
+    () async {
+      final tool = runtime();
+      await tool.follow();
+      now = now.add(const Duration(days: 2));
+      await release('two');
+      requests.clear();
+      largeChecksums = true;
+      await tool.follow();
+      expect(tool.error, isNotNull);
+      expect(requests, ['checksums.txt']);
+      expect(await File(p.join(tool.folder!, 'rtk')).readAsString(), 'one');
+      largeChecksums = false;
+      wrongOrigin = true;
+      requests.clear();
+      await tool.follow();
+      expect(tool.error, isNotNull);
+      expect(requests, ['checksums.txt']);
+      expect(await File(p.join(tool.folder!, 'rtk')).readAsString(), 'one');
+    },
+  );
+
+  test(
+    'a relative release redirect still resolves on the same origin',
+    () async {
+      sameOrigin = true;
+      final tool = runtime();
+      await tool.follow();
+      expect(tool.version, '1.4.0');
+      expect(requests, ['checksums.txt', 'redirected', _asset]);
+    },
+  );
+
+  test(
+    'a cached symlink cannot stand in for the installed executable',
+    () async {
+      if (Platform.isWindows) return;
+      final tool = runtime();
+      await tool.follow();
+      final path = p.join(tool.folder!, 'rtk');
+      final original = await File(path).rename('$path.old');
+      await Link(path).create(original.path);
+      expect(runtime().folder, isNull);
     },
   );
 

@@ -6,7 +6,12 @@ import 'dart:typed_data';
 
 import 'package:bao_remote/local.dart' show machinePlatform;
 import 'package:bao_remote/lsp_install.dart'
-    show CommandRunner, ProcessCommandRunner, makeExecutable, unpackDownload;
+    show
+        CommandResult,
+        CommandRunner,
+        ProcessCommandRunner,
+        makeExecutable,
+        unpackDownload;
 import 'package:bao_remote/protocol.dart' show RemotePlatform;
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
@@ -38,6 +43,7 @@ class IoToolRuntime extends ToolRuntime {
     DateTime Function()? now,
     this.every = const Duration(days: 1),
     this.timeout = const Duration(seconds: 30),
+    this.versionTimeout = const Duration(seconds: 30),
   }) : _client = client ?? _proxiedClient,
        _runner = runner ?? const ProcessCommandRunner(),
        _platform = platform ?? machinePlatform,
@@ -57,6 +63,7 @@ class IoToolRuntime extends ToolRuntime {
   /// How long upstream is not looked at again after a look that went well.
   final Duration every;
   final Duration timeout;
+  final Duration versionTimeout;
 
   String get root => _root ?? p.join(DataDirectory.current.path, 'tools', id);
   File get _recordFile => File(p.join(root, 'installed.json'));
@@ -91,9 +98,14 @@ class IoToolRuntime extends ToolRuntime {
   }
 
   @override
-  String? get folder => _kept.isNotEmpty && _executable.existsSync()
-      ? _executable.parent.path
-      : null;
+  String? get folder {
+    if (_kept.isEmpty) return null;
+    final executable = _executable;
+    return FileSystemEntity.typeSync(executable.path, followLinks: false) ==
+            FileSystemEntityType.file
+        ? executable.parent.path
+        : null;
+  }
 
   @override
   String? get version => folder == null ? null : _kept['version'] as String?;
@@ -108,6 +120,7 @@ class IoToolRuntime extends ToolRuntime {
 
   Future<void>? _following;
   HttpClient? _activeClient;
+  void Function()? _cancelVersion;
   int _generation = 0;
 
   @override
@@ -116,6 +129,8 @@ class IoToolRuntime extends ToolRuntime {
     _following = null;
     _activeClient?.close(force: true);
     _activeClient = null;
+    _cancelVersion?.call();
+    _cancelVersion = null;
     _downloading = false;
     _error = null;
   }
@@ -150,7 +165,9 @@ class IoToolRuntime extends ToolRuntime {
     Directory? staging;
     try {
       final sums = BunRuntime.parseShaSums(
-        utf8.decode(await _fetch('${spec.base}/${spec.checksums}')),
+        utf8.decode(
+          await _fetch('${spec.base}/${spec.checksums}', limit: 1024 * 1024),
+        ),
       );
       if (cancelled()) return;
       final expected = sums[asset];
@@ -169,10 +186,8 @@ class IoToolRuntime extends ToolRuntime {
         if (actual != expected) {
           throw StateError('The download of $id does not match its checksum.');
         }
-        staging = Directory(
-          p.join(root, '.staging-$pid-${_now().microsecondsSinceEpoch}'),
-        );
-        await staging.create(recursive: true);
+        final directory = await Directory(root).create(recursive: true);
+        staging = await directory.createTemp('.staging-');
         final archive = File(p.join(staging.path, asset));
         await archive.writeAsBytes(bytes, flush: true);
         await unpackDownload(archive.path, runner: _runner);
@@ -190,7 +205,7 @@ class IoToolRuntime extends ToolRuntime {
         // One that does not run here is not taken up: every command of a
         // session would fail on it.
         if (cancelled()) return;
-        final version = await _versionOf(staged.path);
+        final version = await _versionOf(staged.path, cancelled);
         if (cancelled()) return;
         if (version == null) {
           throw StateError('The $id downloaded does not run on this machine.');
@@ -235,31 +250,128 @@ class IoToolRuntime extends ToolRuntime {
 
   /// `tool 1.4.0` as [executable] prints it for `--version`: `1.4.0`; null
   /// if it does not run.
-  Future<String?> _versionOf(String executable) async {
+  Future<String?> _versionOf(
+    String executable,
+    bool Function() cancelled,
+  ) async {
     try {
-      final result = await _runner
-          .run(executable, const ['--version'])
-          .timeout(timeout);
+      final result = _runner is ProcessCommandRunner
+          ? await _probeVersion(executable, cancelled)
+          : await _runner
+                .run(executable, const ['--version'])
+                .timeout(versionTimeout);
+      if (result == null || result.exitCode != 0) return null;
       final line = result.stdout.trim().split('\n').first.trim();
-      if (result.exitCode != 0 || line.isEmpty) return null;
-      return line.split(RegExp(r'\s+')).last;
+      return line.isEmpty ? null : line.split(RegExp(r'\s+')).last;
     } on Object {
       return null;
     }
   }
 
-  Future<List<int>> _fetch(String url) async {
+  /// A timeout on Process.run alone would leave the probe running. Include
+  /// the output stream in the deadline: a child can inherit the pipe.
+  Future<CommandResult?> _probeVersion(
+    String executable,
+    bool Function() cancelled,
+  ) async {
+    final process = await Process.start(executable, const ['--version']);
+    final output = BytesBuilder(copy: false);
+    final done = Completer<void>();
+    var stopped = false;
+    void stop() {
+      if (stopped) return;
+      stopped = true;
+      process.kill(ProcessSignal.sigkill);
+      if (!done.isCompleted) done.complete();
+    }
+
+    final stdout = process.stdout.listen(
+      (bytes) {
+        if (output.length + bytes.length > 16 * 1024) {
+          stop();
+        } else if (!stopped) {
+          output.add(bytes);
+        }
+      },
+      onError: (Object _) => stop(),
+      onDone: () {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    final stderr = process.stderr.listen((_) {}, onError: (Object _) => stop());
+    final timer = Timer(versionTimeout, stop);
+    try {
+      if (cancelled()) {
+        stop();
+      } else {
+        _cancelVersion = stop;
+      }
+      unawaited(process.stdin.close().catchError((Object _) {}));
+      final code = await process.exitCode;
+      if (code != 0) return null;
+      await done.future;
+      if (stopped || cancelled()) return null;
+      return CommandResult(
+        code,
+        stdout: utf8.decode(output.takeBytes(), allowMalformed: true),
+      );
+    } finally {
+      timer.cancel();
+      if (!cancelled()) _cancelVersion = null;
+      await stdout.cancel();
+      await stderr.cancel();
+    }
+  }
+
+  /// Release archives use the same size limit as remote plugin downloads.
+  Future<List<int>> _fetch(String url, {int limit = 256 * 1024 * 1024}) async {
     final client = _client()..connectionTimeout = timeout;
     _activeClient = client;
     try {
-      final request = await client.getUrl(Uri.parse(url)).timeout(timeout);
-      final response = await request.close().timeout(timeout);
-      if (response.statusCode != HttpStatus.ok) {
-        throw HttpException('HTTP ${response.statusCode}', uri: Uri.parse(url));
+      final initial = Uri.parse(url);
+      var current = initial;
+      for (var hop = 0; hop <= 5; hop++) {
+        final request = await client.getUrl(current).timeout(timeout);
+        request.followRedirects = false;
+        final response = await request.close().timeout(timeout);
+        if (response.isRedirect) {
+          final location = response.headers.value(HttpHeaders.locationHeader);
+          if (location == null || location.isEmpty) {
+            throw const HttpException('Missing download redirect.');
+          }
+          final next = current.resolve(location);
+          // GitHub releases redirect to signed asset URLs. Never follow
+          // an arbitrary origin or pass the signed query into an error.
+          final assetHost =
+              next.scheme == 'https' &&
+              !next.hasPort &&
+              next.host.endsWith('.githubusercontent.com');
+          if (next.userInfo.isNotEmpty ||
+              (next.origin != initial.origin && !assetHost)) {
+            throw const HttpException('Untrusted download redirect.');
+          }
+          await response.drain<void>().timeout(timeout);
+          current = next;
+          continue;
+        }
+        if (response.statusCode != HttpStatus.ok) {
+          throw HttpException('HTTP ${response.statusCode}', uri: initial);
+        }
+        if (response.contentLength > limit) {
+          throw StateError('Download exceeds size limit.');
+        }
+        final builder = BytesBuilder(copy: false);
+        // The idle timeout applies to each chunk, so slow downloads that
+        // are still progressing can finish.
+        await for (final chunk in response.timeout(timeout)) {
+          if (builder.length + chunk.length > limit) {
+            throw StateError('Download exceeds size limit.');
+          }
+          builder.add(chunk);
+        }
+        return builder.takeBytes();
       }
-      final builder = BytesBuilder(copy: false);
-      await response.timeout(timeout).forEach(builder.add);
-      return builder.takeBytes();
+      throw const HttpException('Too many download redirects.');
     } finally {
       if (identical(client, _activeClient)) _activeClient = null;
       client.close(force: true);

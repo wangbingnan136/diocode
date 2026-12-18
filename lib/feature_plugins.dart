@@ -16,6 +16,7 @@ class FeaturePlugin {
     this.changes,
     this.iconBuilder,
     this.builtIn = true,
+    this.activationSource,
   });
 
   /// Tells it from the others (one registered again takes its place); kept
@@ -44,6 +45,12 @@ class FeaturePlugin {
   /// tool of the catalog, which downloads and runs a program) is off until
   /// the user turns it on.
   final bool builtIn;
+
+  /// For downloaded tools, a different publisher or executable needs a
+  /// fresh opt-in even when the catalog reuses the same id.
+  final String? activationSource;
+  String get _activationKey =>
+      activationSource == null ? id : '$id|$activationSource';
 }
 
 /// The [FeaturePlugin]s, in the order they were registered, each on or off
@@ -61,7 +68,7 @@ abstract final class FeaturePlugins {
   /// The global storage's key of the ids the user has off.
   static const offKey = 'features.off';
 
-  /// And of the ids, among those off by default, the user has on.
+  /// Saved opt-ins for features that are off by default.
   static const onKey = 'features.on';
 
   /// Tells of one registered, or turned on or off.
@@ -101,7 +108,7 @@ abstract final class FeaturePlugins {
     }
     final wanted = plugin.builtIn
         ? !_off.contains(plugin.id)
-        : _on.contains(plugin.id);
+        : _on.contains(plugin._activationKey);
     if (wanted) _stops[plugin.id] = plugin.start();
     _changes.notify();
   }
@@ -131,7 +138,10 @@ abstract final class FeaturePlugins {
       on ? _off.remove(id) : _off.add(id);
       _keep?.call(_off.toList());
     } else {
-      on ? _on.add(id) : _on.remove(id);
+      // Keep at most one active source per tool. A plain legacy id does
+      // not authorize a download from an unspecified repository.
+      _on.removeWhere((key) => key == id || key.startsWith('$id|'));
+      if (on) _on.add(plugin._activationKey);
       _keepOn?.call(_on.toList());
     }
     _changes.notify();
