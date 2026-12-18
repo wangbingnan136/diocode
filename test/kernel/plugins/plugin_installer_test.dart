@@ -1337,6 +1337,99 @@ void main() {
       expect(FeaturePlugins.all.single.id, 'squeeze');
     });
 
+    test('the catalog that could not be had as the app started is asked for '
+        'again, and no more once it is had or the manager is gone', () async {
+      final saved = List.of(KernelRegistry.all);
+      addTearDown(() => KernelRegistry.use(saved));
+
+      var asked = 0;
+      var failing = 2;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        if (req.uri.path == '/catalog.json') {
+          asked++;
+          if (asked > failing) {
+            req.response.write(
+              jsonEncode([
+                {'id': 'demo', 'label': 'Demo', 'source': 'github:o/r/demo'},
+              ]),
+            );
+          } else {
+            // A network that lets the try down.
+            req.response.statusCode = HttpStatus.serviceUnavailable;
+          }
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+        }
+        await req.response.close();
+      });
+
+      final temp = Directory.systemTemp.createTempSync('kpm-retry-test-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final bun = _FakeBun();
+      addTearDown(bun.dispose);
+      IoKernelPluginManager managerIn(String folder) => IoKernelPluginManager(
+        secrets: MemorySecretStore(),
+        bun: bun,
+        kernelsDir: p.join(temp.path, folder),
+        logsDir: p.join(temp.path, 'logs'),
+        runtimeAssets: IoPluginRuntimeAssets(
+          kernelsDir: p.join(temp.path, folder),
+          environment: const {},
+          client: HttpClient.new,
+          catalogBaseUrl: 'http://127.0.0.1:${server.port}',
+        ),
+        environment: () async => const {},
+        catalogRetries: const [
+          Duration(milliseconds: 20),
+          Duration(milliseconds: 20),
+          Duration(milliseconds: 20),
+        ],
+      );
+
+      // Twice let down, had on the third try: shown with nobody asking.
+      final manager = managerIn('a');
+      addTearDown(() async {
+        await manager.disposeAll();
+        manager.dispose();
+      });
+      await manager.initialize();
+      expect(manager.catalog, isEmpty);
+      for (var i = 0; i < 500 && manager.catalog.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(manager.catalog.map((e) => e.id), ['demo']);
+      expect(asked, 3);
+      // Had: not asked for again.
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(asked, 3);
+
+      // Never had: the tries there are, then no more.
+      asked = 0;
+      failing = 1 << 30;
+      final unlucky = managerIn('b');
+      await unlucky.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(asked, 4);
+      expect(unlucky.catalog, isEmpty);
+
+      // Gone before its next try: that one is not made.
+      asked = 0;
+      final gone = managerIn('c');
+      await gone.initialize();
+      for (var i = 0; i < 500 && asked == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      await gone.disposeAll();
+      gone.dispose();
+      final then = asked;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(asked, then);
+      await unlucky.disposeAll();
+      unlucky.dispose();
+    });
+
     test('persists models-cache.json across restart, emits runtime stage and friendly error on runtime failure, and fires currentChanges', () async {
       final temp = Directory.systemTemp.createTempSync('kpm-cache-test-');
       addTearDown(() => temp.deleteSync(recursive: true));

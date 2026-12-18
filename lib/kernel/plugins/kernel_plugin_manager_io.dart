@@ -66,6 +66,11 @@ class IoKernelPluginManager extends KernelPluginManager {
     Future<bool> Function(Uri url)? onOpenUrl,
     this._channelFactoryFor,
     this.modelRefreshTimeout = const Duration(seconds: 5),
+    this.catalogRetries = const [
+      Duration(seconds: 30),
+      Duration(minutes: 2),
+      Duration(minutes: 10),
+    ],
   }) : _secrets = secrets ?? SecretStore.instance,
        bun = bun ?? BunRuntime.instance,
        _kernelsDirOverride = kernelsDir,
@@ -143,6 +148,11 @@ class IoKernelPluginManager extends KernelPluginManager {
   Future<void> _quotaCacheWrite = Future.value();
   bool _initialized = false;
   bool _disposed = false;
+
+  /// How long after a download of the catalog that failed as the app
+  /// started it is tried again, each time in turn; then no more.
+  final List<Duration> catalogRetries;
+  Timer? _catalogRetry;
   Future<void>? _initializing;
 
   /// Root directory for installed plugins, caches, and runtime host assets.
@@ -284,6 +294,7 @@ class IoKernelPluginManager extends KernelPluginManager {
   @override
   void dispose() {
     _disposed = true;
+    _catalogRetry?.cancel();
     _quotaChanges.dispose();
     super.dispose();
   }
@@ -313,7 +324,23 @@ class IoKernelPluginManager extends KernelPluginManager {
     _catalogIconDir = await _assets.ensureCatalogIcons();
     _initialized = true;
     _notify();
-    unawaited(refreshCatalog());
+    _downloadCatalog();
+  }
+
+  /// Downloads the catalog as the app starts, and again a few times
+  /// ([catalogRetries]) where it could not be had: a slow network times one
+  /// try out, and nothing else asks again before the next start but the
+  /// user (the Plugins page's refresh), who is not told that it failed.
+  void _downloadCatalog([int tried = 0]) {
+    unawaited(
+      refreshCatalog().then((had) {
+        if (had || _disposed || tried >= catalogRetries.length) return;
+        _catalogRetry = Timer(
+          catalogRetries[tried],
+          () => _downloadCatalog(tried + 1),
+        );
+      }),
+    );
   }
 
   Future<bool>? _refreshingCatalog;
