@@ -35,6 +35,7 @@ import '../theme/theme_surface_style.dart';
 import '../theme/workbench_theme.dart' show themeColors;
 import '../workspace/editor_launcher.dart';
 import '../workspace/islands.dart';
+import '../workspace/pane_widths.dart';
 import '../workspace/title_bar_double_click.dart';
 import '../workspace/workspace.dart';
 import '../workspace/workspace_page_header.dart';
@@ -89,6 +90,7 @@ class CustomizeView extends StatefulWidget {
     required this.onClose,
     this.project,
     this.kind = CustomizationKind.skills,
+    this.pluginId,
     this.leading,
     this.titleBarInset = 12,
     this.onOpenFile,
@@ -115,6 +117,10 @@ class CustomizeView extends StatefulWidget {
   /// The one shown first; the user's alone when null.
   final Project? project;
   final CustomizationKind kind;
+
+  /// Retained for callers such as `CustomizeSettingsPage`; plugins now live
+  /// in the dedicated `PluginsView`.
+  final String? pluginId;
   final VoidCallback onClose;
 
   /// The title bar's first widget, right of [titleBarInset]: the
@@ -147,7 +153,10 @@ class CustomizeView extends StatefulWidget {
 }
 
 class CustomizeViewState extends State<CustomizeView> {
-  late CustomizationKind _kind = widget.kind;
+  static CustomizationKind _normalizeKind(CustomizationKind kind) =>
+      kind == CustomizationKind.plugins ? CustomizationKind.skills : kind;
+
+  late CustomizationKind _kind = _normalizeKind(widget.kind);
   late Project? _project = widget.project;
   final TextEditingController _query = TextEditingController();
   late final SearchQueryDebouncer _search;
@@ -162,8 +171,9 @@ class CustomizeViewState extends State<CustomizeView> {
   final GlobalKey _listKey = GlobalKey();
   GlobalKey<_CustomizationEditorState> _editorKey = GlobalKey();
 
-  /// Width of the left list pane when split, as dragged; null for default.
-  double? _listWidth;
+  /// Width of the left list pane when split, as dragged and kept
+  /// ([PaneWidths]); null for default.
+  double? _listWidth = PaneWidths.of(PaneWidths.customizeList);
   ({double x, double width})? _dragStart;
   bool _wide = true;
 
@@ -197,7 +207,7 @@ class CustomizeViewState extends State<CustomizeView> {
       _open = null;
       _items = null;
       _error = null;
-      if (oldWidget.kind != widget.kind) _kind = widget.kind;
+      if (oldWidget.kind != widget.kind) _kind = _normalizeKind(widget.kind);
       unawaited(_load());
     } else if (oldWidget.kind != widget.kind) {
       show(widget.kind);
@@ -222,10 +232,12 @@ class CustomizeViewState extends State<CustomizeView> {
     super.dispose();
   }
 
-  /// Shows [kind]'s list.
-  void show(CustomizationKind kind) {
-    if (kind == _kind) return;
-    unawaited(_switchKind(kind));
+  /// Shows [kind]'s list. Requests for [CustomizationKind.plugins] fall back
+  /// to [CustomizationKind.skills] now that plugins live in `PluginsView`.
+  void show(CustomizationKind kind, {String? pluginId}) {
+    final next = _normalizeKind(kind);
+    if (next == _kind) return;
+    unawaited(_switchKind(next));
   }
 
   Future<void> _switchKind(CustomizationKind kind) async {
@@ -272,6 +284,7 @@ class CustomizeViewState extends State<CustomizeView> {
             kind == CustomizationKind.hooks)
           CustomizationScope.local,
       ],
+      if (kind == CustomizationKind.skills) CustomizationScope.plugin,
     ],
   ];
 
@@ -524,6 +537,7 @@ class CustomizeViewState extends State<CustomizeView> {
   void _endDrag() {
     if (!mounted || _dragStart == null) return;
     setState(() => _dragStart = null);
+    PaneWidths.remember(PaneWidths.customizeList, _listWidth);
   }
 
   Widget _sash(double room, {required bool dragging}) => MouseRegion(
@@ -549,7 +563,10 @@ class CustomizeViewState extends State<CustomizeView> {
       },
       onHorizontalDragEnd: (_) => _endDrag(),
       onHorizontalDragCancel: _endDrag,
-      onDoubleTap: () => setState(() => _listWidth = null),
+      onDoubleTap: () {
+        setState(() => _listWidth = null);
+        PaneWidths.remember(PaneWidths.customizeList, null);
+      },
       child: Container(
         width: _sashWidth,
         alignment: Alignment.centerLeft,
@@ -600,27 +617,38 @@ class CustomizeViewState extends State<CustomizeView> {
                       final rightPane = open != null
                           ? _buildDetail(open, split: true)
                           : _buildEmptyDetail(l10n);
-                      return Stack(
-                        fit: StackFit.expand,
+                      // The search and the filters over both panes, the list
+                      // and the detail side by side under them.
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              SizedBox(width: width, child: list),
-                              _sash(room, dragging: dragging),
-                              Expanded(child: rightPane),
-                            ],
-                          ),
-                          if (dragging)
-                            Positioned.fill(
-                              child: Listener(
-                                behavior: HitTestBehavior.translucent,
-                                onPointerDown: (_) => _endDrag(),
-                                child: const MouseRegion(
-                                  cursor: SystemMouseCursors.resizeColumn,
+                          _buildSearchHeader(l10n, 16, divided: true),
+                          Expanded(
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    SizedBox(width: width, child: list),
+                                    _sash(room, dragging: dragging),
+                                    Expanded(child: rightPane),
+                                  ],
                                 ),
-                              ),
+                                if (dragging)
+                                  Positioned.fill(
+                                    child: Listener(
+                                      behavior: HitTestBehavior.translucent,
+                                      onPointerDown: (_) => _endDrag(),
+                                      child: const MouseRegion(
+                                        cursor: SystemMouseCursors.resizeColumn,
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
+                          ),
                         ],
                       );
                     },
@@ -747,31 +775,41 @@ class CustomizeViewState extends State<CustomizeView> {
     ];
   }
 
+  Widget _buildSearchHeader(
+    AppLocalizations l10n,
+    double side, {
+    bool divided = false,
+  }) {
+    return WorkspaceSearchHeader(
+      divided: divided,
+      controller: _query,
+      placeholder: l10n.customizeSearchPlaceholder,
+      onSubmit: _search.flush,
+      sideInset: side,
+      filters: _buildChips(l10n),
+      below: [
+        if (_error case final error?) ...[
+          const SizedBox(height: 10),
+          Text(
+            l10n.customizeLoadFailed('$error'),
+            style: TextStyle(
+              color: themeColors['errorForeground'],
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildList(AppLocalizations l10n, {required bool split}) {
     final items = _shown;
     final scopes = _scopesFor(_kind);
+    // Split, the search is over both panes ([build]); alone, over the list.
     Widget buildColumn(double side) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        WorkspaceSearchHeader(
-          controller: _query,
-          placeholder: l10n.customizeSearchPlaceholder,
-          onSubmit: _search.flush,
-          sideInset: side,
-          filters: _buildChips(l10n),
-          below: [
-            if (_error case final error?) ...[
-              const SizedBox(height: 10),
-              Text(
-                l10n.customizeLoadFailed('$error'),
-                style: TextStyle(
-                  color: themeColors['errorForeground'],
-                  fontSize: 12,
-                ),
-              ),
-            ],
-          ],
-        ),
+        if (!split) _buildSearchHeader(l10n, side),
         Expanded(
           child: ScrollEdgeFade(
             fadeLength: 28,
@@ -852,11 +890,12 @@ class CustomizeViewState extends State<CustomizeView> {
         ),
         Container(width: 1, height: 16, color: AppColors.partBorder),
         for (final kind in CustomizationKind.values)
-          _Chip(
-            selected: kind == _kind,
-            onTap: () => show(kind),
-            child: Text(kind.label(l10n)),
-          ),
+          if (kind != CustomizationKind.plugins)
+            _Chip(
+              selected: kind == _kind,
+              onTap: () => show(kind),
+              child: Text(kind.label(l10n)),
+            ),
       ],
     );
   }
@@ -1135,7 +1174,11 @@ class CustomizeViewState extends State<CustomizeView> {
 
   /// [item]'s actions: its row's, or, [opened], its editor's (less what
   /// opens it).
-  List<SidebarMenuItem> _menu(Customization item, {bool opened = false}) {
+  List<SidebarMenuItem> _menu(
+    Customization item, {
+    bool opened = false,
+    VoidCallback? onOpen,
+  }) {
     final l10n = context.l10n;
     // A remote host's files are neither opened nor shown here.
     final local = widget.store.isLocal;
@@ -1144,7 +1187,7 @@ class CustomizeViewState extends State<CustomizeView> {
         SidebarMenuItem(
           l10n.customizeEdit,
           icon: Icons.edit_outlined,
-          onSelected: () => setState(() => _open = item),
+          onSelected: onOpen ?? () => setState(() => _open = item),
         ),
       if (_probeable(item) && !opened) ...[
         SidebarMenuItem(

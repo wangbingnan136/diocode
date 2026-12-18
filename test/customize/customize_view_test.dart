@@ -20,9 +20,14 @@ import 'package:baocode/kernel/extension_switches.dart';
 import 'package:baocode/ide/markdown/markdown_preview.dart';
 import 'package:baocode/keybindings/keybinding_service.dart';
 import 'package:baocode/main.dart';
+import 'package:baocode/settings/user_settings.dart' show GlobalStorage;
 import 'package:baocode/sidebar/sidebar.dart';
 import 'package:baocode/theme/codicons.dart';
+import 'package:baocode/workbench_pages.dart';
+import 'package:baocode/workspace/pane_widths.dart';
 import 'package:baocode/workspace/workspace.dart';
+import 'package:baocode/workspace/workspace_page_header.dart'
+    show WorkspaceSearchHeader;
 
 /// Skills kept in memory, by file.
 class _MemoryStore implements CustomizationStore {
@@ -163,9 +168,10 @@ void main() {
     expect(find.byType(ChatScreen), findsNothing);
     expect(_inView(find.text('pdf')), findsOneWidget);
     expect(_inView(find.text('Reads PDF files')), findsOneWidget);
-    for (final chip in ['Plugins', 'MCPs', 'Skills', 'Subagents', 'Rules']) {
+    for (final chip in ['MCPs', 'Skills', 'Subagents', 'Rules']) {
       expect(_inView(find.text(chip)), findsOneWidget);
     }
+    expect(_inView(find.text('Plugins')), findsNothing);
 
     // Searching debounces before filtering and keeps the ones that match.
     await tester.enterText(_inView(find.byType(TextField)), 'docx');
@@ -183,6 +189,34 @@ void main() {
     expect(find.byType(CustomizeView), findsNothing);
     expect(workspace.selected.title, 'Rate limit per API key');
   }, variant: _mac);
+
+  testWidgets('Customize and a registered page take each other\'s place', (
+    tester,
+  ) async {
+    WorkbenchPages.register(
+      WorkbenchPage(
+        id: 'test',
+        icon: Codicons.note,
+        label: (_) => 'Test page',
+        build: (_, _) => const Text('Test page body'),
+      ),
+    );
+    addTearDown(() => WorkbenchPages.unregister('test'));
+    await _pumpApp(tester, _MemoryStore());
+    await tester.tap(_inSidebar(find.text('Test page')));
+    await tester.pumpAndSettle();
+    expect(find.text('Test page body'), findsOneWidget);
+
+    await tester.tap(_inSidebar(find.text('Customize')));
+    await tester.pumpAndSettle();
+    expect(find.byType(CustomizeView), findsOneWidget);
+    expect(find.text('Test page body'), findsNothing);
+
+    await tester.tap(_inSidebar(find.text('Test page')));
+    await tester.pumpAndSettle();
+    expect(find.text('Test page body'), findsOneWidget);
+    expect(find.byType(CustomizeView), findsNothing);
+  });
 
   testWidgets('Customize has no side panel rail, the agent\'s', (tester) async {
     await _pumpApp(tester, _MemoryStore());
@@ -337,10 +371,6 @@ void main() {
     await tester.tap(_inView(find.text('MCPs')));
     await tester.pumpAndSettle();
     expect(_inView(find.textContaining('claude mcp add')), findsWidgets);
-
-    await tester.tap(_inView(find.text('Plugins')));
-    await tester.pumpAndSettle();
-    expect(_inView(find.textContaining('/plugin')), findsWidgets);
 
     await tester.tap(_inView(find.text('Hooks')));
     await tester.pumpAndSettle();
@@ -600,4 +630,79 @@ void main() {
       expect(tester.getTopLeft(sash).dx, closeTo(360, 1));
     },
   );
+
+  testWidgets(
+    'the search and the filters head both panes, and the list width is kept',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final kept = _KeptWidths();
+      PaneWidths.storage = kept;
+      addTearDown(() => PaneWidths.storage = null);
+      final store = _MemoryStore();
+      Future<void> mount() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: CustomizeView(
+                store: store,
+                projects: const [],
+                onClose: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await mount();
+      final header = tester.getRect(find.byType(WorkspaceSearchHeader));
+      final sash = find.byKey(const ValueKey('customize-sash'));
+      // Across the whole width, over the list and the detail beside it.
+      expect(header.left, 0);
+      expect(header.width, 1200);
+      expect(tester.getTopLeft(sash).dy, greaterThanOrEqualTo(header.bottom));
+      expect(find.byType(WorkspaceSearchHeader), findsOneWidget);
+
+      await tester.drag(sash, const Offset(60, 0));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(kept.values[PaneWidths.customizeList], closeTo(420, 1));
+
+      // Opened again: where it was left.
+      await tester.pumpWidget(const SizedBox());
+      await mount();
+      expect(tester.getTopLeft(sash).dx, closeTo(420, 1));
+
+      // A double click puts it back, and the memory with it.
+      await tester.tap(sash);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(sash);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(sash).dx, closeTo(360, 1));
+      expect(kept.values.containsKey(PaneWidths.customizeList), isFalse);
+    },
+  );
+}
+
+/// Global storage in memory.
+class _KeptWidths extends GlobalStorage {
+  _KeptWidths() : super('');
+
+  final Map<String, Object?> values = {};
+
+  @override
+  T? get<T extends Object>(String key) => switch (values[key]) {
+    final T value => value,
+    _ => null,
+  };
+
+  @override
+  Future<void> set(String key, Object? value) async {
+    if (value == null) {
+      values.remove(key);
+    } else {
+      values[key] = value;
+    }
+  }
 }

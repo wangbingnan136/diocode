@@ -48,6 +48,7 @@ import '../theme/theme_surface_style.dart';
 import '../theme/thickness_border.dart';
 import '../theme/workbench_theme.dart' show themeColors;
 import '../update/update_service.dart';
+import '../workbench_pages.dart';
 import '../workspace/chat_drag.dart';
 import '../workspace/editor_launcher.dart';
 import '../workspace/islands.dart';
@@ -240,14 +241,17 @@ class Sidebar extends StatefulWidget {
     this.onOpenFolderOn,
     this.editSshHost,
     this.onOpenSettings,
+    this.onPlugins,
+    this.pluginsOpen = false,
     this.onSearch,
     this.onCustomize,
     this.customizing = false,
     this.onStash,
     this.stashing = false,
     this.stashes,
-    this.onSchedule,
-    this.scheduling = false,
+    this.pages = const [],
+    this.shownPage,
+    this.onPageTap,
     this.drag,
     this.link,
     this.current,
@@ -326,6 +330,13 @@ class Sidebar extends StatefulWidget {
   /// Opens the settings: the gear at the bottom; none without it.
   final VoidCallback? onOpenSettings;
 
+  /// Shows the plugins manager in place of the chat; no Plugins row
+  /// without it.
+  final VoidCallback? onPlugins;
+
+  /// It shows: the Plugins row is selected.
+  final bool pluginsOpen;
+
   /// Opens the search palette (agents, what was said in them, files,
   /// actions); no Search row without it.
   final VoidCallback? onSearch;
@@ -348,12 +359,15 @@ class Sidebar extends StatefulWidget {
   /// the Stash.
   final SidebarStashes? stashes;
 
-  /// Shows the scheduled tasks in place of the chat; no Scheduled tasks
-  /// row without it.
-  final VoidCallback? onSchedule;
+  /// The registered pages ([WorkbenchPages]), a row each after Stash.
+  final List<WorkbenchPage> pages;
 
-  /// They show: the Scheduled tasks row is selected.
-  final bool scheduling;
+  /// The one of [pages] that shows in place of the chat: its row is
+  /// selected.
+  final String? shownPage;
+
+  /// Shows the page of that id in place of the chat, or the chat again.
+  final ValueChanged<String>? onPageTap;
 
   /// An agent was opened or created from here (the drawer closes).
   final VoidCallback? onOpened;
@@ -556,16 +570,20 @@ class _SidebarState extends State<Sidebar>
     }
     // Opening a page moves selection away from the current conversation.
     if (_onPage &&
-        !(oldWidget.customizing ||
+        !(oldWidget.pluginsOpen ||
+            oldWidget.customizing ||
             oldWidget.stashing ||
-            oldWidget.scheduling)) {
+            oldWidget.shownPage != null)) {
       _listSelection.select(null);
     }
   }
 
   /// A sidebar page is shown in place of the chat.
   bool get _onPage =>
-      widget.customizing || widget.stashing || widget.scheduling;
+      widget.pluginsOpen ||
+      widget.customizing ||
+      widget.stashing ||
+      widget.shownPage != null;
 
   @override
   void dispose() {
@@ -1455,6 +1473,13 @@ class _SidebarState extends State<Sidebar>
                 label: context.l10n.sidebarOpenProject,
                 onTap: open,
               ),
+            if (widget.onPlugins case final plugins?)
+              _NavRow(
+                icon: Codicons.extensions,
+                label: context.l10n.sidebarPlugins,
+                selected: widget.pluginsOpen,
+                onTap: plugins,
+              ),
             if (widget.onSearch case final search?)
               _NavRow(
                 icon: Codicons.search,
@@ -1493,17 +1518,18 @@ class _SidebarState extends State<Sidebar>
                   onTap: stash,
                 ),
               },
-            if (widget.onSchedule case final schedule?)
+            for (final page in widget.pages)
               _NavRow(
-                icon: Codicons.clock,
-                label: context.l10n.scheduleTitle,
-                selected: widget.scheduling,
-                onTap: schedule,
+                icon: page.icon,
+                label: page.label(context),
+                selected: widget.shownPage == page.id,
+                onTap: () => widget.onPageTap?.call(page.id),
               ),
-            if (widget.onSearch != null ||
+            if (widget.onPlugins != null ||
+                widget.onSearch != null ||
                 widget.onCustomize != null ||
                 widget.onStash != null ||
-                widget.onSchedule != null)
+                widget.pages.isNotEmpty)
               const SizedBox(height: 4),
             _buildGroupingBar(),
             Expanded(child: _buildList()),

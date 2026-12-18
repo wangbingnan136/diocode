@@ -1,0 +1,697 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  PROTOCOL_VERSION,
+  buildMcpEnvBindings,
+  createSessionEmitter,
+  defineKernel,
+  extractBearerToken,
+  findExecutable,
+  formatForeignBriefBody,
+  formatForeignBriefReminder,
+  parseCliArgs,
+  parseUnifiedDiff,
+  resolveLocalized,
+  resolveSessionMcpServers,
+  splitPath,
+  startLocalMcpEndpoint,
+} from "../src/index.ts";
+import type {
+  KernelCapability,
+  KernelEvent,
+  KernelHostContext,
+  KernelStatePatch,
+} from "../src/index.ts";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix = "baocode-sdk-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("@baocode/kernel-sdk basics", () => {
+  test("PROTOCOL_VERSION is 2 and defineKernel returns the definition unchanged", () => {
+    expect(PROTOCOL_VERSION).toBe(2);
+    const caps: KernelCapability[] = [
+      "model",
+      "swarm",
+      "subagents",
+      "quota",
+      "auxiliary",
+      "remote",
+      "auth",
+      "actions",
+      "statusPanel",
+      "skills",
+      "mcpServers",
+      "claudeStream",
+    ];
+    const def = {
+      capabilities: caps,
+      createSession() {
+        return { send() {} };
+      },
+    };
+    expect(defineKernel(def)).toBe(def);
+  });
+
+  test("resolveLocalized checks exact tag, language prefix, en, and first value", () => {
+    expect(resolveLocalized(undefined, "en")).toBe("");
+    expect(resolveLocalized(null, "zh-CN")).toBe("");
+    expect(resolveLocalized("Plain text", "zh-CN")).toBe("Plain text");
+    expect(resolveLocalized({}, "en")).toBe("");
+
+    const map = {
+      en: "Settings",
+      zh: "设置",
+      "zh-Hans": "简体设置",
+      "zh-CN": "中国设置",
+      vi: "Cài đặt",
+    };
+    expect(resolveLocalized(map, "zh-CN")).toBe("中国设置");
+    expect(resolveLocalized(map, "zh_cn")).toBe("中国设置");
+    expect(resolveLocalized(map, "zh-Hans")).toBe("简体设置");
+    expect(resolveLocalized(map, "zh-Hans-SG")).toBe("简体设置");
+    expect(resolveLocalized(map, "zh-TW")).toBe("设置");
+    expect(resolveLocalized(map, "vi-VN")).toBe("Cài đặt");
+    expect(resolveLocalized(map, "ja-JP")).toBe("Settings");
+    expect(resolveLocalized(map, "")).toBe("Settings");
+
+    // Skips empty strings and falls back to first non-empty entry when en is absent
+    expect(resolveLocalized({ en: "Fallback", zh: "" }, "zh")).toBe("Fallback");
+    expect(resolveLocalized({ fr: "Bonjour", de: "Hallo" }, "ja")).toBe("Bonjour");
+    expect(resolveLocalized({ en: "" }, "en")).toBe("");
+  });
+
+  test("splitPath handles POSIX, Windows, root, and bare filenames", () => {
+    expect(splitPath("foo.ts")).toEqual({ fileName: "foo.ts", directory: "" });
+    expect(splitPath("src/app/main.ts")).toEqual({
+      fileName: "main.ts",
+      directory: "src/app",
+    });
+    expect(splitPath("/usr/local/bin/tool")).toEqual({
+      fileName: "tool",
+      directory: "/usr/local/bin",
+    });
+    expect(splitPath("C:\\Users\\dev\\file.txt")).toEqual({
+      fileName: "file.txt",
+      directory: "C:\\Users\\dev",
+    });
+    expect(splitPath("/file")).toEqual({ fileName: "file", directory: "" });
+  });
+
+  test("parseCliArgs handles quotes, escapes, empty quoted strings, and arrays", () => {
+    expect(parseCliArgs(undefined)).toEqual([]);
+    expect(parseCliArgs("")).toEqual([]);
+    expect(parseCliArgs(["--a", "b c"])).toEqual(["--a", "b c"]);
+    expect(parseCliArgs('--flag "foo bar" --single \'baz "qux"\'')).toEqual([
+      "--flag",
+      "foo bar",
+      "--single",
+      'baz "qux"',
+    ]);
+    expect(parseCliArgs('--escaped "a\\"b\\\\c" --empty "" plain\\ space')).toEqual([
+      "--escaped",
+      'a"b\\c',
+      "--empty",
+      "",
+      "plain space",
+    ]);
+  });
+
+  test("parseUnifiedDiff parses bare hunks and full git diffs", () => {
+    const gitDiff = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "index 1111111..2222222 100644",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -10,3 +10,4 @@",
+      " const a = 1;",
+      "-const b = 2;",
+      "+const b = 20;",
+      "+--- not a header",
+      " const c = 3;",
+      "\\ No newline at end of file",
+    ].join("\n");
+
+    const parsed = parseUnifiedDiff(gitDiff);
+    expect(parsed.added).toBe(2);
+    expect(parsed.removed).toBe(1);
+    expect(parsed.lines).toEqual([
+      { type: "context", lineNumber: 10, text: "const a = 1;" },
+      { type: "removed", lineNumber: 11, text: "const b = 2;" },
+      { type: "added", lineNumber: 11, text: "const b = 20;" },
+      { type: "added", lineNumber: 12, text: "--- not a header" },
+      { type: "context", lineNumber: 13, text: "const c = 3;" },
+    ]);
+
+    const bare = parseUnifiedDiff("+hello\n+world");
+    expect(bare.added).toBe(2);
+    expect(bare.removed).toBe(0);
+    expect(bare.lines[0]).toEqual({ type: "added", lineNumber: 1, text: "hello" });
+  });
+});
+
+describe("findExecutable", () => {
+  test("finds executable in PATH, alternates, extraDirs, and rejects non-executable on POSIX", () => {
+    const root = makeTempDir();
+    const binDir = join(root, "bin");
+    const altDir = join(root, "alt");
+    mkdirSync(binDir);
+    mkdirSync(altDir);
+
+    const nonExec = join(binDir, "mytool");
+    writeFileSync(nonExec, "#!/bin/sh\n");
+    chmodSync(nonExec, 0o644);
+
+    const altExec = join(altDir, "mytool-alt");
+    writeFileSync(altExec, "#!/bin/sh\n");
+    chmodSync(altExec, 0o755);
+
+    expect(
+      findExecutable("mytool", {
+        platform: "linux",
+        env: { PATH: binDir },
+        homeDir: root,
+      }),
+    ).toBeNull();
+
+    expect(
+      findExecutable("mytool", {
+        platform: "linux",
+        alternates: ["mytool-alt"],
+        env: { PATH: binDir },
+        extraDirs: [altDir],
+        homeDir: root,
+      }),
+    ).toBe(altExec);
+
+    chmodSync(nonExec, 0o755);
+    expect(
+      findExecutable("mytool", {
+        platform: "linux",
+        env: { PATH: binDir },
+        homeDir: root,
+      }),
+    ).toBe(nonExec);
+  });
+
+  test("honors configuredPath with tilde expansion and fails loudly on missing explicit path", () => {
+    const root = makeTempDir();
+    const customDir = join(root, "custom");
+    mkdirSync(customDir);
+    const customBin = join(customDir, "agent");
+    writeFileSync(customBin, "#!/bin/sh\n");
+    chmodSync(customBin, 0o755);
+
+    expect(
+      findExecutable("agent", {
+        platform: "darwin",
+        configuredPath: "~/custom/agent",
+        env: { PATH: "" },
+        homeDir: root,
+      }),
+    ).toBe(customBin);
+
+    expect(
+      findExecutable("agent", {
+        platform: "darwin",
+        configuredPath: join(root, "does-not-exist"),
+        env: { PATH: customDir },
+        homeDir: root,
+      }),
+    ).toBeNull();
+  });
+
+  test("resolves Windows extensions (.exe, .cmd, .bat)", () => {
+    const root = makeTempDir();
+    const binDir = join(root, "bin");
+    mkdirSync(binDir);
+    const cmdFile = join(binDir, "agent.cmd");
+    writeFileSync(cmdFile, "@echo off\r\n");
+
+    const found = findExecutable("agent", {
+      platform: "win32",
+      env: { PATH: binDir, PATHEXT: ".EXE;.CMD;.BAT" },
+      homeDir: root,
+    });
+    expect(found).toBe(cmdFile);
+  });
+});
+
+describe("createSessionEmitter", () => {
+  test("emits all 20 event types, state patches, and convenience shortcuts", () => {
+    const events: KernelEvent[] = [];
+    const states: KernelStatePatch[] = [];
+    const emit = createSessionEmitter(
+      (e) => events.push(e),
+      (s) => states.push(s),
+    );
+
+    emit.turnStarted("t1", { unprompted: true, continuesTurnId: "t0" });
+    emit.activity("waiting", 1000);
+    emit.activity(null);
+    emit.userMessage("t1", { id: "t1", text: "hi" });
+    emit.assistantStart("a1");
+    emit.textDelta("a1", 0, "hello", 5);
+    emit.assistantDone("a1");
+    emit.assistantDone("a2", "final", { at: 2000, final: true });
+    emit.thinkingStart("th1");
+    emit.thinkingDone("th1", "hmm", 3);
+    emit.tool("tool1", { kind: "read", target: "a.ts", status: "succeeded" });
+    emit.terminal("term1", { command: "ls", output: "a.ts", status: "succeeded" });
+    emit.diff("diff1", { fileName: "a.ts", directory: "src", lines: [], added: 0, removed: 0 });
+    emit.notice("n1", "info", "heads up");
+    emit.plan("p1", { path: "", text: "- [ ] step" });
+    emit.agent("ag1", { description: "helper", status: "running" });
+    emit.itemRemoved("old");
+    emit.historyPrepended([{ id: "h1", item: { t: "text", text: "prev" } }]);
+    emit.queueReordered(["t2", "t3"]);
+    emit.interactionRequested({
+      type: "approval",
+      id: "req1",
+      title: "Run",
+      toolName: "bash",
+    });
+    emit.interactionResolved("req1");
+    emit.fileEdited(
+      { path: "/tmp/a.ts", added: 1, removed: 0 },
+      { turnId: "t1", original: { type: "text", text: null } },
+    );
+    emit.planWritten("/tmp/plan.md");
+    emit.sessionRenamed("New title", true);
+    emit.changesReverted();
+    emit.rewound({ itemId: "t1", index: 0 });
+    emit.output({ tokens: 12, tokensPerSecond: 40 });
+    emit.usage({ window: 1000, used: 200 });
+    emit.tasks([
+      {
+        id: "task1",
+        description: "build",
+        kind: "command",
+        status: "running",
+        startedAt: 100,
+      },
+    ]);
+    emit.stats({ costUsd: 0.05 });
+    emit.turnEnded("t1", { interrupted: false, workedMs: 500, finishedAt: 1500 });
+    emit.health({ status: "ready" });
+    emit.state({ sessionId: "s1", switchRestarts: false });
+
+    const types = new Set(events.map((e) => e.type));
+    expect(types.size).toBe(20);
+    expect(events[1]).toEqual({ type: "activity", kind: "waiting", since: 1000 });
+    expect(events[2]).toEqual({ type: "activity", kind: null });
+    expect(events.find((e) => e.type === "itemCompleted" && e.id === "a1")).toEqual({
+      type: "itemCompleted",
+      id: "a1",
+    });
+    expect(events.find((e) => e.type === "itemCompleted" && e.id === "a2")).toEqual({
+      type: "itemCompleted",
+      id: "a2",
+      item: { t: "text", text: "final", at: 2000, final: true },
+    });
+    expect(states).toEqual([
+      { health: { status: "ready" } },
+      { sessionId: "s1", switchRestarts: false },
+    ]);
+  });
+
+  test("emits v2 swarmReported, accountSwitched, compactionRecorded, and stream", () => {
+    const events: KernelEvent[] = [];
+    const streams: Record<string, unknown>[] = [];
+    const emit = createSessionEmitter(
+      (e) => events.push(e),
+      () => {},
+      (m) => streams.push(m),
+    );
+
+    emit.swarmReported({ id: "sw-1", workers: [] });
+    emit.swarmReported(null);
+    emit.accountSwitched({
+      account: "a***@example.com",
+      fromAccount: null,
+      name: "Alice",
+    });
+    emit.compactionRecorded({
+      trigger: "auto",
+      beforeUsed: 12000,
+      summary: null,
+    });
+    emit.stream({ type: "assistant", message: { content: [] } });
+
+    expect(events).toEqual([
+      { type: "swarmReported", swarm: { id: "sw-1", workers: [] } },
+      { type: "swarmReported", swarm: null },
+      {
+        type: "accountSwitched",
+        account: "a***@example.com",
+        fromAccount: null,
+        name: "Alice",
+      },
+      {
+        type: "compactionRecorded",
+        trigger: "auto",
+        beforeUsed: 12000,
+        summary: null,
+      },
+    ]);
+    expect(streams).toEqual([
+      { type: "assistant", message: { content: [] } },
+    ]);
+
+    // 2-arg emitter stays safe when stream() is called
+    const v1Emit = createSessionEmitter(() => {}, () => {});
+    expect(() => v1Emit.stream({ type: "ping" })).not.toThrow();
+  });
+});
+
+describe("ForeignBrief formatting", () => {
+  test("formatForeignBriefBody omits wrapper and returns null for empty briefs", () => {
+    expect(formatForeignBriefBody({ files: [], skills: [] })).toBeNull();
+    expect(formatForeignBriefReminder({ files: [], skills: [] })).toBeNull();
+    expect(
+      formatForeignBriefBody({
+        ownPrompt: true,
+        appendedSystemPrompt: "ignored",
+        files: [{ path: "CLAUDE.md", type: "project", text: "ignored" }],
+        skills: [{ name: "s", text: "- s: ignored" }],
+        skillsDirectory: "/ignored/skills",
+        autoMemoryDir: "/ignored/mem",
+      }),
+    ).toBeNull();
+
+    const body = formatForeignBriefBody({
+      instructions: "Follow rules",
+      files: [],
+      skills: [],
+    });
+    expect(body).toBe("Follow rules");
+    expect(body).not.toContain("<system-reminder>");
+  });
+
+  test("ownPrompt emits only systemPrompt and instructions", () => {
+    const out = formatForeignBriefReminder({
+      ownPrompt: true,
+      systemPrompt: "Custom sys",
+      instructions: "Custom inst",
+      appendedSystemPrompt: "Appended should not appear",
+      text: "Preformatted should not appear",
+      autoMemoryDir: "/mem/dir",
+      skillsDirectory: "/skills/dir",
+      files: [{ path: "CLAUDE.md", type: "project", text: "File secret" }],
+      skills: [{ name: "deploy", text: "- deploy: ship (/skills/dir/deploy/SKILL.md)" }],
+    })!;
+    expect(out).toContain("Custom sys");
+    expect(out).toContain("Custom inst");
+    expect(out).not.toContain("Appended should not appear");
+    expect(out).not.toContain("Preformatted should not appear");
+    expect(out).not.toContain("/mem/dir");
+    expect(out).not.toContain("/skills/dir");
+    expect(out).not.toContain("File secret");
+    expect(out).not.toContain("deploy");
+  });
+
+  test("includes autoMemoryDir, skillsDirectory, and brief.text without duplicating files/skills", () => {
+    const withText = formatForeignBriefBody({
+      text: [
+        "# The user's instructions",
+        "## /proj/CLAUDE.md (project)\n\nAlways test.",
+        "# Memory\nWrite memories in `/mem/proj/`.",
+        "# Skills\n- deploy: Ship it (/staged/skills/deploy/SKILL.md)",
+      ].join("\n\n"),
+      autoMemoryDir: "/mem/proj",
+      skillsDirectory: "/staged/skills",
+      files: [
+        { path: "/proj/CLAUDE.md", type: "project", text: "## /proj/CLAUDE.md (project)\n\nAlways test." },
+        { path: "/proj/EXTRA.md", type: "rule", text: "Extra rule" },
+        { path: "/proj/DUP.md", type: "rule", text: "Extra rule" },
+      ],
+      skills: [
+        { name: "deploy", text: "- deploy: Ship it (/staged/skills/deploy/SKILL.md)", path: "/staged/skills/deploy/SKILL.md" },
+        { name: "lint", description: "Run lint", text: "", path: "/other/lint/SKILL.md" },
+        { name: "lint", description: "Duplicate lint", text: "", path: "/other/lint/SKILL.md" },
+      ],
+    })!;
+    expect(withText.split("Always test.").length - 1).toBe(1);
+    expect(withText.split("Extra rule").length - 1).toBe(1);
+    expect(withText.split("# Memory").length - 1).toBe(1);
+    expect(withText.split("deploy: Ship it").length - 1).toBe(1);
+    expect(withText.split("lint: Run lint").length - 1).toBe(1);
+    expect(withText).not.toContain("Duplicate lint");
+    // skillsDirectory is still emitted even though a skill file lives under it.
+    expect(withText).toContain("Skills directory: /staged/skills");
+
+    // When brief.text is absent, autoMemoryDir guidance is added even if MEMORY.md is in files.
+    const withoutText = formatForeignBriefBody({
+      autoMemoryDir: "/mem/proj",
+      skillsDirectory: "/staged/skills",
+      files: [{ path: "/mem/proj/MEMORY.md", type: "autoMemory", text: "Existing note" }],
+      skills: [],
+    })!;
+    expect(withoutText).toContain("# Memory");
+    expect(withoutText).toContain("`/mem/proj/`");
+    expect(withoutText).toContain("Skills directory: /staged/skills");
+
+    // Does not duplicate skillsDirectory when already explicitly listed as a directory.
+    const alreadyDir = formatForeignBriefBody({
+      text: "# Skills\nSkills directory: /staged/skills\n- a: desc",
+      skillsDirectory: "/staged/skills",
+      files: [],
+      skills: [],
+    })!;
+    expect(alreadyDir.split("/staged/skills").length - 1).toBe(1);
+
+    // Dotfile subpaths (e.g. /.claude/...) and sibling extensions (.bak) must NOT suppress directory entries.
+    const dotSubpath = formatForeignBriefBody({
+      text: [
+        "# Skills\n- foo: desc (/tmp/staged/.claude/skills/foo/SKILL.md)",
+        "See also /tmp/staged.bak and /tmp/mem/.hidden.",
+      ].join("\n\n"),
+      skillsDirectory: "/tmp/staged",
+      autoMemoryDir: "/tmp/mem",
+      files: [],
+      skills: [],
+    })!;
+    expect(dotSubpath).toContain("Skills directory: /tmp/staged");
+    expect(dotSubpath).toContain("# Memory");
+    expect(dotSubpath).toContain("`/tmp/mem/`");
+
+    // Trailing sentence period (with no consumed slash and no following identifier char) IS a boundary.
+    const sentencePeriod = formatForeignBriefBody({
+      text: "Skills live in /tmp/staged. Memories live in /tmp/mem.",
+      skillsDirectory: "/tmp/staged",
+      autoMemoryDir: "/tmp/mem",
+      files: [],
+      skills: [],
+    })!;
+    expect(sentencePeriod.split("/tmp/staged").length - 1).toBe(1);
+    expect(sentencePeriod.split("/tmp/mem").length - 1).toBe(1);
+  });
+});
+
+describe("MCP loopback & header helpers", () => {
+  test("extractBearerToken and buildMcpEnvBindings handle casing and name collisions", () => {
+    expect(extractBearerToken(undefined)).toBeUndefined();
+    expect(extractBearerToken({})).toBeUndefined();
+    expect(extractBearerToken({ Authorization: "Basic abc" })).toBeUndefined();
+    expect(extractBearerToken({ Authorization: "Bearer   " })).toBeUndefined();
+    expect(extractBearerToken({ Authorization: "Bearer tok-1" })).toBe("tok-1");
+    expect(extractBearerToken({ authorization: "bearer tok-2" })).toBe("tok-2");
+
+    const { bindings, env } = buildMcpEnvBindings([
+      { name: "plugin:bdop:db", type: "http", url: "http://127.0.0.1:1/a", headers: { Authorization: "Bearer t1" } },
+      { name: "plugin-bdop-db", type: "http", url: "http://127.0.0.1:2/b", headers: { authorization: "bearer t2" } },
+      { name: "no-auth", type: "http", url: "http://127.0.0.1:3/c" },
+      { name: "///", type: "http", url: "http://127.0.0.1:4/d", headers: { Authorization: "Bearer t4" } },
+    ]);
+    expect(bindings.map((b) => b.envVar)).toEqual([
+      "BAOCODE_MCP_TOKEN_PLUGIN_BDOP_DB",
+      "BAOCODE_MCP_TOKEN_PLUGIN_BDOP_DB_2",
+      undefined,
+      "BAOCODE_MCP_TOKEN_SERVER",
+    ]);
+    expect(env).toEqual({
+      BAOCODE_MCP_TOKEN_PLUGIN_BDOP_DB: "t1",
+      BAOCODE_MCP_TOKEN_PLUGIN_BDOP_DB_2: "t2",
+      BAOCODE_MCP_TOKEN_SERVER: "t4",
+    });
+  });
+
+  test("startLocalMcpEndpoint validates auth/path, handles JSON-RPC statuses, and closes idempotently", async () => {
+    const endpoint = startLocalMcpEndpoint("plugin:foo:bar", async (msg) => {
+      if (msg.method === "boom") throw new Error("handler exploded");
+      if (msg.method === "notify" || msg.method === "null-reply") return null;
+      return { jsonrpc: "2.0", id: msg.id, result: { echo: msg.method } };
+    });
+
+    try {
+      expect(endpoint.type).toBe("http");
+      expect(endpoint.name).toBe("plugin:foo:bar");
+      const parsed = new URL(endpoint.url);
+      expect(parsed.hostname).toBe("127.0.0.1");
+      expect(parsed.pathname).toMatch(/^\/mcp\/[0-9a-f]{48}\/plugin%3Afoo%3Abar$/);
+      const token = extractBearerToken(endpoint.headers)!;
+      expect(token).toMatch(/^[0-9a-f]{48}$/);
+
+      // Auth/path mismatch -> 404
+      expect((await fetch(endpoint.url, { method: "POST", body: "{}" })).status).toBe(404);
+      expect(
+        (await fetch(endpoint.url, {
+          method: "POST",
+          headers: { Authorization: "Bearer wrong" },
+          body: "{}",
+        })).status,
+      ).toBe(404);
+      expect(
+        (await fetch(`http://127.0.0.1:${parsed.port}/mcp/${token}/other`, {
+          method: "POST",
+          headers: endpoint.headers,
+          body: "{}",
+        })).status,
+      ).toBe(404);
+
+      // Method handling
+      expect((await fetch(endpoint.url, { method: "GET", headers: endpoint.headers })).status).toBe(405);
+      expect((await fetch(endpoint.url, { method: "DELETE", headers: endpoint.headers })).status).toBe(200);
+
+      // Bad JSON / empty batch / primitive -> 400
+      expect(
+        (await fetch(endpoint.url, { method: "POST", headers: endpoint.headers, body: "{bad" })).status,
+      ).toBe(400);
+      expect(
+        (await fetch(endpoint.url, { method: "POST", headers: endpoint.headers, body: "[]" })).status,
+      ).toBe(400);
+      expect(
+        (await fetch(endpoint.url, { method: "POST", headers: endpoint.headers, body: '"str"' })).status,
+      ).toBe(400);
+
+      // Valid request -> 200 JSON
+      const ok = await fetch(endpoint.url, {
+        method: "POST",
+        headers: endpoint.headers,
+        body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }),
+      });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({ jsonrpc: "2.0", id: 7, result: { echo: "tools/list" } });
+
+      // Notification and null handler reply -> 202
+      expect(
+        (await fetch(endpoint.url, {
+          method: "POST",
+          headers: endpoint.headers,
+          body: JSON.stringify({ jsonrpc: "2.0", method: "notify" }),
+        })).status,
+      ).toBe(202);
+      expect(
+        (await fetch(endpoint.url, {
+          method: "POST",
+          headers: endpoint.headers,
+          body: JSON.stringify({ jsonrpc: "2.0", id: 8, method: "null-reply" }),
+        })).status,
+      ).toBe(202);
+
+      // Thrown handler error -> 500 JSON-RPC error
+      const fail = await fetch(endpoint.url, {
+        method: "POST",
+        headers: endpoint.headers,
+        body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "boom" }),
+      });
+      expect(fail.status).toBe(500);
+      expect(await fail.json()).toEqual({
+        jsonrpc: "2.0",
+        id: 9,
+        error: { code: -32603, message: "handler exploded" },
+      });
+
+      // Batch JSON-RPC
+      const batch = await fetch(endpoint.url, {
+        method: "POST",
+        headers: endpoint.headers,
+        body: JSON.stringify([
+          { jsonrpc: "2.0", method: "notify" },
+          { jsonrpc: "2.0", id: 10, method: "ping" },
+        ]),
+      });
+      expect(batch.status).toBe(200);
+      expect(await batch.json()).toEqual([{ jsonrpc: "2.0", id: 10, result: { echo: "ping" } }]);
+    } finally {
+      await endpoint.close();
+      await endpoint.close();
+    }
+
+    await expect(fetch(endpoint.url, { method: "POST", headers: endpoint.headers, body: "{}" })).rejects.toThrow();
+  });
+
+  test("resolveSessionMcpServers merges host mcpServers with bridged sdkServers and closes only spawned endpoints", async () => {
+    const calls: Array<{ server: string; message: Record<string, unknown>; instanceId?: string }> = [];
+    const host = {
+      async mcpCall(server: string, message: Record<string, unknown>, instanceId?: string) {
+        calls.push({ server, message, instanceId });
+        return { jsonrpc: "2.0", id: message.id, result: { server } };
+      },
+    } as unknown as KernelHostContext;
+
+    const resolved = resolveSessionMcpServers({
+      instanceId: "inst-42",
+      mcpServers: [
+        {
+          name: "already-hosted",
+          type: "http",
+          url: "http://127.0.0.1:19999/mcp/x",
+          headers: { Authorization: "Bearer ext" },
+        },
+      ],
+      sdkServers: ["already-hosted", "baocode", "baocode", "extra:srv"],
+      host,
+    });
+
+    try {
+      expect(resolved.servers.map((s) => s.name)).toEqual([
+        "already-hosted",
+        "baocode",
+        "extra:srv",
+      ]);
+      expect(resolved.servers[0].url).toBe("http://127.0.0.1:19999/mcp/x");
+
+      const baocode = resolved.servers[1];
+      const res = await fetch(baocode.url, {
+        method: "POST",
+        headers: baocode.headers,
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ jsonrpc: "2.0", id: 1, result: { server: "baocode" } });
+      expect(calls).toEqual([
+        { server: "baocode", message: { jsonrpc: "2.0", id: 1, method: "tools/list" }, instanceId: "inst-42" },
+      ]);
+    } finally {
+      await resolved.close();
+      await resolved.close();
+    }
+
+    await expect(fetch(resolved.servers[1].url, { method: "POST", headers: resolved.servers[1].headers, body: "{}" })).rejects.toThrow();
+
+    // When host.mcpCall is missing, sdkServers are skipped safely.
+    const noCall = resolveSessionMcpServers({
+      instanceId: "inst-43",
+      mcpServers: [],
+      sdkServers: ["baocode"],
+      host: {} as unknown as KernelHostContext,
+    });
+    expect(noCall.servers).toEqual([]);
+    await noCall.close();
+  });
+});
