@@ -95,6 +95,7 @@ if [ -n "$config" ]; then
   [ -n "${FAKE_PROXY_JUMP:-}" ] && printf 'proxyjump %s\n' "$FAKE_PROXY_JUMP"
   [ -n "${FAKE_PROXY_COMMAND:-}" ] && printf 'proxycommand %s\n' "$FAKE_PROXY_COMMAND"
   [ -n "${FAKE_CONTROL_MASTER:-}" ] && printf 'controlmaster %s\n' "$FAKE_CONTROL_MASTER"
+  [ -n "${FAKE_CONTROL_PATH:-}" ] && printf 'controlpath %s\n' "$FAKE_CONTROL_PATH"
   exit 0
 fi
 printf '%s\n' "$all" >> "$FAKE_LOG.args"
@@ -711,6 +712,13 @@ exec '$dartExecutable' '${p.absolute('packages', 'bao_remote', 'bin', 'baocode_s
       await optionsFor(const {'FAKE_CONTROL_MASTER': 'false'}),
       isNot(contains('ControlMaster=no')),
     );
+    // Reusing a master kept open elsewhere (ControlMaster no + ControlPath).
+    final reuse = await optionsFor(const {
+      'FAKE_CONTROL_MASTER': 'false',
+      'FAKE_CONTROL_PATH': '/tmp/shared.sock',
+    });
+    expect(reuse, containsAllInOrder(['-o', 'ControlPath=none']));
+    expect(reuse, isNot(contains('ControlMaster=no')));
   });
 
   test('reconnect stalls after prompting when unreachable, and connect keeps '
