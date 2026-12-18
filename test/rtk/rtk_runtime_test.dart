@@ -1,0 +1,242 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:bao_remote/lsp_install.dart'
+    show CommandResult, CommandRunner, ProcessCommandRunner;
+import 'package:bao_remote/protocol.dart' show RemotePlatform;
+import 'package:baocode/rtk/rtk_runtime.dart';
+import 'package:baocode/rtk/rtk_runtime_io.dart';
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+const _asset = 'rtk-aarch64-apple-darwin.tar.gz';
+
+/// Runs what is asked for real (`chmod`), but for the download's
+/// `--version`, which is answered with [version] (null: it does not run).
+class _Runner implements CommandRunner {
+  String? version = '1.4.0';
+
+  @override
+  Future<CommandResult> run(
+    String executable,
+    List<String> arguments, {
+    String? workingDirectory,
+    Map<String, String>? environment,
+  }) async {
+    if (arguments.length == 1 && arguments.single == '--version') {
+      return switch (version) {
+        final version? => CommandResult(0, stdout: 'rtk $version\n'),
+        null => const CommandResult(126),
+      };
+    }
+    return const ProcessCommandRunner().run(
+      executable,
+      arguments,
+      workingDirectory: workingDirectory,
+      environment: environment,
+    );
+  }
+}
+
+void main() {
+  late Directory temp;
+  late HttpServer server;
+  late _Runner runner;
+  late DateTime now;
+  late List<int> archive;
+  String? checksum;
+  final requests = <String>[];
+
+  // The tests' own stands in for every server: here a real one is asked.
+  final overrides = HttpOverrides.current;
+  setUpAll(() => HttpOverrides.global = null);
+  tearDownAll(() => HttpOverrides.global = overrides);
+
+  /// The release upstream has: an archive whose `rtk` holds [contents].
+  Future<void> release(String contents) async {
+    final folder = await Directory(
+      p.join(temp.path, 'release-${requests.length}-${contents.hashCode}'),
+    ).create();
+    await File(p.join(folder.path, 'rtk')).writeAsString(contents);
+    final file = p.join(folder.path, _asset);
+    final packed = await Process.run('tar', [
+      '-czf',
+      file,
+      '-C',
+      folder.path,
+      'rtk',
+    ]);
+    expect(packed.exitCode, 0, reason: '${packed.stderr}');
+    archive = await File(file).readAsBytes();
+    checksum = crypto.sha256.convert(archive).toString();
+  }
+
+  IoRtkRuntime runtime() => IoRtkRuntime(
+    root: p.join(temp.path, 'rtk'),
+    base: 'http://127.0.0.1:${server.port}',
+    client: HttpClient.new,
+    runner: runner,
+    platform: () => const RemotePlatform('darwin', 'arm64'),
+    now: () => now,
+  );
+
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('rtk_runtime_test');
+    runner = _Runner();
+    now = DateTime(2026, 12, 18, 9);
+    requests.clear();
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final name = request.uri.pathSegments.last;
+      requests.add(name);
+      if (name == 'checksums.txt') {
+        request.response.write('$checksum  $_asset\n');
+      } else if (name == _asset) {
+        request.response.add(archive);
+      } else {
+        request.response.statusCode = HttpStatus.notFound;
+      }
+      await request.response.close();
+    });
+    await release('one');
+  });
+
+  tearDown(() async {
+    await server.close(force: true);
+    await temp.delete(recursive: true);
+  });
+
+  test('takes up upstream\'s release, checked against its checksum', () async {
+    final rtk = runtime();
+    expect(rtk.folder, isNull);
+    expect(rtk.version, isNull);
+
+    var told = 0;
+    rtk.addListener(() => told++);
+    await rtk.follow();
+
+    final executable = File(p.join(temp.path, 'rtk', 'bin', 'rtk'));
+    expect(rtk.error, isNull);
+    expect(rtk.downloading, isFalse);
+    expect(rtk.folder, executable.parent.path);
+    expect(rtk.version, '1.4.0');
+    expect(await executable.readAsString(), 'one');
+    expect(executable.statSync().modeString(), contains('x'));
+    expect(told, greaterThan(0));
+    // Nothing of the download is left beside it.
+    expect(
+      Directory(p.join(temp.path, 'rtk'))
+          .listSync()
+          .map((entry) => p.basename(entry.path)),
+      unorderedEquals(['bin', 'installed.json']),
+    );
+
+    // Kept for the app's next run.
+    final again = runtime();
+    expect(again.folder, executable.parent.path);
+    expect(again.version, '1.4.0');
+  });
+
+  test('looks upstream once a day, and takes a new release then', () async {
+    final rtk = runtime();
+    await rtk.follow();
+    expect(requests, ['checksums.txt', _asset]);
+
+    // The same day: not looked at.
+    requests.clear();
+    now = now.add(const Duration(hours: 23));
+    await rtk.follow();
+    expect(requests, isEmpty);
+
+    // The next: looked at, the same release, nothing downloaded.
+    now = now.add(const Duration(hours: 2));
+    await rtk.follow();
+    expect(requests, ['checksums.txt']);
+    expect(rtk.version, '1.4.0');
+
+    // A new one since.
+    requests.clear();
+    await release('two');
+    runner.version = '1.5.0';
+    now = now.add(const Duration(days: 1, minutes: 1));
+    await rtk.follow();
+    expect(requests, ['checksums.txt', _asset]);
+    expect(rtk.error, isNull);
+    expect(rtk.version, '1.5.0');
+    expect(
+      await File(p.join(temp.path, 'rtk', 'bin', 'rtk')).readAsString(),
+      'two',
+    );
+  });
+
+  test('a download that is not what its checksum says is left', () async {
+    final rtk = runtime();
+    await rtk.follow();
+    await release('two');
+    checksum = 'a' * 64;
+    now = now.add(const Duration(days: 2));
+
+    await rtk.follow();
+
+    expect(rtk.error, contains('checksum'));
+    expect(rtk.downloading, isFalse);
+    // The one kept stays, and upstream is looked at again the next time.
+    expect(rtk.version, '1.4.0');
+    expect(
+      await File(p.join(temp.path, 'rtk', 'bin', 'rtk')).readAsString(),
+      'one',
+    );
+    requests.clear();
+    await rtk.follow();
+    expect(requests, isNotEmpty);
+  });
+
+  test('one that does not run here is not taken up', () async {
+    runner.version = null;
+    final rtk = runtime();
+
+    await rtk.follow();
+
+    expect(rtk.folder, isNull);
+    expect(rtk.error, contains('does not run'));
+    expect(
+      File(p.join(temp.path, 'rtk', 'installed.json')).existsSync(),
+      isFalse,
+    );
+  });
+
+  test('upstream out of reach: an error, the one kept still there', () async {
+    final rtk = runtime();
+    await rtk.follow();
+    await server.close(force: true);
+    now = now.add(const Duration(days: 2));
+
+    await rtk.follow();
+
+    expect(rtk.error, isNotNull);
+    expect(rtk.version, '1.4.0');
+    expect(
+      jsonDecode(
+        await File(p.join(temp.path, 'rtk', 'installed.json')).readAsString(),
+      ),
+      containsPair('version', '1.4.0'),
+    );
+  });
+
+  test('the release file of each platform upstream builds for', () {
+    String? of(String os, String arch, [String? libc]) =>
+        RtkRuntime.assetNameFor(os: os, arch: arch, libc: libc);
+    expect(of('darwin', 'arm64'), 'rtk-aarch64-apple-darwin.tar.gz');
+    expect(of('darwin', 'x64'), 'rtk-x86_64-apple-darwin.tar.gz');
+    expect(of('linux', 'arm64', 'gnu'), 'rtk-aarch64-unknown-linux-gnu.tar.gz');
+    expect(
+      of('linux', 'arm64', 'musl'),
+      'rtk-aarch64-unknown-linux-musl.tar.gz',
+    );
+    expect(of('linux', 'x64', 'gnu'), 'rtk-x86_64-unknown-linux-musl.tar.gz');
+    expect(of('win', 'x64'), 'rtk-x86_64-pc-windows-msvc.zip');
+    expect(of('win', 'arm64'), isNull);
+    expect(of('linux', 'riscv64'), isNull);
+  });
+}

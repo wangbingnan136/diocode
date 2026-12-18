@@ -15393,6 +15393,16 @@ class AppLocalizationsVi extends AppLocalizations {
       'Chạy lời nhắc theo lịch, mỗi lời nhắc trong cuộc trò chuyện của nó.';
 
   @override
+  String get rtkFeatureHint =>
+      'Rút gọn kết quả lệnh trước khi tác nhân đọc để tiết kiệm token; tự theo các bản phát hành của RTK.';
+
+  @override
+  String get rtkFeatureDownloading => 'Đang tải RTK…';
+
+  @override
+  String get rtkFeatureFailed => 'Không tải được RTK; sẽ thử lại sau.';
+
+  @override
   String get pluginsCategoryFeatures => 'Tính năng';
 
   @override

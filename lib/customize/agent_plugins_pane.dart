@@ -1348,7 +1348,7 @@ class _FeaturePluginDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: FeaturePlugins.changes,
+    listenable: Listenable.merge([FeaturePlugins.changes, plugin.changes]),
     builder: (context, _) {
       final l10n = context.l10n;
       final label = plugin.label(context);

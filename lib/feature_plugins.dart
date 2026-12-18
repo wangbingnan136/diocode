@@ -12,6 +12,7 @@ class FeaturePlugin {
     required this.label,
     required this.description,
     required this.start,
+    this.changes,
   });
 
   /// Tells it from the others (one registered again takes its place); kept
@@ -28,6 +29,10 @@ class FeaturePlugin {
   /// Turns it on: registers what it has (a page, tools for agents) and
   /// starts what it runs. What it returns turns it off again, its data kept.
   final VoidCallback Function() start;
+
+  /// Tells of what [description] says changing (a version it follows, say),
+  /// for where it shows.
+  final Listenable? changes;
 }
 
 /// The [FeaturePlugin]s, in the order they were registered, each on unless

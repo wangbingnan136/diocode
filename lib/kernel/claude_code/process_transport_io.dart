@@ -13,6 +13,7 @@ import '../../platform/data_dir.dart';
 import '../../platform/child_process_registry.dart';
 import 'claude_code_transport.dart';
 import 'claude_environment.dart';
+import 'claude_launch_additions.dart';
 import 'claude_settings_file.dart';
 import 'local_claude_io.dart';
 
@@ -109,9 +110,11 @@ class ProcessTransport implements ClaudeCodeTransport {
     if (!Directory(launch.cwd).existsSync()) {
       throw ClaudeFolderGone(launch.cwd);
     }
+    // What features add to a session here (ClaudeLaunchAdditions), if any.
+    final added = ClaudeLaunchAdditions.settings(launch.settings);
     // A key goes in a file only the user reads, not the command line.
-    final settingsFile = launch.hasSecrets
-        ? await ClaudeSettingsFile.write(launch.settings)
+    final settingsFile = launch.hasSecrets || added != null
+        ? await ClaudeSettingsFile.write(added ?? launch.settings)
         : null;
     // Its commands run in the shell Settings → General → Command Line
     // picks, where that is a bash (Windows), unless the user named one and
@@ -150,6 +153,10 @@ class ProcessTransport implements ClaudeCodeTransport {
           ...proxy,
           ...certificates,
           ...bash,
+          ...ClaudeLaunchAdditions.environment(
+            cli.environment,
+            windows: Platform.isWindows,
+          ),
           // A provider's session: none of the user's own model setup.
           if (launch.env != null)
             for (final name in ClaudeModelVariables.inherited) name: '',

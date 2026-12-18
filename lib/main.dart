@@ -132,6 +132,8 @@ import 'forge/forge_io_stub.dart'
     show IoForgeHttp;
 import 'stash/stash_controller.dart';
 import 'feature_plugins.dart';
+import 'rtk/rtk_feature.dart';
+import 'rtk/rtk_runtime.dart';
 import 'schedule/schedule_feature.dart';
 import 'schedule/scheduled_delivery.dart';
 import 'schedule/scheduled_tasks.dart';
@@ -390,6 +392,7 @@ Future<void> main(List<String> arguments) async {
       (off) => unawaited(files?.storage.set(FeaturePlugins.offKey, off)),
     );
     FeaturePlugins.register(scheduleFeature(tasks, workspace));
+    FeaturePlugins.register(rtkFeature(RtkRuntime.instance));
   }
   // The app's windows: the chat's, and the IDE's own, one per folder,
   // where the system can open them (see lib/window/).
