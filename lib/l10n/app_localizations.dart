@@ -24837,6 +24837,18 @@ abstract class AppLocalizations {
   /// **'Runs prompts on a schedule, each in its conversation.'**
   String get scheduleFeatureHint;
 
+  /// No description provided for @toolPluginDownloading.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading {name}…'**
+  String toolPluginDownloading(String name);
+
+  /// No description provided for @toolPluginFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} could not be downloaded; it is tried again later.'**
+  String toolPluginFailed(String name);
+
   /// No description provided for @pluginsCategoryFeatures.
   ///
   /// In en, this message translates to:

@@ -77,6 +77,49 @@ void main() {
     expect(FeaturePlugins.all.single.id, 'test');
   });
 
+  test('one that is not a part of the app is off until the user turns it '
+      'on, which is kept apart; registered again, it keeps its place', () {
+    final keptOn = <List<String>>[];
+    FeaturePlugins.restore(const [], kept.add, keepOn: keptOn.add);
+    var starts = 0;
+    FeaturePlugin tool(String described) => FeaturePlugin(
+      id: 'tool',
+      icon: Codicons.note,
+      builtIn: false,
+      label: (_) => 'A tool',
+      description: (_) => described,
+      start: () {
+        starts++;
+        return () {};
+      },
+    );
+    addTearDown(() => FeaturePlugins.unregister('tool'));
+    FeaturePlugins.register(tool('first'));
+    FeaturePlugins.register(_Feature().plugin);
+    expect(FeaturePlugins.isOn('tool'), isFalse);
+    expect(starts, 0);
+
+    FeaturePlugins.setOn('tool', true);
+    expect(starts, 1);
+    expect(keptOn.last, ['tool']);
+    // Not among the ones off: those are the parts of the app.
+    expect(kept, isEmpty);
+
+    // As the catalog has it anew: in the same place, and on still.
+    FeaturePlugins.register(tool('second'));
+    expect(FeaturePlugins.all.map((plugin) => plugin.id), ['tool', 'test']);
+    expect(starts, 2);
+
+    FeaturePlugins.setOn('tool', false);
+    expect(keptOn.last, isEmpty);
+
+    // The app starts again with it on.
+    FeaturePlugins.unregister('tool');
+    FeaturePlugins.restore(const [], kept.add, on: const ['tool']);
+    FeaturePlugins.register(tool('third'));
+    expect(FeaturePlugins.isOn('tool'), isTrue);
+  });
+
   testWidgets('its row: its name over what it does, and its switch', (
     tester,
   ) async {

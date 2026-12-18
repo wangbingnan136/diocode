@@ -3,9 +3,32 @@ import 'package:flutter/material.dart';
 import '../chat/widgets/hover_builder.dart';
 import '../feature_plugins.dart';
 import '../ide/ide_switch.dart';
+import '../kernel/plugins/plugin_manifest.dart';
 import '../l10n/l10n.dart';
 import '../theme/app_theme.dart';
 import '../theme/workbench_theme.dart' show themeColors;
+
+String _locale(BuildContext context) =>
+    Localizations.maybeLocaleOf(context)?.toLanguageTag() ?? 'en';
+
+/// [plugin]'s name as shown: the plugins catalog's where it lists a part of
+/// the app ([listing], a [CatalogEntryType.feature] of its id), which is
+/// where such a name is kept; the app's own where it does not.
+String featurePluginLabel(
+  BuildContext context,
+  FeaturePlugin plugin,
+  CatalogEntry? listing,
+) => listing?.labelFor(_locale(context)) ?? plugin.label(context);
+
+/// What [plugin] does, as shown: the catalog's words, as [featurePluginLabel].
+String featurePluginDescription(
+  BuildContext context,
+  FeaturePlugin plugin,
+  CatalogEntry? listing,
+) => switch (listing?.descriptionFor(_locale(context))) {
+  final text? when text.isNotEmpty => text,
+  _ => plugin.description(context),
+};
 
 /// A [FeaturePlugin]'s row among the Plugins list's: its icon, its name over
 /// what it does, and the switch that turns it on and off. Picked, its detail
@@ -14,20 +37,25 @@ class FeaturePluginRow extends StatelessWidget {
   const FeaturePluginRow({
     super.key,
     required this.plugin,
+    this.listing,
     this.selected = false,
     this.onSelect,
   });
 
   final FeaturePlugin plugin;
+
+  /// What the plugins catalog says of it, if it lists it
+  /// ([featurePluginLabel]).
+  final CatalogEntry? listing;
   final bool selected;
   final VoidCallback? onSelect;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: FeaturePlugins.changes,
+    listenable: Listenable.merge([FeaturePlugins.changes, plugin.changes]),
     builder: (context, _) {
       final on = FeaturePlugins.isOn(plugin.id);
-      final label = plugin.label(context);
+      final label = featurePluginLabel(context, plugin, listing);
       return HoverBuilder(
         cursor: onSelect == null
             ? SystemMouseCursors.basic
@@ -63,7 +91,7 @@ class FeaturePluginRow extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        plugin.description(context),
+                        featurePluginDescription(context, plugin, listing),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -111,20 +139,32 @@ class FeaturePluginIcon extends StatelessWidget {
       border: Border.all(color: AppColors.partBorder, width: 0.5),
       borderRadius: BorderRadius.circular(size / 4),
     ),
-    child: Icon(plugin.icon, size: size * 0.54, color: AppColors.textMuted),
+    child:
+        plugin.iconBuilder?.call(size * 0.64, AppColors.textMuted) ??
+        Icon(plugin.icon, size: size * 0.54, color: AppColors.textMuted),
   );
 }
 
-/// The [FeaturePlugin]s whose name or description has [query] (lowercase;
-/// all of them for none), for the Plugins page's search.
+/// The [FeaturePlugin]s whose name or description, as shown ([listings]:
+/// what the catalog says of each, by id), has [query] (lowercase; all of
+/// them for none), for the Plugins page's search.
 List<FeaturePlugin> featurePluginsMatching(
   BuildContext context,
-  String query,
-) => [
+  String query, [
+  Map<String, CatalogEntry> listings = const {},
+]) => [
   for (final plugin in FeaturePlugins.all)
     if (query.isEmpty ||
         plugin.id.contains(query) ||
-        plugin.label(context).toLowerCase().contains(query) ||
-        plugin.description(context).toLowerCase().contains(query))
+        featurePluginLabel(
+          context,
+          plugin,
+          listings[plugin.id],
+        ).toLowerCase().contains(query) ||
+        featurePluginDescription(
+          context,
+          plugin,
+          listings[plugin.id],
+        ).toLowerCase().contains(query))
       plugin,
 ];

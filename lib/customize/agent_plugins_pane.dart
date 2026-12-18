@@ -275,6 +275,7 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
   void initState() {
     super.initState();
     KernelPluginManager.currentChanges.addListener(_onCurrentManagerChanged);
+    FeaturePlugins.changes.addListener(_onFeaturesChanged);
     _syncManager();
     if (widget.selectedPluginId case final id? when id.isNotEmpty) {
       _applySelectedPluginId(id);
@@ -306,6 +307,7 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
   @override
   void dispose() {
     KernelPluginManager.currentChanges.removeListener(_onCurrentManagerChanged);
+    FeaturePlugins.changes.removeListener(_onFeaturesChanged);
     _attachedManager?.removeListener(_onManagerChanged);
     _listScroll.dispose();
     super.dispose();
@@ -401,6 +403,20 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
     if (changed && mounted) setState(() {});
   }
 
+  /// What the catalog says of each part of the app it lists, by id: their
+  /// names and descriptions are kept there ([featurePluginLabel]).
+  static Map<String, CatalogEntry> _featureListings(
+    KernelPluginManager? manager,
+  ) => {
+    for (final entry in manager?.listings ?? const <CatalogEntry>[])
+      if (entry.type == CatalogEntryType.feature) entry.id: entry,
+  };
+
+  // One turned on or off moves between the tabs, and their counts with it.
+  void _onFeaturesChanged() {
+    if (mounted) setState(() {});
+  }
+
   _PluginSelection? _resolvePluginSelection(
     KernelPluginManager manager,
     String id,
@@ -414,15 +430,23 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
     return null;
   }
 
+  void _selectTab(_PluginTab tab) {
+    _tab = tab;
+    // Discover has no extensions filter, regardless of how we got there.
+    if (tab == _PluginTab.discover && _kind == _PluginKind.extension) {
+      _kind = null;
+    }
+  }
+
   void _applySelectedPluginId(String id) {
     final manager = _attachedManager;
     if (manager == null) return;
     _userDismissed = false;
     if (_resolvePluginSelection(manager, id) case final resolved?) {
       _selection = resolved;
-      _tab = resolved is _CatalogSelection
-          ? _PluginTab.discover
-          : _PluginTab.mine;
+      _selectTab(
+        resolved is _CatalogSelection ? _PluginTab.discover : _PluginTab.mine,
+      );
       _pendingPluginId = null;
     } else if (!manager.initialized) {
       _pendingPluginId = id;
@@ -763,12 +787,9 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
             item.description.toLowerCase().contains(query))
           item,
     ];
-    final catalogUninstalled = [
-      for (final entry in manager?.catalog ?? const <CatalogEntry>[])
-        if (!installedIds.contains(entry.id)) entry,
-    ];
+    // The store shows the whole catalog: what is installed too, as it is.
     final available = [
-      for (final entry in catalogUninstalled)
+      for (final entry in manager?.catalog ?? const <CatalogEntry>[])
         if (!searching ||
             entry.id.toLowerCase().contains(query) ||
             entry.label.toLowerCase().contains(query) ||
@@ -785,53 +806,62 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
         widget.showExtensionsEmptyHint &&
         extensions.isEmpty &&
         installedAll.isEmpty;
-    final features = featurePluginsMatching(context, query);
+    final listings = _featureListings(manager);
+    final features = featurePluginsMatching(context, query, listings);
     bool shows(_PluginKind kind) => _kind == null || _kind == kind;
+    // To connect with one click: its CLI is here, and it is not installed.
     bool ready(CatalogEntry entry) =>
-        manager?.cliProbes[entry.id]?.available ?? false;
+        !installedIds.contains(entry.id) &&
+        (manager?.cliProbes[entry.id]?.available ?? false);
 
-    // The groups of the tab that shows: what the user has, by kind; or what
-    // there is to get, the ones whose CLI is on this machine first.
+    Widget featureRow(FeaturePlugin feature) => FeaturePluginRow(
+      key: ValueKey('feature-row:${feature.id}'),
+      plugin: feature,
+      listing: listings[feature.id],
+      selected: selection is _FeatureSelection && selection.id == feature.id,
+      onSelect: () => _select(_FeatureSelection(feature.id)),
+    );
+    Widget installedRow(
+      KernelPluginManager manager,
+      InstalledPluginRecord record,
+    ) => _InstalledListRow(
+      key: ValueKey('installed-row:${record.id}'),
+      record: record,
+      iconBuilder: buildPluginIcon(
+        record.manifest.icon,
+        packageDir: manager.installDirOf(record.id),
+      ),
+      cliProbe: manager.cliProbes[record.id],
+      selected: selection is _InstalledSelection && selection.id == record.id,
+      toggling: _togglingIds.contains(record.id),
+      onSelect: () => _select(_InstalledSelection(record.id)),
+      onToggle: (enabled) =>
+          unawaited(_toggleEnabled(manager, record.id, enabled)),
+    );
+
+    // The groups of the tab that shows. Mine: what the user has on or
+    // installed, by kind. Discover: all there is, the catalog's and the
+    // app's own, what the user has among them as it is; of the agents, the
+    // ones whose CLI is on this machine first.
+    final mine = _tab == _PluginTab.mine;
+    final listedFeatures = [
+      for (final feature in features)
+        if (!mine || FeaturePlugins.isOn(feature.id)) feature,
+    ];
     final groups = <_PluginGroup>[
-      if (_tab == _PluginTab.mine) ...[
-        if (shows(_PluginKind.feature) && features.isNotEmpty)
-          _PluginGroup(
-            id: 'mine:feature',
-            title: l10n.pluginsCategoryFeatures,
-            rows: [
-              for (final feature in features)
-                FeaturePluginRow(
-                  key: ValueKey('feature-row:${feature.id}'),
-                  plugin: feature,
-                  selected:
-                      selection is _FeatureSelection &&
-                      selection.id == feature.id,
-                  onSelect: () => _select(_FeatureSelection(feature.id)),
-                ),
-            ],
-          ),
+      if (shows(_PluginKind.feature) && listedFeatures.isNotEmpty)
+        _PluginGroup(
+          id: mine ? 'mine:feature' : 'discover:feature',
+          title: l10n.pluginsCategoryFeatures,
+          rows: [for (final feature in listedFeatures) featureRow(feature)],
+        ),
+      if (mine) ...[
         if (manager != null && shows(_PluginKind.agent) && installed.isNotEmpty)
           _PluginGroup(
             id: 'mine:agent',
             title: l10n.pluginsCategoryAgents,
             rows: [
-              for (final record in installed)
-                _InstalledListRow(
-                  key: ValueKey('installed-row:${record.id}'),
-                  record: record,
-                  iconBuilder: buildPluginIcon(
-                    record.manifest.icon,
-                    packageDir: manager.installDirOf(record.id),
-                  ),
-                  cliProbe: manager.cliProbes[record.id],
-                  selected:
-                      selection is _InstalledSelection &&
-                      selection.id == record.id,
-                  toggling: _togglingIds.contains(record.id),
-                  onSelect: () => _select(_InstalledSelection(record.id)),
-                  onToggle: (enabled) =>
-                      unawaited(_toggleEnabled(manager, record.id, enabled)),
-                ),
+              for (final record in installed) installedRow(manager, record),
             ],
           ),
         if (shows(_PluginKind.extension) && extensions.isNotEmpty)
@@ -854,20 +884,25 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
               rows: [
                 for (final entry in available)
                   if (ready(entry) == here)
-                    _CatalogListRow(
-                      key: ValueKey('catalog-row:${entry.id}'),
-                      entry: entry,
-                      iconBuilder: manager.catalogIconOf(entry),
-                      cliProbe: manager.cliProbes[entry.id],
-                      selected:
-                          selection is _CatalogSelection &&
-                          selection.id == entry.id,
-                      installing: _catalogInstalling[entry.id],
-                      error: _catalogErrors[entry.id],
-                      onSelect: () => _select(_CatalogSelection(entry.id)),
-                      onInstall: () =>
-                          unawaited(_installCatalogEntry(manager, entry)),
-                    ),
+                    switch (installedAll
+                        .where((record) => record.id == entry.id)
+                        .firstOrNull) {
+                      final record? => installedRow(manager, record),
+                      null => _CatalogListRow(
+                        key: ValueKey('catalog-row:${entry.id}'),
+                        entry: entry,
+                        iconBuilder: manager.catalogIconOf(entry),
+                        cliProbe: manager.cliProbes[entry.id],
+                        selected:
+                            selection is _CatalogSelection &&
+                            selection.id == entry.id,
+                        installing: _catalogInstalling[entry.id],
+                        error: _catalogErrors[entry.id],
+                        onSelect: () => _select(_CatalogSelection(entry.id)),
+                        onInstall: () =>
+                            unawaited(_installCatalogEntry(manager, entry)),
+                      ),
+                    },
               ],
             ),
     ];
@@ -899,20 +934,24 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
                       id: _PluginTab.mine.name,
                       label: l10n.pluginsTabMine,
                       count:
-                          FeaturePlugins.all.length +
+                          FeaturePlugins.all
+                              .where((plugin) => FeaturePlugins.isOn(plugin.id))
+                              .length +
                           installedAll.length +
                           widget.extensions.length,
                     ),
                     PluginListTab(
                       id: _PluginTab.discover.name,
                       label: l10n.pluginsTabDiscover,
-                      count: catalogUninstalled.length,
-                      dot: catalogUninstalled.any(ready),
+                      count:
+                          FeaturePlugins.all.length +
+                          (manager?.catalog.length ?? 0),
+                      dot: manager?.catalog.any(ready) ?? false,
                     ),
                   ],
                   selected: _tab.name,
                   onSelect: (id) =>
-                      setState(() => _tab = _PluginTab.values.byName(id)),
+                      setState(() => _selectTab(_PluginTab.values.byName(id))),
                 ),
                 const SizedBox(height: 8),
                 PluginKindPills(
@@ -920,10 +959,12 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
                   kinds: [
                     (_PluginKind.feature.name, l10n.pluginsCategoryFeatures),
                     (_PluginKind.agent.name, l10n.pluginsCategoryAgents),
-                    (
-                      _PluginKind.extension.name,
-                      l10n.pluginsCategoryExtensions,
-                    ),
+                    // The catalog has none: they are Claude Code's own.
+                    if (mine)
+                      (
+                        _PluginKind.extension.name,
+                        l10n.pluginsCategoryExtensions,
+                      ),
                   ],
                   selected: _kind?.name,
                   onSelect: (id) => setState(
@@ -1018,8 +1059,9 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
                             IdeButton(
                               label: l10n.pluginsGoDiscover,
                               secondary: true,
-                              onPressed: () =>
-                                  setState(() => _tab = _PluginTab.discover),
+                              onPressed: () => setState(
+                                () => _selectTab(_PluginTab.discover),
+                              ),
                             ),
                           ],
                         ],
@@ -1143,6 +1185,7 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
         return _FeaturePluginDetail(
           key: ValueKey('feature-detail:$id'),
           plugin: plugin,
+          listing: _featureListings(manager)[id],
           split: split,
           onBack: () => _select(null),
         );
@@ -1181,7 +1224,14 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
       _FeatureSelection(:final id) => switch (FeaturePlugins.all
           .where((plugin) => plugin.id == id)
           .firstOrNull) {
-        final plugin? => (l10n.pluginsCategoryFeatures, plugin.label(context)),
+        final plugin? => (
+          l10n.pluginsCategoryFeatures,
+          featurePluginLabel(
+            context,
+            plugin,
+            _featureListings(manager)[plugin.id],
+          ),
+        ),
         null => null,
       },
       _InstalledSelection(:final id) => switch (manager?.installed
@@ -1354,18 +1404,20 @@ class _FeaturePluginDetail extends StatelessWidget {
     required this.plugin,
     required this.split,
     required this.onBack,
+    this.listing,
   });
 
   final FeaturePlugin plugin;
+  final CatalogEntry? listing;
   final bool split;
   final VoidCallback onBack;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: FeaturePlugins.changes,
+    listenable: Listenable.merge([FeaturePlugins.changes, plugin.changes]),
     builder: (context, _) {
       final l10n = context.l10n;
-      final label = plugin.label(context);
+      final label = featurePluginLabel(context, plugin, listing);
       final on = FeaturePlugins.isOn(plugin.id);
       return _DetailScrollFrame(
         split: split,
@@ -1392,12 +1444,13 @@ class _FeaturePluginDetail extends StatelessWidget {
                             style: SettingsText.title.copyWith(fontSize: 16),
                           ),
                           _Badge(label: l10n.pluginsCategoryFeatures),
-                          _Badge(label: l10n.modelsBuiltinBadge),
+                          if (plugin.builtIn)
+                            _Badge(label: l10n.modelsBuiltinBadge),
                         ],
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        plugin.description(context),
+                        featurePluginDescription(context, plugin, listing),
                         style: SettingsText.description,
                       ),
                     ],

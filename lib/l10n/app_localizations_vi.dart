@@ -15393,6 +15393,16 @@ class AppLocalizationsVi extends AppLocalizations {
       'Chạy lời nhắc theo lịch, mỗi lời nhắc trong cuộc trò chuyện của nó.';
 
   @override
+  String toolPluginDownloading(String name) {
+    return 'Đang tải $name…';
+  }
+
+  @override
+  String toolPluginFailed(String name) {
+    return 'Không tải được $name; sẽ thử lại sau.';
+  }
+
+  @override
   String get pluginsCategoryFeatures => 'Tính năng';
 
   @override

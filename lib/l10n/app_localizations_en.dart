@@ -15317,6 +15317,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'Runs prompts on a schedule, each in its conversation.';
 
   @override
+  String toolPluginDownloading(String name) {
+    return 'Downloading $name…';
+  }
+
+  @override
+  String toolPluginFailed(String name) {
+    return '$name could not be downloaded; it is tried again later.';
+  }
+
+  @override
   String get pluginsCategoryFeatures => 'Features';
 
   @override

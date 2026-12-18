@@ -9648,6 +9648,22 @@
   "remoteDialogShortcutHint": "↑↓ Switch · ↵ Connect",
   "scheduleTitle": "Scheduled tasks",
   "scheduleFeatureHint": "Runs prompts on a schedule, each in its conversation.",
+  "toolPluginDownloading": "Downloading {name}…",
+  "@toolPluginDownloading": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolPluginFailed": "{name} could not be downloaded; it is tried again later.",
+  "@toolPluginFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "pluginsCategoryFeatures": "Features",
   "pluginsCategoryAgents": "Coding agents",
   "pluginsCategoryExtensions": "Extensions",

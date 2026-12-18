@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:baocode/kernel/kernel_registry.dart';
 import 'package:baocode/kernel/kernel_types.dart';
+import 'package:baocode/feature_plugins.dart';
 import 'package:baocode/kernel/plugins/kernel_plugin_manager.dart';
 import 'package:baocode/kernel/plugins/kernel_plugin_manager_io.dart';
 import 'package:baocode/kernel/plugins/plugin_icon.dart';
@@ -12,6 +13,8 @@ import 'package:baocode/kernel/plugins/plugin_installer.dart';
 import 'package:baocode/kernel/plugins/plugin_runtime_assets.dart';
 import 'package:baocode/kernel/plugins/plugin_runtime_assets_io.dart';
 import 'package:baocode/models/secret_store.dart';
+import 'package:baocode/tool_plugins/tool_plugins.dart';
+import 'package:baocode/tool_plugins/tool_runtime.dart';
 import 'package:bao_remote/lsp_install.dart' show CommandResult, CommandRunner;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -195,6 +198,24 @@ String _pkgJson({
     },
   },
 });
+
+/// A tool's runtime that keeps nothing and asks for nothing.
+class _NoRuntime extends ToolRuntime {
+  @override
+  String? get folder => null;
+
+  @override
+  String? get version => null;
+
+  @override
+  bool get downloading => false;
+
+  @override
+  String? get error => null;
+
+  @override
+  Future<void> follow() async {}
+}
 
 void main() {
   final previousOverrides = HttpOverrides.current;
@@ -1299,6 +1320,220 @@ void main() {
       expect(await offline.refreshCatalog(), isNull);
       expect((await offline.loadCatalog()).map((e) => e.id), ['demo', 'evil']);
       expect(await offline.ensureCatalogIcons(), iconDir);
+    });
+
+    test('the catalog\'s tools and features are listed apart from its '
+        'kernels, their pictures downloaded with the others; the tools are '
+        'offered as it comes, and from the last copy when offline', () async {
+      final saved = List.of(KernelRegistry.all);
+      addTearDown(() => KernelRegistry.use(saved));
+      FeaturePlugins.restore(const [], (_) {});
+
+      const svg =
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
+          '<rect width="16" height="16"/></svg>';
+      final catalog = [
+        {'id': 'demo', 'label': 'Demo', 'source': 'github:owner/repo/demo'},
+        {
+          'id': 'schedule',
+          'type': 'feature',
+          'label': {'en': 'Scheduled tasks'},
+        },
+        {
+          'id': 'squeeze',
+          'type': 'tool',
+          'label': 'Squeeze',
+          'icon': {'svg': './icon.svg'},
+          'tool': {
+            'binary': 'squeeze',
+            'release': {
+              'base':
+                  'https://github.com/owner/squeeze/releases/latest/download',
+              'assets': {'darwin-arm64': 'squeeze.tar.gz'},
+            },
+          },
+        },
+      ];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        final body = switch (req.uri.path) {
+          '/catalog.json' => jsonEncode(catalog),
+          '/squeeze/icon.svg' => svg,
+          _ => null,
+        };
+        req.response.statusCode = body == null
+            ? HttpStatus.notFound
+            : HttpStatus.ok;
+        if (body != null) req.response.write(body);
+        await req.response.close();
+      });
+
+      final temp = Directory.systemTemp.createTempSync('kpm-listings-test-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final kernelsDir = p.join(temp.path, 'kernels');
+      final bun = _FakeBun();
+      addTearDown(bun.dispose);
+      IoKernelPluginManager managerAt(String baseUrl) {
+        final manager = IoKernelPluginManager(
+          secrets: MemorySecretStore(),
+          bun: bun,
+          kernelsDir: kernelsDir,
+          logsDir: p.join(temp.path, 'logs'),
+          runtimeAssets: IoPluginRuntimeAssets(
+            kernelsDir: kernelsDir,
+            environment: const {},
+            client: HttpClient.new,
+            catalogBaseUrl: baseUrl,
+          ),
+          environment: () async => const {},
+        );
+        addTearDown(() async {
+          await manager.disposeAll();
+          manager.dispose();
+        });
+        return manager;
+      }
+
+      final manager = managerAt('http://127.0.0.1:${server.port}');
+      final tools = ToolPlugins(manager, runtime: (_, _) => _NoRuntime());
+      addTearDown(tools.dispose);
+      await manager.initialize();
+      for (var i = 0; i < 500 && manager.listings.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      // Nothing that is not a kernel is among what is installed and probed.
+      expect(manager.catalog.map((e) => e.id), ['demo']);
+      expect(manager.listings.map((e) => (e.id, e.type)), [
+        ('schedule', CatalogEntryType.feature),
+        ('squeeze', CatalogEntryType.tool),
+      ]);
+      expect(
+        File(p.join(manager.catalogIconDir!, 'squeeze.svg')).existsSync(),
+        isTrue,
+      );
+
+      // The tool is offered, under its own picture, off; the part of the
+      // app the catalog lists is the app's to register, not the catalog's.
+      final offered = FeaturePlugins.all.single;
+      expect(offered.id, 'squeeze');
+      expect(offered.iconBuilder, isNotNull);
+      expect(FeaturePlugins.isOn('squeeze'), isFalse);
+
+      // The app started again with no network: offered still.
+      tools.dispose();
+      expect(FeaturePlugins.all, isEmpty);
+      final offline = managerAt('http://127.0.0.1:1');
+      final again = ToolPlugins(offline, runtime: (_, _) => _NoRuntime());
+      addTearDown(again.dispose);
+      await offline.initialize();
+      expect(offline.listings.map((e) => e.id), ['schedule', 'squeeze']);
+      expect(FeaturePlugins.all.single.id, 'squeeze');
+    });
+
+    test('the catalog that could not be had as the app started is asked for '
+        'again, and no more once it is had or the manager is gone', () async {
+      final saved = List.of(KernelRegistry.all);
+      addTearDown(() => KernelRegistry.use(saved));
+
+      var asked = 0;
+      var failing = 2;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        if (req.uri.path == '/catalog.json') {
+          asked++;
+          if (asked > failing) {
+            req.response.write(
+              jsonEncode([
+                {'id': 'demo', 'label': 'Demo', 'source': 'github:o/r/demo'},
+              ]),
+            );
+          } else {
+            // A network that lets the try down.
+            req.response.statusCode = HttpStatus.serviceUnavailable;
+          }
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+        }
+        await req.response.close();
+      });
+
+      final temp = Directory.systemTemp.createTempSync('kpm-retry-test-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final bun = _FakeBun();
+      addTearDown(bun.dispose);
+      IoKernelPluginManager managerIn(String folder) => IoKernelPluginManager(
+        secrets: MemorySecretStore(),
+        bun: bun,
+        kernelsDir: p.join(temp.path, folder),
+        logsDir: p.join(temp.path, 'logs'),
+        runtimeAssets: IoPluginRuntimeAssets(
+          kernelsDir: p.join(temp.path, folder),
+          environment: const {},
+          client: HttpClient.new,
+          catalogBaseUrl: 'http://127.0.0.1:${server.port}',
+        ),
+        environment: () async => const {},
+        catalogRetries: const [
+          Duration(milliseconds: 20),
+          Duration(milliseconds: 20),
+          Duration(milliseconds: 20),
+        ],
+      );
+
+      // Twice let down, had on the third try: shown with nobody asking.
+      final manager = managerIn('a');
+      addTearDown(() async {
+        await manager.disposeAll();
+        manager.dispose();
+      });
+      await manager.initialize();
+      expect(manager.catalog, isEmpty);
+      for (var i = 0; i < 500 && manager.catalog.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(manager.catalog.map((e) => e.id), ['demo']);
+      expect(asked, 3);
+      // Had: not asked for again.
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(asked, 3);
+
+      // A manual success also cancels a pending startup retry.
+      asked = 0;
+      failing = 1;
+      final manual = managerIn('manual');
+      addTearDown(manual.dispose);
+      await manual.initialize();
+      expect(await manual.refreshCatalog(), isFalse); // shared with startup
+      expect(await manual.refreshCatalog(), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(asked, 2);
+
+      // Never had: the tries there are, then no more.
+      asked = 0;
+      failing = 1 << 30;
+      final unlucky = managerIn('b');
+      await unlucky.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(asked, 4);
+      expect(unlucky.catalog, isEmpty);
+
+      // Gone before its next try: that one is not made.
+      asked = 0;
+      final gone = managerIn('c');
+      await gone.initialize();
+      for (var i = 0; i < 500 && asked == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      await gone.disposeAll();
+      gone.dispose();
+      final then = asked;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(asked, then);
+      await unlucky.disposeAll();
+      unlucky.dispose();
     });
 
     test('persists models-cache.json across restart, emits runtime stage and friendly error on runtime failure, and fires currentChanges', () async {

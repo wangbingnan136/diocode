@@ -4130,6 +4130,8 @@
   "remoteDialogShortcutHint": "↑↓ 切换 · ↵ 连接",
   "scheduleTitle": "定时任务",
   "scheduleFeatureHint": "按时把提示词发到绑定的对话里。",
+  "toolPluginDownloading": "正在下载 {name}…",
+  "toolPluginFailed": "{name} 下载失败，稍后会再试。",
   "pluginsCategoryFeatures": "效率功能",
   "pluginsCategoryAgents": "编程智能体",
   "pluginsCategoryExtensions": "扩展",

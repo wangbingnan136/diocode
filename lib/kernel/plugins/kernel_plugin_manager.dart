@@ -82,7 +82,13 @@ abstract class KernelPluginManager extends ChangeNotifier {
   Future<String?> Function(PluginPromptRequest request)? promptInputHandler;
 
   List<InstalledPluginRecord> get installed;
+
+  /// The catalog's agent kernels, installed from their sources.
   List<CatalogEntry> get catalog;
+
+  /// The catalog's other entries ([CatalogEntryType.tool] and
+  /// [CatalogEntryType.feature]): nothing of them is installed here.
+  List<CatalogEntry> get listings => const [];
   Map<String, PluginCliProbe> get cliProbes;
   bool get initialized;
   BunRuntime get bun;

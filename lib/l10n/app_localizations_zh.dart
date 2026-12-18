@@ -14458,6 +14458,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get scheduleFeatureHint => '按时把提示词发到绑定的对话里。';
 
   @override
+  String toolPluginDownloading(String name) {
+    return '正在下载 $name…';
+  }
+
+  @override
+  String toolPluginFailed(String name) {
+    return '$name 下载失败，稍后会再试。';
+  }
+
+  @override
   String get pluginsCategoryFeatures => '效率功能';
 
   @override

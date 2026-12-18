@@ -1130,7 +1130,14 @@ class KernelPluginManifest {
   }
 }
 
-/// An entry in `catalog.json` advertising an official kernel plugin.
+/// What an entry of `catalog.json` is: an agent kernel, installed from its
+/// [CatalogEntry.source]; a command-line tool the app keeps and adds to its
+/// sessions ([CatalogEntry.tool] says how); or one of the app's own features,
+/// whose code ships in the app and whose name and description the catalog
+/// keeps.
+enum CatalogEntryType { kernel, tool, feature }
+
+/// An entry in `catalog.json`: one of the plugins the Plugins page offers.
 class CatalogEntry {
   const CatalogEntry({
     required this.id,
@@ -1138,6 +1145,8 @@ class CatalogEntry {
     required this.label,
     required this.description,
     required this.source,
+    this.type = CatalogEntryType.kernel,
+    this.tool,
     this._localizedLabel,
     this._localizedDescription,
     this.remoteSource,
@@ -1155,10 +1164,27 @@ class CatalogEntry {
   factory CatalogEntry.fromJson(Map<Object?, Object?> json) {
     final id = _optionalNonEmpty(json['id']);
     final localizedLabel = LocalizedText.parse(json['label']);
+    // One of a type this version does not know is not listed, rather than
+    // offered as an agent.
+    final type = switch (json['type']) {
+      null => CatalogEntryType.kernel,
+      final String name => CatalogEntryType.values.asNameMap()[name],
+      _ => null,
+    };
     final source = _optionalNonEmpty(json['source']);
-    if (id == null || localizedLabel.isEmpty || source == null) {
+    // Only a kernel is installed from somewhere. The others have no source:
+    // that is also what keeps them from versions that know kernels alone,
+    // which skip an entry without one.
+    if (id == null ||
+        localizedLabel.isEmpty ||
+        type == null ||
+        // Tool ids become directory names in the user's data folder.
+        (type == CatalogEntryType.tool &&
+            !KernelPluginManifest.idPattern.hasMatch(id)) ||
+        (source == null && type == CatalogEntryType.kernel)) {
       throw const FormatException(
-        'Catalog entry must include id, label, and source.',
+        'Catalog entry must include a valid id, label, a known type, and (a kernel) '
+        'source.',
       );
     }
     final localizedDescription = LocalizedText.parse(json['description']);
@@ -1176,7 +1202,13 @@ class CatalogEntry {
       description: localizedDescription.fallback,
       localizedDescription: localizedDescription,
       icon: PluginIconSpec.fromJson(json['icon']),
-      source: source,
+      source: source ?? '',
+      type: type,
+      tool: switch (json['tool']) {
+        final Map raw when type == CatalogEntryType.tool =>
+          raw.cast<String, Object?>(),
+        _ => null,
+      },
       remoteSource: _optionalNonEmpty(json['remoteSource']),
       bundled: json['bundled'] == true,
       cli: switch (json['cli']) {
@@ -1207,7 +1239,14 @@ class CatalogEntry {
   final LocalizedText? _localizedLabel;
   final LocalizedText? _localizedDescription;
   final PluginIconSpec? icon;
+
+  /// Where a kernel is installed from; empty for the other [type]s.
   final String source;
+  final CatalogEntryType type;
+
+  /// A [CatalogEntryType.tool]'s own part of the entry, as the catalog has
+  /// it (read by lib/tool_plugins/tool_spec.dart).
+  final Map<String, Object?>? tool;
   final String? remoteSource;
   final bool bundled;
   final PluginCliSpec? cli;
@@ -1244,7 +1283,9 @@ class CatalogEntry {
     'label': localizedLabel.toJson(),
     'description': localizedDescription.toJson(),
     if (icon case final icon?) 'icon': icon.toJson(),
-    'source': source,
+    if (type != CatalogEntryType.kernel) 'type': type.name,
+    if (source.isNotEmpty) 'source': source,
+    'tool': ?tool,
     'remoteSource': ?remoteSource,
     if (bundled) 'bundled': true,
     if (cli case final cli?) 'cli': cli.toJson(),

@@ -66,6 +66,11 @@ class IoKernelPluginManager extends KernelPluginManager {
     Future<bool> Function(Uri url)? onOpenUrl,
     this._channelFactoryFor,
     this.modelRefreshTimeout = const Duration(seconds: 5),
+    this.catalogRetries = const [
+      Duration(seconds: 30),
+      Duration(minutes: 2),
+      Duration(minutes: 10),
+    ],
   }) : _secrets = secrets ?? SecretStore.instance,
        bun = bun ?? BunRuntime.instance,
        _kernelsDirOverride = kernelsDir,
@@ -107,7 +112,17 @@ class IoKernelPluginManager extends KernelPluginManager {
 
   final List<InstalledPluginRecord> _installed = [];
   List<CatalogEntry> _catalog = const [];
+  List<CatalogEntry> _listings = const [];
   String? _catalogIconDir;
+
+  /// Takes [entries] as the catalog: the kernels, and the rest apart, so
+  /// that nothing here installs or probes what is not a kernel.
+  void _takeCatalog(List<CatalogEntry> entries) {
+    bool kernel(CatalogEntry entry) => entry.type == CatalogEntryType.kernel;
+    _catalog = entries.where(kernel).toList();
+    _listings = entries.where((entry) => !kernel(entry)).toList();
+  }
+
   Map<String, PluginCliProbe> _cliProbes = const {};
   final Map<String, PluginProcess> _processes = {};
   final Map<(String, String), PluginProcess> _remoteProcesses = {};
@@ -133,6 +148,11 @@ class IoKernelPluginManager extends KernelPluginManager {
   Future<void> _quotaCacheWrite = Future.value();
   bool _initialized = false;
   bool _disposed = false;
+
+  /// How long after a download of the catalog that failed as the app
+  /// started it is tried again, each time in turn; then no more.
+  final List<Duration> catalogRetries;
+  Timer? _catalogRetry;
   Future<void>? _initializing;
 
   /// Root directory for installed plugins, caches, and runtime host assets.
@@ -169,6 +189,9 @@ class IoKernelPluginManager extends KernelPluginManager {
 
   @override
   List<CatalogEntry> get catalog => _catalog;
+
+  @override
+  List<CatalogEntry> get listings => _listings;
 
   @override
   String? get catalogIconDir => _catalogIconDir;
@@ -271,6 +294,7 @@ class IoKernelPluginManager extends KernelPluginManager {
   @override
   void dispose() {
     _disposed = true;
+    _catalogRetry?.cancel();
     _quotaChanges.dispose();
     super.dispose();
   }
@@ -296,11 +320,27 @@ class IoKernelPluginManager extends KernelPluginManager {
     await _loadInstalled();
     await _loadModelsCache();
     await _loadQuotaCache();
-    _catalog = await _assets.loadCatalog();
+    _takeCatalog(await _assets.loadCatalog());
     _catalogIconDir = await _assets.ensureCatalogIcons();
     _initialized = true;
     _notify();
-    unawaited(refreshCatalog());
+    _downloadCatalog();
+  }
+
+  /// Downloads the catalog as the app starts, and again a few times
+  /// ([catalogRetries]) where it could not be had: a slow network times one
+  /// try out, and nothing else asks again before the next start but the
+  /// user (the Plugins page's refresh), who is not told that it failed.
+  void _downloadCatalog([int tried = 0]) {
+    unawaited(
+      refreshCatalog().then((had) {
+        if (had || _disposed || tried >= catalogRetries.length) return;
+        _catalogRetry = Timer(
+          catalogRetries[tried],
+          () => _downloadCatalog(tried + 1),
+        );
+      }),
+    );
   }
 
   Future<bool>? _refreshingCatalog;
@@ -320,9 +360,13 @@ class IoKernelPluginManager extends KernelPluginManager {
     if (_disposed) return false;
     final entries = await _assets.refreshCatalog();
     if (entries == null || _disposed) return false;
+    // Publish entries and their icon directory together.
     final icons = await _assets.ensureCatalogIcons();
     if (_disposed) return false;
-    _catalog = entries;
+    // A manual refresh may have succeeded between two startup retries.
+    _catalogRetry?.cancel();
+    _catalogRetry = null;
+    _takeCatalog(entries);
     _catalogIconDir = icons;
     _notify();
     return true;

@@ -13,6 +13,7 @@ import '../../platform/data_dir.dart';
 import '../../platform/child_process_registry.dart';
 import 'claude_code_transport.dart';
 import 'claude_environment.dart';
+import 'claude_launch_additions.dart';
 import 'claude_settings_file.dart';
 import 'local_claude_io.dart';
 
@@ -109,9 +110,12 @@ class ProcessTransport implements ClaudeCodeTransport {
     if (!Directory(launch.cwd).existsSync()) {
       throw ClaudeFolderGone(launch.cwd);
     }
+    // What features add to a session here (ClaudeLaunchAdditions), if any.
+    final additions = ClaudeLaunchAdditions.snapshot();
+    final added = additions.settings(launch.settings);
     // A key goes in a file only the user reads, not the command line.
-    final settingsFile = launch.hasSecrets
-        ? await ClaudeSettingsFile.write(launch.settings)
+    final settingsFile = launch.hasSecrets || added != null
+        ? await ClaudeSettingsFile.write(added ?? launch.settings)
         : null;
     // Its commands run in the shell Settings → General → Command Line
     // picks, where that is a bash (Windows), unless the user named one and
@@ -120,7 +124,10 @@ class ProcessTransport implements ClaudeCodeTransport {
       ...Platform.environment,
       ...cli.environment,
     });
-    final told = toldOfBash(launch, baoBash: BaoBash.givesBaoBash(bash));
+    final told = toldOfBash(
+      additions.told(launch),
+      baoBash: BaoBash.givesBaoBash(bash),
+    );
     // The prompt in a file too: a bot's, with its memory and its group
     // chats, can be longer than a command line Windows starts.
     final promptFile = told.systemPrompt.isEmpty
@@ -150,6 +157,10 @@ class ProcessTransport implements ClaudeCodeTransport {
           ...proxy,
           ...certificates,
           ...bash,
+          ...additions.environment(
+            cli.environment,
+            windows: Platform.isWindows,
+          ),
           // A provider's session: none of the user's own model setup.
           if (launch.env != null)
             for (final name in ClaudeModelVariables.inherited) name: '',

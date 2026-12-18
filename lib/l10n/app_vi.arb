@@ -4121,6 +4121,8 @@
   "remoteDialogShortcutHint": "↑↓ Chuyển · ↵ Kết nối",
   "scheduleTitle": "Tác vụ định kỳ",
   "scheduleFeatureHint": "Chạy lời nhắc theo lịch, mỗi lời nhắc trong cuộc trò chuyện của nó.",
+  "toolPluginDownloading": "Đang tải {name}…",
+  "toolPluginFailed": "Không tải được {name}; sẽ thử lại sau.",
   "pluginsCategoryFeatures": "Tính năng",
   "pluginsCategoryAgents": "Agent lập trình",
   "pluginsCategoryExtensions": "Tiện ích mở rộng",
