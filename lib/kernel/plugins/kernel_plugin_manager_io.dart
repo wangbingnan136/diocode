@@ -312,6 +312,12 @@ class IoKernelPluginManager extends KernelPluginManager {
       .whenComplete(() => _refreshingCatalog = null);
 
   Future<bool> _refreshCatalog() async {
+    // The pane can ask before the cached catalog has finished loading.
+    // initialize() starts a refresh without waiting for it, so both callers
+    // share this same future and the cached copy always arrives first.
+    if (_disposed) return false;
+    if (!_initialized) await initialize();
+    if (_disposed) return false;
     final entries = await _assets.refreshCatalog();
     if (entries == null || _disposed) return false;
     final icons = await _assets.ensureCatalogIcons();

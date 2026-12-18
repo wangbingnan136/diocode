@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:bao_remote/lsp_install.dart' show extractTar;
 import 'package:flutter/foundation.dart' show debugPrint;
@@ -245,7 +246,11 @@ class IoPluginRuntimeAssets implements PluginRuntimeAssets {
       final raw = await _download('catalog.json');
       if (raw == null) return null;
       final entries = CatalogEntry.parseList(jsonDecode(utf8.decode(raw)));
-      if (entries.isEmpty) return null;
+      // Repeated ids share the same icon filenames and widget keys.
+      if (entries.isEmpty ||
+          entries.map((e) => e.id).toSet().length != entries.length) {
+        return null;
+      }
       await staging.create(recursive: true);
       await File(p.join(staging.path, 'catalog.json')).writeAsBytes(raw);
       await Future.wait([
@@ -283,8 +288,8 @@ class IoPluginRuntimeAssets implements PluginRuntimeAssets {
           !_iconExtensions.contains(ext)) {
         continue;
       }
-      final bytes = await _download('$id/$rel');
-      if (bytes == null || bytes.isEmpty || bytes.length > maxPluginIconBytes) {
+      final bytes = await _download('$id/$rel', limit: maxPluginIconBytes);
+      if (bytes == null || bytes.isEmpty) {
         continue;
       }
       await File(p.join(dir, '$id$suffix$ext')).writeAsBytes(bytes);
@@ -292,7 +297,10 @@ class IoPluginRuntimeAssets implements PluginRuntimeAssets {
   }
 
   /// GETs [path] under the catalog base URL; null on any failure.
-  Future<List<int>?> _download(String path) async {
+  Future<List<int>?> _download(
+    String path, {
+    int limit = 4 * 1024 * 1024,
+  }) async {
     final client = _client()..connectionTimeout = _downloadTimeout;
     try {
       final request = await client
@@ -300,10 +308,21 @@ class IoPluginRuntimeAssets implements PluginRuntimeAssets {
           .timeout(_downloadTimeout);
       request.headers.set(HttpHeaders.userAgentHeader, 'baocode-ide');
       final response = await request.close().timeout(_downloadTimeout);
-      if (response.statusCode != HttpStatus.ok) return null;
-      return await response
-          .fold<List<int>>(<int>[], (all, chunk) => all..addAll(chunk))
+      if (response.statusCode != HttpStatus.ok ||
+          response.contentLength > limit) {
+        return null;
+      }
+      // Chunked and compressed responses need a limit while reading as well.
+      final bytes = BytesBuilder(copy: false);
+      await response
+          .forEach((chunk) {
+            if (bytes.length + chunk.length > limit) {
+              throw const FormatException('Plugin catalog download too large.');
+            }
+            bytes.add(chunk);
+          })
           .timeout(_downloadTimeout);
+      return bytes.takeBytes();
     } on Object {
       return null;
     } finally {
