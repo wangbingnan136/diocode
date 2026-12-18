@@ -300,16 +300,32 @@ class IoKernelPluginManager extends KernelPluginManager {
     _catalogIconDir = await _assets.ensureCatalogIcons();
     _initialized = true;
     _notify();
-    unawaited(_refreshCatalog());
+    unawaited(refreshCatalog());
   }
 
+  Future<bool>? _refreshingCatalog;
+
   /// Swaps in the catalog freshly downloaded from the plugins repository.
-  Future<void> _refreshCatalog() async {
+  /// One download at a time: two would race on the folder they swap.
+  @override
+  Future<bool> refreshCatalog() => _refreshingCatalog ??= _refreshCatalog()
+      .whenComplete(() => _refreshingCatalog = null);
+
+  Future<bool> _refreshCatalog() async {
+    // The pane can ask before the cached catalog has finished loading.
+    // initialize() starts a refresh without waiting for it, so both callers
+    // share this same future and the cached copy always arrives first.
+    if (_disposed) return false;
+    if (!_initialized) await initialize();
+    if (_disposed) return false;
     final entries = await _assets.refreshCatalog();
-    if (entries == null || _disposed) return;
+    if (entries == null || _disposed) return false;
+    final icons = await _assets.ensureCatalogIcons();
+    if (_disposed) return false;
     _catalog = entries;
-    _catalogIconDir = await _assets.ensureCatalogIcons();
+    _catalogIconDir = icons;
     _notify();
+    return true;
   }
 
   @override
@@ -842,9 +858,17 @@ class IoKernelPluginManager extends KernelPluginManager {
     for (final record in _installed) {
       if (record.manifest.cli case final cli?) specs[record.id] = cli;
     }
-    if (specs.isEmpty) return;
+    if (specs.isEmpty) {
+      if (_cliProbes.isNotEmpty) {
+        _cliProbes = const {};
+        _notify();
+      }
+      return;
+    }
 
+    final catalog = _catalog;
     final env = await _safeEnvironment();
+    if (_disposed || !identical(catalog, _catalog)) return;
     final home = AppPaths.home(env);
     final searchDirs = _binarySearchDirs(env, home);
     final next = <String, PluginCliProbe>{};

@@ -192,39 +192,51 @@ class PluginListSummary extends StatelessWidget {
     required this.text,
     required this.action,
     required this.onAction,
+    this.trailing,
   });
 
   final String text;
   final String action;
   final VoidCallback onAction;
 
+  /// What follows the action, at the row's end.
+  final Widget? trailing;
+
+  // As tall with [trailing] as without: the list does not move between tabs.
   @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Expanded(
-        child: Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: AppColors.textMuted, fontSize: 12),
-        ),
-      ),
-      HoverBuilder(
-        cursor: SystemMouseCursors.click,
-        builder: (context, hovered) => GestureDetector(
-          key: const ValueKey('plugins-fold-all'),
-          behavior: HitTestBehavior.opaque,
-          onTap: onAction,
+  Widget build(BuildContext context) => SizedBox(
+    height: 20,
+    child: Row(
+      children: [
+        Expanded(
           child: Text(
-            action,
-            style: TextStyle(
-              color: hovered ? AppColors.textPrimary : AppColors.textMuted,
-              fontSize: 12,
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+          ),
+        ),
+        HoverBuilder(
+          cursor: SystemMouseCursors.click,
+          builder: (context, hovered) => GestureDetector(
+            key: const ValueKey('plugins-fold-all'),
+            behavior: HitTestBehavior.opaque,
+            onTap: onAction,
+            child: Text(
+              action,
+              style: TextStyle(
+                color: hovered ? AppColors.textPrimary : AppColors.textMuted,
+                fontSize: 12,
+              ),
             ),
           ),
         ),
-      ),
-    ],
+        if (trailing case final trailing?) ...[
+          const SizedBox(width: 6),
+          trailing,
+        ],
+      ],
+    ),
   );
 }
 

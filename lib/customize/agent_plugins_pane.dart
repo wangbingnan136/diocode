@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, listEquals;
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart'
     show
@@ -240,6 +240,7 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
 
   KernelPluginManager? _attachedManager;
   bool _wasInitialized = false;
+  List<CatalogEntry> _lastCatalog = const [];
   bool _installModalOpen = false;
   bool _userDismissed = false;
   _PluginSelection? _selection;
@@ -251,6 +252,10 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
 
   /// The groups folded, by [_PluginGroup.id].
   final Set<String> _folded = {};
+
+  /// The catalog downloaded again at the user's word, and that it failed.
+  bool _refreshingCatalog = false;
+  bool _refreshFailed = false;
   late double? _listWidth = widget.listWidth;
   ({double x, double width})? _dragStart;
 
@@ -321,6 +326,9 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
     if (identical(_attachedManager, next)) return false;
     _attachedManager?.removeListener(_onManagerChanged);
     _attachedManager = next;
+    _refreshingCatalog = false;
+    _refreshFailed = false;
+    _lastCatalog = next?.catalog ?? const [];
     _wasInitialized = false;
     _catalogInstalling.clear();
     _catalogErrors.clear();
@@ -353,8 +361,13 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
   void _onManagerChanged() {
     final manager = _attachedManager;
     if (manager == null || !mounted) return;
-    if (!_wasInitialized && manager.initialized) {
-      _wasInitialized = true;
+    // The first download can arrive after initialization, as can a retry
+    // or a manual refresh. A probe itself also notifies the manager.
+    final catalog = manager.catalog;
+    if ((!_wasInitialized && manager.initialized) ||
+        !listEquals(_lastCatalog, catalog)) {
+      _wasInitialized = manager.initialized;
+      _lastCatalog = catalog;
       _probeClis(manager);
     }
     var changed = false;
@@ -430,6 +443,25 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
       return;
     }
     unawaited(openInstallModal());
+  }
+
+  Future<void> _refreshCatalog(KernelPluginManager manager) async {
+    if (_refreshingCatalog) return;
+    setState(() {
+      _refreshingCatalog = true;
+      _refreshFailed = false;
+    });
+    var refreshed = false;
+    try {
+      refreshed = await manager.refreshCatalog();
+    } on Object catch (error) {
+      debugPrint('Plugin catalog refresh failed: $error');
+    }
+    if (!mounted || !identical(_attachedManager, manager)) return;
+    setState(() {
+      _refreshingCatalog = false;
+      _refreshFailed = !refreshed;
+    });
   }
 
   /// Opens the "Install Plugin" modal for installing from GitHub, npm, or a
@@ -910,7 +942,26 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
                     final ids = [for (final group in groups) group.id];
                     allFolded ? _folded.removeAll(ids) : _folded.addAll(ids);
                   }),
+                  trailing: manager != null && _tab == _PluginTab.discover
+                      ? SidebarIconButton(
+                          key: const ValueKey('plugins-refresh-catalog'),
+                          icon: Codicons.refresh,
+                          tooltip: l10n.commonRefresh,
+                          size: 20,
+                          iconSize: 14,
+                          spinning: _refreshingCatalog,
+                          onTap: () => unawaited(_refreshCatalog(manager)),
+                        )
+                      : null,
                 ),
+                if (_refreshFailed && _tab == _PluginTab.discover) ...[
+                  const SizedBox(height: 8),
+                  _Banner(
+                    message: l10n.pluginsErrorGeneric,
+                    tone: _BannerTone.error,
+                    onDismiss: () => setState(() => _refreshFailed = false),
+                  ),
+                ],
               ],
             ),
           ),

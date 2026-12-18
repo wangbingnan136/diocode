@@ -146,6 +146,22 @@ class _FakeKernelPluginManager extends KernelPluginManager {
   @override
   Future<void> initialize() async {}
 
+  /// What [refreshCatalog] swaps in; null for a download that failed.
+  List<CatalogEntry>? refreshed;
+  int refreshCalls = 0;
+  Completer<bool>? pendingRefresh;
+
+  @override
+  Future<bool> refreshCatalog() async {
+    refreshCalls++;
+    if (pendingRefresh case final pending?) return pending.future;
+    final next = refreshed;
+    if (next == null) return false;
+    _catalog = List.of(next);
+    notifyListeners();
+    return true;
+  }
+
   @override
   Future<InstalledPluginRecord> install(
     PluginSource source, {
@@ -932,6 +948,79 @@ void main() {
     manager.finishInitialize();
     await tester.pump();
     expect(manager.probeCalls, 1);
+  });
+
+  testWidgets(
+    'Discover recovers after a refresh throws and ignores duplicate taps',
+    (tester) async {
+      final refresh = find.byKey(const ValueKey('plugins-refresh-catalog'));
+      final manager = _FakeKernelPluginManager();
+      await pumpPane(tester, manager: manager);
+      await showDiscover(tester);
+      final pending = manager.pendingRefresh = Completer<bool>();
+      await tester.tap(refresh);
+      await tester.pump();
+      await tester.tap(refresh);
+      expect(manager.refreshCalls, 1);
+      pending.completeError(StateError('download failed'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Something went wrong. Please try again.'),
+        findsOneWidget,
+      );
+      manager.pendingRefresh = null;
+      manager.refreshed = const [];
+      await tester.tap(refresh);
+      await tester.pumpAndSettle();
+      expect(manager.refreshCalls, 2);
+      expect(
+        find.text('Something went wrong. Please try again.'),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets('Discover downloads the catalog again from its refresh button; '
+      'a download that failed is said, the last catalog kept', (tester) async {
+    final refresh = find.byKey(const ValueKey('plugins-refresh-catalog'));
+    final manager = _FakeKernelPluginManager();
+    await pumpPane(tester, manager: manager);
+    expect(refresh, findsNothing, reason: 'the catalog is on Discover');
+    await showDiscover(tester);
+    expect(find.text('Gemini CLI'), findsNothing);
+
+    manager.refreshed = const [
+      CatalogEntry(
+        id: 'gemini',
+        name: '@baocode/kernel-gemini',
+        label: 'Gemini CLI',
+        description: 'Gemini',
+        source: 'github:owner/plugins/gemini',
+        bundled: false,
+        protocol: 'acp',
+      ),
+    ];
+    await tester.tap(refresh);
+    await tester.pump();
+    await tester.pump();
+    expect(manager.refreshCalls, 1);
+    expect(manager.probeCalls, 2, reason: 'probe the newly downloaded CLIs');
+    manager.finishInitialize();
+    await tester.pump();
+    expect(manager.probeCalls, 2, reason: 'not on unrelated notifications');
+    expect(find.text('Gemini CLI'), findsOneWidget);
+    expect(find.text('Something went wrong. Please try again.'), findsNothing);
+
+    manager.refreshed = null;
+    await tester.tap(refresh);
+    await tester.pump();
+    await tester.pump();
+    expect(manager.refreshCalls, 2);
+    expect(
+      find.text('Something went wrong. Please try again.'),
+      findsOneWidget,
+    );
+    expect(find.text('Gemini CLI'), findsOneWidget);
   });
 
   testWidgets(
