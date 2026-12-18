@@ -845,6 +845,10 @@ void main() {
       ),
       findsOneWidget,
     );
+    // End the second turn and let the usage ledger notify its listeners.
+    cli.push({'type': 'result', 'subtype': 'success', 'is_error': false});
+    await runWhile(tester, () => session.isStreaming);
+    expect(session.isStreaming, isFalse);
   });
 
   testWidgets(
@@ -1714,7 +1718,7 @@ void main() {
 
   testWidgets('the model menu lists models only; context and effort are '
       'picked at their side', (tester) async {
-    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.physicalSize = const Size(1800, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final session = await pumpSession(tester, MockKernels.claudeCode);
@@ -1770,7 +1774,18 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await settle();
-    // Its own window is 200K: no more to pick, nor to show.
+    // All Claude Code models offer the same context sizes. Changing
+    // model and effort keeps the selected window until the user changes it.
+    expect(picker('Sonnet 5 · 1M · Low'), findsOneWidget);
+    expect(session.context?.window, 1000000);
+    await tester.tapAt(
+      tester.getTopLeft(picker('Sonnet 5 · 1M · Low')) + const Offset(20, 11),
+    );
+    await settle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await settle();
+    await tester.tap(find.text('200K'));
+    await settle();
     expect(picker('Sonnet 5 · Low'), findsOneWidget);
     expect(session.context?.window, 200000);
   });
@@ -1812,66 +1827,89 @@ void main() {
     expect(picker('Opus 5.5 · Low'), findsOneWidget);
   });
 
-  testWidgets('one settings menu moves between models: crossing a model on '
-      'the way to it keeps it, resting there switches', (tester) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await pumpSession(tester, MockKernels.claudeCode);
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.tapAt(
-      tester.getTopLeft(picker('Auto · High')) + const Offset(20, 11),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    Rect row(String label) => tester.getRect(
-      find
-          .ancestor(of: find.text(label), matching: find.byType(MouseRegion))
-          .first,
-    );
-    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    addTearDown(mouse.removePointer);
+  for (final (width, opensRight) in [(1200.0, false), (1800.0, true)]) {
+    testWidgets(
+      'one settings menu moves between models at width $width: crossing '
+      'towards the settings keeps them, resting there switches',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await pumpSession(tester, MockKernels.claudeCode);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tapAt(
+          tester.getTopLeft(picker('Auto · High')) + const Offset(20, 11),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        Rect row(String label) => tester.getRect(
+          find
+              .ancestor(
+                of: find.text(label),
+                matching: find.byType(MouseRegion),
+              )
+              .first,
+        );
+        final mouse = await tester.createGesture(
+          kind: ui.PointerDeviceKind.mouse,
+        );
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
 
-    final opus = row('Opus 5.5');
-    await mouse.moveTo(opus.centerLeft + const Offset(30, 0));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Max'), findsOneWidget);
+        final opus = row('Opus 5.5');
+        await mouse.moveTo(
+          Offset(opensRight ? opus.left + 30 : opus.right - 30, opus.center.dy),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.text('Max'), findsOneWidget);
 
-    // Down and across towards it, over Sonnet: still Opus's.
-    final sonnet = row('Sonnet 5');
-    await mouse.moveTo(Offset(sonnet.right - 6, sonnet.center.dy));
-    await tester.pump();
-    expect(find.text('Max'), findsOneWidget);
-    // Resting on Sonnet: its settings (no Max), in the same menu.
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Max'), findsNothing);
-    expect(find.text('Effort'), findsOneWidget);
-
-    // Straight up to Opus: switches at once, without a second menu fading.
-    await mouse.moveTo(opus.center);
-    await tester.pump();
-    expect(find.text('Max'), findsOneWidget);
-    expect(find.text('Effort'), findsOneWidget);
-
-    // Straight down: Sonnet's at once, and highlighted at once.
-    await mouse.moveTo(sonnet.center);
-    await tester.pump();
-    expect(find.text('Max'), findsNothing);
-    expect(find.text('Effort'), findsOneWidget);
-    final highlighted = tester
-        .widgetList<Container>(
-          find.ancestor(
-            of: find.text('Sonnet 5'),
-            matching: find.byType(Container),
+        // Down and across towards it, over Sonnet: still Opus's.
+        final sonnet = row('Sonnet 5');
+        final context = tester.getRect(find.text('Context'));
+        if (opensRight) {
+          expect(context.left, greaterThan(opus.right));
+        } else {
+          expect(context.right, lessThan(opus.left));
+        }
+        await mouse.moveTo(
+          Offset(
+            opensRight ? sonnet.right - 6 : sonnet.left + 6,
+            sonnet.center.dy,
           ),
-        )
-        .map((c) => (c.decoration as BoxDecoration?)?.color)
-        .whereType<Color>()
-        .first;
-    expect(highlighted, AppColors.hover);
-  });
+        );
+        await tester.pump();
+        expect(find.text('Max'), findsOneWidget);
+        // Resting on Sonnet: its settings (no Max), in the same menu.
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.text('Max'), findsNothing);
+        expect(find.text('Effort'), findsOneWidget);
+
+        // Straight up to Opus: switches at once, without a second menu fading.
+        await mouse.moveTo(opus.center);
+        await tester.pump();
+        expect(find.text('Max'), findsOneWidget);
+        expect(find.text('Effort'), findsOneWidget);
+
+        // Straight down: Sonnet's at once, and highlighted at once.
+        await mouse.moveTo(sonnet.center);
+        await tester.pump();
+        expect(find.text('Max'), findsNothing);
+        expect(find.text('Effort'), findsOneWidget);
+        final highlighted = tester
+            .widgetList<Container>(
+              find.ancestor(
+                of: find.text('Sonnet 5'),
+                matching: find.byType(Container),
+              ),
+            )
+            .map((c) => (c.decoration as BoxDecoration?)?.color)
+            .whereType<Color>()
+            .first;
+        expect(highlighted, AppColors.hover);
+      },
+    );
+  }
 
   testWidgets('Ask only discusses; approvals are picked apart from the mode', (
     tester,
