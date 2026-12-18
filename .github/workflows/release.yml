@@ -62,8 +62,10 @@ jobs:
           esac
           echo "editions=$editions" >> "$GITHUB_OUTPUT"
 
-  # No remote protocol changes in this fork. Pin the matching published
-  # server list and verify its digest and the availability of every target.
+  # No remote protocol changes in this fork. Pin the published server list
+  # built from the upstream commit whose packages/bao_remote this tree has
+  # (6fa873b6, RemoteProtocol.version 15): an app and a server of another
+  # protocol version do not talk. Verify its digest and every target.
   remote:
     name: Check remote server downloads
     needs: check
@@ -77,8 +79,8 @@ jobs:
           cache: true
       - name: Verify SSH server manifest
         run: |
-          dart tool/fetch_remote_server.dart 2.0.14.47-92f4e715b515 --out build/remote
-          echo '12f64ec3f206645a583000efdde71e9b4102d307cefe79f64a90674ceae83b23  build/remote/servers.json' | sha256sum --check
+          dart tool/fetch_remote_server.dart 2.0.14.47-a947a9567d55 --out build/remote
+          echo 'e0d3d0ed7b4606dc06e6d7d33c6b7840d1b53c87d0fcd87ea5210ecc969ff5ec  build/remote/servers.json' | sha256sum --check
       - uses: actions/upload-artifact@v6
         with:
           name: remote
