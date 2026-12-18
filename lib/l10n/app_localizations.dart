@@ -24837,23 +24837,17 @@ abstract class AppLocalizations {
   /// **'Runs prompts on a schedule, each in its conversation.'**
   String get scheduleFeatureHint;
 
-  /// No description provided for @rtkFeatureHint.
+  /// No description provided for @toolPluginDownloading.
   ///
   /// In en, this message translates to:
-  /// **'Condenses what commands print before the agent reads it, to save tokens; follows RTK’s releases.'**
-  String get rtkFeatureHint;
+  /// **'Downloading {name}…'**
+  String toolPluginDownloading(String name);
 
-  /// No description provided for @rtkFeatureDownloading.
+  /// No description provided for @toolPluginFailed.
   ///
   /// In en, this message translates to:
-  /// **'Downloading RTK…'**
-  String get rtkFeatureDownloading;
-
-  /// No description provided for @rtkFeatureFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'RTK could not be downloaded; it is tried again later.'**
-  String get rtkFeatureFailed;
+  /// **'{name} could not be downloaded; it is tried again later.'**
+  String toolPluginFailed(String name);
 
   /// No description provided for @pluginsCategoryFeatures.
   ///

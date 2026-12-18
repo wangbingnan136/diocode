@@ -341,6 +341,52 @@ void main() {
       expect(img, isNot(const FilePluginIcon('./icon.png', isSvg: false)));
     });
 
+    test('a catalog entry is a kernel unless it says what else it is; only '
+        'a kernel has a source, and one of an unknown type is not listed', () {
+      final entries = CatalogEntry.parseList([
+        {'id': 'codex', 'label': 'Codex', 'source': 'github:o/r/codex'},
+        {
+          'id': 'schedule',
+          'type': 'feature',
+          'label': {'en': 'Scheduled tasks', 'zh': '定时任务'},
+        },
+        {
+          'id': 'rtk',
+          'type': 'tool',
+          'label': 'RTK',
+          'tool': {'binary': 'rtk'},
+        },
+        // A kernel is installed from somewhere.
+        {'id': 'nowhere', 'label': 'Nowhere'},
+        {'id': 'nowhere-too', 'type': 'kernel', 'label': 'Nowhere'},
+        // What a later version may list: not an agent to this one.
+        {'id': 'theme', 'type': 'theme', 'label': 'A theme', 'source': 'x'},
+        {'id': 'odd', 'type': 7, 'label': 'Odd', 'source': 'x'},
+      ]);
+
+      expect(entries.map((entry) => (entry.id, entry.type)), [
+        ('codex', CatalogEntryType.kernel),
+        ('schedule', CatalogEntryType.feature),
+        ('rtk', CatalogEntryType.tool),
+      ]);
+      expect(entries[1].source, isEmpty);
+      expect(entries[1].labelFor('zh'), '定时任务');
+      expect(entries[2].tool, {'binary': 'rtk'});
+      // Its own part is a tool's alone.
+      expect(entries[0].tool, isNull);
+
+      // Kept as they were read (the catalog's cache).
+      final again = CatalogEntry.parseList([
+        for (final entry in entries) entry.toJson(),
+      ]);
+      expect(again.map((entry) => (entry.id, entry.type)), [
+        for (final entry in entries) (entry.id, entry.type),
+      ]);
+      expect(again[2].tool, entries[2].tool);
+      expect(entries[0].toJson().containsKey('type'), isFalse);
+      expect(entries[1].toJson().containsKey('source'), isFalse);
+    });
+
     test('parses CatalogEntry and InstalledPluginRecord round-trip', () {
       final entries = CatalogEntry.parseList({
         'plugins': [

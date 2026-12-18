@@ -131,9 +131,8 @@ import 'forge/forge_io_stub.dart'
     if (dart.library.io) 'forge/forge_io.dart'
     show IoForgeHttp;
 import 'stash/stash_controller.dart';
+import 'tool_plugins/tool_plugins.dart';
 import 'feature_plugins.dart';
-import 'rtk/rtk_feature.dart';
-import 'rtk/rtk_runtime.dart';
 import 'schedule/schedule_feature.dart';
 import 'schedule/scheduled_delivery.dart';
 import 'schedule/scheduled_tasks.dart';
@@ -383,16 +382,19 @@ Future<void> main(List<String> arguments) async {
       ),
     );
     // One of the Plugins page's Features: on, they run, with their page
-    // and their tools for agents. The ones the user has off are kept.
+    // and their tools for agents. The ones the user has off are kept, and
+    // of those off by default the ones they have on.
+    Iterable<String> kept(String key) =>
+        files?.storage.get<List<Object?>>(key)?.whereType<String>() ?? const [];
     FeaturePlugins.restore(
-      files?.storage
-              .get<List<Object?>>(FeaturePlugins.offKey)
-              ?.whereType<String>() ??
-          const [],
+      kept(FeaturePlugins.offKey),
       (off) => unawaited(files?.storage.set(FeaturePlugins.offKey, off)),
+      on: kept(FeaturePlugins.onKey),
+      keepOn: (on) => unawaited(files?.storage.set(FeaturePlugins.onKey, on)),
     );
     FeaturePlugins.register(scheduleFeature(tasks, workspace));
-    FeaturePlugins.register(rtkFeature(RtkRuntime.instance));
+    // And the tools the plugins catalog lists, as it has them.
+    if (KernelPluginManager.current case final plugins?) ToolPlugins(plugins);
   }
   // The app's windows: the chat's, and the IDE's own, one per folder,
   // where the system can open them (see lib/window/).

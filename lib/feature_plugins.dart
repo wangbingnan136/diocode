@@ -1,9 +1,10 @@
 import 'package:flutter/widgets.dart';
 
-/// A part of the app that is turned on and off as a whole, among the Plugins
-/// page's Features: the scheduled tasks, say. Unlike an agent plugin (a
-/// kernel, lib/kernel/plugins/), it is built into the app; what has one
-/// registers it ([FeaturePlugins.register]), and nothing else names it.
+/// What is turned on and off as a whole, among the Plugins page's Features:
+/// a part of the app (the scheduled tasks, say), or a tool the plugins
+/// catalog lists (lib/tool_plugins/). Unlike an agent plugin (a kernel,
+/// lib/kernel/plugins/), nothing of it is installed; what has one registers
+/// it ([FeaturePlugins.register]), and nothing else names it.
 @immutable
 class FeaturePlugin {
   const FeaturePlugin({
@@ -13,6 +14,8 @@ class FeaturePlugin {
     required this.description,
     required this.start,
     this.changes,
+    this.iconBuilder,
+    this.builtIn = true,
   });
 
   /// Tells it from the others (one registered again takes its place); kept
@@ -33,44 +36,73 @@ class FeaturePlugin {
   /// Tells of what [description] says changing (a version it follows, say),
   /// for where it shows.
   final Listenable? changes;
+
+  /// Its own picture, drawn in place of [icon] where it has one.
+  final Widget Function(double size, Color color)? iconBuilder;
+
+  /// A part of the app: on until the user turns it off. One that is not (a
+  /// tool of the catalog, which downloads and runs a program) is off until
+  /// the user turns it on.
+  final bool builtIn;
 }
 
-/// The [FeaturePlugin]s, in the order they were registered, each on unless
-/// the user turned it off (which is kept, see [restore]).
+/// The [FeaturePlugin]s, in the order they were registered, each on or off
+/// as the user last had it (kept, see [restore]), or as it is by default
+/// ([FeaturePlugin.builtIn]).
 abstract final class FeaturePlugins {
   static final List<FeaturePlugin> _plugins = [];
   static final Map<String, VoidCallback> _stops = {};
   static final Set<String> _off = {};
+  static final Set<String> _on = {};
   static void Function(List<String> off)? _keep;
+  static void Function(List<String> on)? _keepOn;
   static final _Changes _changes = _Changes();
 
   /// The global storage's key of the ids the user has off.
   static const offKey = 'features.off';
+
+  /// And of the ids, among those off by default, the user has on.
+  static const onKey = 'features.on';
 
   /// Tells of one registered, or turned on or off.
   static Listenable get changes => _changes;
 
   static List<FeaturePlugin> get all => List.unmodifiable(_plugins);
 
-  /// [off]: the ids the user had off when the app last ran; [keep] keeps
-  /// them as they change. Before the first [register].
+  /// [off]: the ids the user had off when the app last ran, and [on] the
+  /// ones, off by default, they had on; [keep] and [keepOn] keep them as
+  /// they change. Before the first [register].
   static void restore(
     Iterable<String> off,
-    void Function(List<String> off) keep,
-  ) {
+    void Function(List<String> off) keep, {
+    Iterable<String> on = const [],
+    void Function(List<String> on)? keepOn,
+  }) {
     _off
       ..clear()
       ..addAll(off);
+    _on
+      ..clear()
+      ..addAll(on);
     _keep = keep;
+    _keepOn = keepOn;
   }
 
-  /// Registers [plugin], and turns it on unless the user has it off.
+  /// Registers [plugin], and turns it on if the user has it so, or has not
+  /// said and it is on by default. One registered again takes the place of
+  /// the one of its id, where that was in the order.
   static void register(FeaturePlugin plugin) {
     _stops.remove(plugin.id)?.call();
-    _plugins
-      ..removeWhere((other) => other.id == plugin.id)
-      ..add(plugin);
-    if (!_off.contains(plugin.id)) _stops[plugin.id] = plugin.start();
+    final at = _plugins.indexWhere((other) => other.id == plugin.id);
+    if (at < 0) {
+      _plugins.add(plugin);
+    } else {
+      _plugins[at] = plugin;
+    }
+    final wanted = plugin.builtIn
+        ? !_off.contains(plugin.id)
+        : _on.contains(plugin.id);
+    if (wanted) _stops[plugin.id] = plugin.start();
     _changes.notify();
   }
 
@@ -89,13 +121,19 @@ abstract final class FeaturePlugins {
     final plugin = _plugins.where((plugin) => plugin.id == id).firstOrNull;
     if (plugin == null || on == isOn(id)) return;
     if (on) {
-      _off.remove(id);
       _stops[id] = plugin.start();
     } else {
-      _off.add(id);
       _stops.remove(id)?.call();
     }
-    _keep?.call(_off.toList());
+    // Kept as what differs from its default, so that one never touched
+    // follows a default that changes.
+    if (plugin.builtIn) {
+      on ? _off.remove(id) : _off.add(id);
+      _keep?.call(_off.toList());
+    } else {
+      on ? _on.add(id) : _on.remove(id);
+      _keepOn?.call(_on.toList());
+    }
     _changes.notify();
   }
 }

@@ -54,6 +54,7 @@ class _FakeKernelPluginManager extends KernelPluginManager {
   _FakeKernelPluginManager({
     List<InstalledPluginRecord> installed = const [],
     List<CatalogEntry> catalog = const [],
+    this.listings = const [],
     Map<String, PluginCliProbe> cliProbes = const {},
     Map<String, Map<String, Object?>> configs = const {},
     Map<String, Map<String, String>> secrets = const {},
@@ -74,6 +75,9 @@ class _FakeKernelPluginManager extends KernelPluginManager {
 
   final List<InstalledPluginRecord> _installed;
   List<CatalogEntry> _catalog;
+
+  @override
+  final List<CatalogEntry> listings;
   Future<void> Function(
     PluginSource source,
     void Function(String stage, double? progress)? onProgress,
@@ -535,11 +539,100 @@ void main() {
     expect(find.byKey(const ValueKey('feature-detail:test')), findsOneWidget);
     expect(find.text('Plugins / Features / Test feature'), findsOneWidget);
 
-    // The other tab: what there is to install.
+    // The other tab: all there is, the app's feature among the catalog's.
+    // (Codex here was installed from somewhere else: the catalog has none.)
     await showDiscover(tester);
+    expect(group('discover:feature'), findsOneWidget);
+    expect(inList('Test feature'), findsOneWidget);
     expect(inList('Gemini CLI'), findsOneWidget);
     expect(inList('Codex'), findsNothing);
-    expect(find.text('Showing 1'), findsOneWidget);
+    expect(find.text('Showing 2'), findsOneWidget);
+    // Nothing of the catalog is an extension: not a kind to narrow to here.
+    expect(find.byKey(const ValueKey('plugins-kind:extension')), findsNothing);
+
+    // Turned off, the feature is no longer among the user's, and still in
+    // the store, to turn on again.
+    FeaturePlugins.setOn('test', false);
+    await tester.pump();
+    expect(inList('Test feature'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('plugins-tab:mine')));
+    await tester.pump();
+    expect(group('mine:feature'), findsNothing);
+    expect(inList('Test feature'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('plugins-kind:extension')),
+      findsOneWidget,
+    );
+    FeaturePlugins.setOn('test', true);
+    await tester.pump();
+    expect(inList('Test feature'), findsOneWidget);
+  });
+
+  testWidgets('a part of the app the catalog lists goes by the catalog\'s name '
+      'and description; a tool it lists shows its own picture, and is not '
+      'said to be built in', (tester) async {
+    FeaturePlugins.restore(const [], (_) {});
+    FeaturePlugins.register(
+      FeaturePlugin(
+        id: 'schedule',
+        icon: Codicons.clock,
+        label: (_) => 'The app\'s name',
+        description: (_) => 'The app\'s words',
+        start: () => () {},
+      ),
+    );
+    FeaturePlugins.register(
+      FeaturePlugin(
+        id: 'tool',
+        icon: Codicons.note,
+        iconBuilder: (size, color) =>
+            SizedBox(key: const ValueKey('tool-picture'), width: size),
+        builtIn: false,
+        label: (_) => 'A tool',
+        description: (_) => 'Condenses output',
+        start: () => () {},
+      ),
+    );
+    addTearDown(() {
+      FeaturePlugins.unregister('schedule');
+      FeaturePlugins.unregister('tool');
+    });
+    final manager = _FakeKernelPluginManager(
+      listings: [
+        CatalogEntry.fromJson(const {
+          'id': 'schedule',
+          'type': 'feature',
+          'label': {'en': 'Scheduled tasks', 'zh': '定时任务'},
+          'description': {'en': 'Runs prompts on a schedule.'},
+        }),
+      ],
+    );
+    await pumpPane(tester, manager: manager);
+    Finder inList(String text) =>
+        find.descendant(of: find.byType(ListView), matching: find.text(text));
+
+    // Mine: the part of the app, on by default, under the catalog's name;
+    // the tool is off until the user turns it on.
+    expect(inList('Scheduled tasks'), findsOneWidget);
+    expect(inList('Runs prompts on a schedule.'), findsOneWidget);
+    expect(inList('The app\'s name'), findsNothing);
+    expect(inList('A tool'), findsNothing);
+
+    // Discover: both, and the tool's own picture.
+    await showDiscover(tester);
+    expect(inList('Scheduled tasks'), findsOneWidget);
+    expect(inList('A tool'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tool-picture')), findsOneWidget);
+
+    // The tool picked: nothing says it is built in; the app's part is.
+    await tester.tap(inList('A tool'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('feature-detail:tool')), findsOneWidget);
+    expect(find.text('Built-in'), findsNothing);
+    await tester.tap(inList('Scheduled tasks'));
+    await tester.pump();
+    expect(find.text('Built-in'), findsOneWidget);
+    expect(find.text('Plugins / Features / Scheduled tasks'), findsOneWidget);
   });
 
   testWidgets('renders desktop-only fallback when manager is null', (
@@ -623,8 +716,7 @@ void main() {
       );
 
       // On wide screens with installed plugins, the first installed plugin is
-      // auto-selected; all 3 sections are shown and already-installed catalog
-      // entries are omitted from Available.
+      // auto-selected; all 3 sections are shown.
       Finder inList(String text) =>
           find.descendant(of: find.byType(ListView), matching: find.text(text));
       expect(find.text('Check status'), findsOneWidget);
@@ -634,12 +726,14 @@ void main() {
       expect(inList('Codex'), findsOneWidget);
       expect(find.text('context7'), findsOneWidget);
       expect(find.text('Gemini CLI'), findsNothing);
-      // What there is to install is on the other tab, the ones whose CLI is
-      // on this machine in a group of their own, first.
+      // The whole catalog is on the other tab: the ones to connect with one
+      // click (their CLI on this machine, not installed) in a group of their
+      // own, first; the one installed among the rest, as it is.
       await showDiscover(tester);
       expect(group('discover:ready'), findsOneWidget);
       expect(group('discover:agent'), findsOneWidget);
-      expect(inList('Codex'), findsNothing);
+      expect(inList('Codex'), findsOneWidget);
+      expect(find.byKey(const ValueKey('installed-row:codex')), findsOneWidget);
       expect(find.text('Gemini CLI'), findsOneWidget);
       expect(find.text('Pi'), findsOneWidget);
       expect(find.text('Ready'), findsOneWidget);

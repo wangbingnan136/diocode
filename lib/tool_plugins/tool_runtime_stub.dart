@@ -1,9 +1,10 @@
-import 'rtk_runtime.dart';
+import 'tool_runtime.dart';
+import 'tool_spec.dart';
 
-RtkRuntime createRtkRuntime() => _NoRtkRuntime();
+ToolRuntime createToolRuntime(String id, ToolSpec spec) => _NoToolRuntime();
 
 /// Where there are no files or processes (the web): none kept.
-class _NoRtkRuntime extends RtkRuntime {
+class _NoToolRuntime extends ToolRuntime {
   @override
   String? get folder => null;
 

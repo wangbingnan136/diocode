@@ -107,7 +107,17 @@ class IoKernelPluginManager extends KernelPluginManager {
 
   final List<InstalledPluginRecord> _installed = [];
   List<CatalogEntry> _catalog = const [];
+  List<CatalogEntry> _listings = const [];
   String? _catalogIconDir;
+
+  /// Takes [entries] as the catalog: the kernels, and the rest apart, so
+  /// that nothing here installs or probes what is not a kernel.
+  void _takeCatalog(List<CatalogEntry> entries) {
+    bool kernel(CatalogEntry entry) => entry.type == CatalogEntryType.kernel;
+    _catalog = entries.where(kernel).toList();
+    _listings = entries.where((entry) => !kernel(entry)).toList();
+  }
+
   Map<String, PluginCliProbe> _cliProbes = const {};
   final Map<String, PluginProcess> _processes = {};
   final Map<(String, String), PluginProcess> _remoteProcesses = {};
@@ -169,6 +179,9 @@ class IoKernelPluginManager extends KernelPluginManager {
 
   @override
   List<CatalogEntry> get catalog => _catalog;
+
+  @override
+  List<CatalogEntry> get listings => _listings;
 
   @override
   String? get catalogIconDir => _catalogIconDir;
@@ -296,7 +309,7 @@ class IoKernelPluginManager extends KernelPluginManager {
     await _loadInstalled();
     await _loadModelsCache();
     await _loadQuotaCache();
-    _catalog = await _assets.loadCatalog();
+    _takeCatalog(await _assets.loadCatalog());
     _catalogIconDir = await _assets.ensureCatalogIcons();
     _initialized = true;
     _notify();
@@ -314,8 +327,10 @@ class IoKernelPluginManager extends KernelPluginManager {
   Future<bool> _refreshCatalog() async {
     final entries = await _assets.refreshCatalog();
     if (entries == null || _disposed) return false;
-    _catalog = entries;
-    _catalogIconDir = await _assets.ensureCatalogIcons();
+    // Both at once: the catalog is not seen before its pictures' folder.
+    final icons = await _assets.ensureCatalogIcons();
+    _takeCatalog(entries);
+    _catalogIconDir = icons;
     _notify();
     return true;
   }

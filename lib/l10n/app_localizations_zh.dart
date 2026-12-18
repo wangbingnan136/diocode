@@ -14458,13 +14458,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get scheduleFeatureHint => '按时把提示词发到绑定的对话里。';
 
   @override
-  String get rtkFeatureHint => '在智能体读到之前压缩命令输出，节省 token；自动跟随 RTK 上游版本。';
+  String toolPluginDownloading(String name) {
+    return '正在下载 $name…';
+  }
 
   @override
-  String get rtkFeatureDownloading => '正在下载 RTK…';
-
-  @override
-  String get rtkFeatureFailed => 'RTK 下载失败，稍后会再试。';
+  String toolPluginFailed(String name) {
+    return '$name 下载失败，稍后会再试。';
+  }
 
   @override
   String get pluginsCategoryFeatures => '效率功能';

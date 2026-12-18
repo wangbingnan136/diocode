@@ -14,21 +14,24 @@ import 'package:path/path.dart' as p;
 import '../kernel/plugins/bun_runtime.dart' show BunRuntime;
 import '../network/network_proxy_io.dart';
 import '../platform/data_dir.dart' show DataDirectory, writeFileAtomically;
-import 'rtk_runtime.dart';
+import 'tool_runtime.dart';
+import 'tool_spec.dart';
 
-RtkRuntime createRtkRuntime() => IoRtkRuntime();
+ToolRuntime createToolRuntime(String id, ToolSpec spec) =>
+    IoToolRuntime(id, spec);
 
 // On its own, so that what goes to the isolate is the bytes alone.
 Future<String> _sha256Aside(List<int> bytes) =>
     Isolate.run(() => crypto.sha256.convert(bytes).toString());
 
-/// Desktop [RtkRuntime]: `<data>/tools/rtk/bin/rtk`, and beside it
+/// Desktop [ToolRuntime]: `<data>/tools/<id>/bin/<binary>`, and beside it
 /// `installed.json` (the release's checksum and version, and when upstream
 /// was last looked at).
-class IoRtkRuntime extends RtkRuntime {
-  IoRtkRuntime({
+class IoToolRuntime extends ToolRuntime {
+  IoToolRuntime(
+    this.id,
+    this.spec, {
     this._root,
-    this._base = RtkRuntime.latest,
     HttpClient Function()? client,
     CommandRunner? runner,
     RemotePlatform Function()? platform,
@@ -43,8 +46,9 @@ class IoRtkRuntime extends RtkRuntime {
   static HttpClient _proxiedClient() =>
       HttpClient()..findProxy = NetworkProxy.instance.findProxy;
 
+  final String id;
+  final ToolSpec spec;
   final String? _root;
-  final String _base;
   final HttpClient Function() _client;
   final CommandRunner _runner;
   final RemotePlatform Function() _platform;
@@ -54,10 +58,10 @@ class IoRtkRuntime extends RtkRuntime {
   final Duration every;
   final Duration timeout;
 
-  String get root =>
-      _root ?? p.join(DataDirectory.current.path, 'tools', 'rtk');
+  String get root => _root ?? p.join(DataDirectory.current.path, 'tools', id);
   File get _recordFile => File(p.join(root, 'installed.json'));
-  String get _name => _platform().os == 'win' ? 'rtk.exe' : 'rtk';
+  String get _name =>
+      _platform().os == 'win' ? '${spec.binary}.exe' : spec.binary;
 
   // One place whatever the version: a session started before a new release
   // was taken up finds that one there too.
@@ -98,13 +102,9 @@ class IoRtkRuntime extends RtkRuntime {
 
   Future<void> _follow() async {
     final platform = _platform();
-    final asset = RtkRuntime.assetNameFor(
-      os: platform.os,
-      arch: platform.arch,
-      libc: platform.libc,
-    );
+    final asset = spec.assetFor(platform);
     if (asset == null) {
-      _error = 'RTK has no release for $platform.';
+      _error = '$id has no release for $platform.';
       notifyListeners();
       return;
     }
@@ -118,21 +118,21 @@ class IoRtkRuntime extends RtkRuntime {
     Directory? staging;
     try {
       final sums = BunRuntime.parseShaSums(
-        utf8.decode(await _fetch('$_base/checksums.txt')),
+        utf8.decode(await _fetch('${spec.base}/${spec.checksums}')),
       );
       final expected = sums[asset];
       if (expected == null) {
-        throw StateError('RTK\'s checksums have no $asset.');
+        throw StateError('The checksums of $id have no $asset.');
       }
       // Another release than the one kept: its file is not the same.
       if (folder == null || _kept['sha256'] != expected) {
         _downloading = true;
         _error = null;
         notifyListeners();
-        final bytes = await _fetch('$_base/$asset');
+        final bytes = await _fetch('${spec.base}/$asset');
         final actual = await _sha256Aside(bytes);
         if (actual != expected) {
-          throw StateError('RTK\'s download does not match its checksum.');
+          throw StateError('The download of $id does not match its checksum.');
         }
         staging = Directory(
           p.join(root, '.staging-$pid-${_now().microsecondsSinceEpoch}'),
@@ -143,7 +143,7 @@ class IoRtkRuntime extends RtkRuntime {
         await unpackDownload(archive.path, runner: _runner);
         final staged = File(p.join(staging.path, _name));
         if (!staged.existsSync()) {
-          throw StateError('RTK\'s download has no $_name in it.');
+          throw StateError('The download of $id has no $_name in it.');
         }
         await makeExecutable(
           [staged.path],
@@ -154,7 +154,7 @@ class IoRtkRuntime extends RtkRuntime {
         // session would fail on it.
         final version = await _versionOf(staged.path);
         if (version == null) {
-          throw StateError('The RTK downloaded does not run on this machine.');
+          throw StateError('The $id downloaded does not run on this machine.');
         }
         await _executable.parent.create(recursive: true);
         // shortcut: Windows does not rename over an executable that is
@@ -169,7 +169,7 @@ class IoRtkRuntime extends RtkRuntime {
     } on Object catch (error) {
       _error = switch (error) {
         StateError(:final message) => message,
-        _ => 'Could not download RTK ($error).',
+        _ => 'Could not download $id ($error).',
       };
     } finally {
       _downloading = false;
@@ -182,7 +182,8 @@ class IoRtkRuntime extends RtkRuntime {
     }
   }
 
-  /// `rtk 1.4.0` as [executable] prints it: `1.4.0`; null if it does not run.
+  /// `tool 1.4.0` as [executable] prints it for `--version`: `1.4.0`; null
+  /// if it does not run.
   Future<String?> _versionOf(String executable) async {
     try {
       final result = await _runner

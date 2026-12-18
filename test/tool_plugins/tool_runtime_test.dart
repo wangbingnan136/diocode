@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:bao_remote/lsp_install.dart'
     show CommandResult, CommandRunner, ProcessCommandRunner;
 import 'package:bao_remote/protocol.dart' show RemotePlatform;
-import 'package:baocode/rtk/rtk_runtime.dart';
-import 'package:baocode/rtk/rtk_runtime_io.dart';
+import 'package:baocode/tool_plugins/tool_runtime_io.dart';
+import 'package:baocode/tool_plugins/tool_spec.dart';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -72,9 +72,15 @@ void main() {
     checksum = crypto.sha256.convert(archive).toString();
   }
 
-  IoRtkRuntime runtime() => IoRtkRuntime(
+  // As the catalog would have it, but for where its releases are: here.
+  IoToolRuntime runtime() => IoToolRuntime(
+    'rtk',
+    ToolSpec(
+      binary: 'rtk',
+      base: 'http://127.0.0.1:${server.port}',
+      assets: const {'darwin-arm64': _asset},
+    ),
     root: p.join(temp.path, 'rtk'),
-    base: 'http://127.0.0.1:${server.port}',
     client: HttpClient.new,
     runner: runner,
     platform: () => const RemotePlatform('darwin', 'arm64'),
@@ -224,19 +230,25 @@ void main() {
     );
   });
 
-  test('the release file of each platform upstream builds for', () {
-    String? of(String os, String arch, [String? libc]) =>
-        RtkRuntime.assetNameFor(os: os, arch: arch, libc: libc);
-    expect(of('darwin', 'arm64'), 'rtk-aarch64-apple-darwin.tar.gz');
-    expect(of('darwin', 'x64'), 'rtk-x86_64-apple-darwin.tar.gz');
-    expect(of('linux', 'arm64', 'gnu'), 'rtk-aarch64-unknown-linux-gnu.tar.gz');
-    expect(
-      of('linux', 'arm64', 'musl'),
-      'rtk-aarch64-unknown-linux-musl.tar.gz',
+  test('a platform upstream has no release for: said, nothing asked', () async {
+    final rtk = IoToolRuntime(
+      'rtk',
+      ToolSpec(
+        binary: 'rtk',
+        base: 'http://127.0.0.1:${server.port}',
+        assets: const {'darwin-arm64': _asset},
+      ),
+      root: p.join(temp.path, 'rtk'),
+      client: HttpClient.new,
+      runner: runner,
+      platform: () => const RemotePlatform('linux', 'riscv64'),
+      now: () => now,
     );
-    expect(of('linux', 'x64', 'gnu'), 'rtk-x86_64-unknown-linux-musl.tar.gz');
-    expect(of('win', 'x64'), 'rtk-x86_64-pc-windows-msvc.zip');
-    expect(of('win', 'arm64'), isNull);
-    expect(of('linux', 'riscv64'), isNull);
+
+    await rtk.follow();
+
+    expect(rtk.error, contains('no release for linux-riscv64'));
+    expect(rtk.folder, isNull);
+    expect(requests, isEmpty);
   });
 }
