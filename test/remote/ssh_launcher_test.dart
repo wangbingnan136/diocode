@@ -712,13 +712,38 @@ exec '$dartExecutable' '${p.absolute('packages', 'bao_remote', 'bin', 'baocode_s
       await optionsFor(const {'FAKE_CONTROL_MASTER': 'false'}),
       isNot(contains('ControlMaster=no')),
     );
-    // Reusing a master kept open elsewhere (ControlMaster no + ControlPath).
-    final reuse = await optionsFor(const {
-      'FAKE_CONTROL_MASTER': 'false',
-      'FAKE_CONTROL_PATH': '/tmp/shared.sock',
-    });
-    expect(reuse, containsAllInOrder(['-o', 'ControlPath=none']));
-    expect(reuse, isNot(contains('ControlMaster=no')));
+  });
+
+  test('a shared ControlPath is disabled for SSH and SFTP without changing '
+      'jump or OTP behavior', () async {
+    final target = SshTarget.parse('dev');
+    SshLauncher launcherFor(String path) => SshLauncher(
+      ssh: fakeSsh,
+      binaries: FakeBinaries('1', const {}),
+      start: starter(
+        extra: {
+          'FAKE_CONTROL_MASTER': 'false',
+          'FAKE_CONTROL_PATH': path,
+          'FAKE_PROXY_JUMP': 'login',
+        },
+      ),
+    );
+    final launcher = launcherFor('/tmp/shared.sock');
+    final extra = await launcher.connectionOptions(target);
+    expect(extra, isNot(contains('ConnectTimeout=20')));
+    for (final args in [
+      launcher.arguments(target, 'true', extra: extra),
+      launcher.sftpArguments(target, '/tmp/batch', extra: extra),
+    ]) {
+      expect(args, containsAllInOrder(['-o', 'ControlPath=none', 'dev']));
+      expect(args.where((arg) => arg == 'ControlPath=none'), hasLength(1));
+      expect(args, isNot(contains('ControlMaster=no')));
+    }
+    final direct = launcherFor('none');
+    expect(
+      await direct.connectionOptions(target),
+      isNot(contains('ControlPath=none')),
+    );
   });
 
   test('reconnect stalls after prompting when unreachable, and connect keeps '
