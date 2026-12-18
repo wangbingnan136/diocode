@@ -29,4 +29,7 @@ abstract class ToolRuntime extends ChangeNotifier {
   /// Takes up its upstream's latest release unless it is the one kept;
   /// upstream is looked at once a day at most.
   Future<void> follow();
+
+  /// Stops a pending install when this tool is disabled or replaced.
+  void cancel() {}
 }

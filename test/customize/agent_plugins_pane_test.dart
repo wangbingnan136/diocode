@@ -570,6 +570,30 @@ void main() {
     expect(inList('Test feature'), findsOneWidget);
   });
 
+  testWidgets('Browse Discover leaves the hidden Extensions filter behind', (
+    tester,
+  ) async {
+    final manager = _FakeKernelPluginManager(
+      catalog: [
+        CatalogEntry.fromJson({
+          'id': 'demo',
+          'label': 'Demo tool',
+          'source': 'github:o/r/demo',
+        }),
+      ],
+    );
+    await pumpPane(tester, manager: manager);
+    final extensions = find.byKey(const ValueKey('plugins-kind:extension'));
+    await tester.ensureVisible(extensions);
+    await tester.pumpAndSettle();
+    await tester.tap(extensions);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Browse Discover'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('plugins-kind:extension')), findsNothing);
+    expect(find.text('Demo tool'), findsOneWidget);
+  });
+
   testWidgets('a part of the app the catalog lists goes by the catalog\'s name '
       'and description; a tool it lists shows its own picture, and is not '
       'said to be built in', (tester) async {

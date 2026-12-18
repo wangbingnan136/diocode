@@ -26,7 +26,7 @@ class ClaudeLaunchAddition {
 
 /// The [ClaudeLaunchAddition]s of what registered one, each asked for as a
 /// session starts. What has one registers it, and nothing here names it.
-abstract final class ClaudeLaunchAdditions {
+final class ClaudeLaunchAdditions {
   static final Map<String, ClaudeLaunchAddition? Function()> _of = {};
 
   /// [of] is asked at each start: null for nothing to add just then.
@@ -35,12 +35,16 @@ abstract final class ClaudeLaunchAdditions {
 
   static void unregister(String id) => _of.remove(id);
 
-  static Iterable<ClaudeLaunchAddition> get _all =>
-      _of.values.map((of) => of()).nonNulls;
+  // Hooks, instructions and PATH must agree even if a download finishes
+  // or a tool is switched off while we await the settings and prompt files.
+  ClaudeLaunchAdditions.snapshot()
+    : _all = _of.values.map((of) => of()).nonNulls.toList(growable: false);
+
+  final List<ClaudeLaunchAddition> _all;
 
   /// [settings] (a launch's flag settings) with the hooks added to them;
   /// null when there are none to add.
-  static Map<String, Object?>? settings(Map<String, Object?> settings) {
+  Map<String, Object?>? settings(Map<String, Object?> settings) {
     final additions = _all.where((addition) => addition.hooks.isNotEmpty);
     if (additions.isEmpty) return null;
     final hooks = <String, List<Object?>>{};
@@ -62,7 +66,7 @@ abstract final class ClaudeLaunchAdditions {
   /// [launch] with what the features tell the agent after its own
   /// instructions; [launch] itself when they have nothing to tell, or its
   /// prompt is all its own.
-  static ClaudeLaunch told(ClaudeLaunch launch) {
+  ClaudeLaunch told(ClaudeLaunch launch) {
     final notes = [for (final addition in _all) ?addition.instructions];
     if (notes.isEmpty || launch.ownPrompt) return launch;
     return launch.copyWith(
@@ -75,7 +79,7 @@ abstract final class ClaudeLaunchAdditions {
 
   /// The `PATH` of a session started with [environment], the folders first;
   /// nothing when there are none.
-  static Map<String, String> environment(
+  Map<String, String> environment(
     Map<String, String> environment, {
     required bool windows,
   }) {

@@ -341,6 +341,14 @@ void main() {
       expect(img, isNot(const FilePluginIcon('./icon.png', isSvg: false)));
     });
 
+    test('catalog tools can only use plugin ids, never directory paths', () {
+      final tools = CatalogEntry.parseList([
+        for (final id in ['../outside', 'a/b', r'a\b', '/root', '.', 'good-id'])
+          {'type': 'tool', 'id': id, 'label': 'Tool'},
+      ]);
+      expect(tools.map((entry) => entry.id), ['good-id']);
+    });
+
     test('a catalog entry is a kernel unless it says what else it is; only '
         'a kernel has a source, and one of an unknown type is not listed', () {
       final entries = CatalogEntry.parseList([

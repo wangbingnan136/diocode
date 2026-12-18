@@ -67,21 +67,33 @@ class IoToolRuntime extends ToolRuntime {
   // was taken up finds that one there too.
   File get _executable => File(p.join(root, 'bin', _name));
 
+  static final _digest = RegExp(r'^[0-9a-f]{64}$');
   Map<String, Object?>? _record;
   Map<String, Object?> get _kept => _record ??= _read();
 
   Map<String, Object?> _read() {
     try {
       final json = jsonDecode(_recordFile.readAsStringSync());
-      return json is Map ? json.cast<String, Object?>() : {};
+      if (json is! Map ||
+          json['version'] is! String ||
+          (json['version'] as String).trim().isEmpty ||
+          json['sha256'] is! String ||
+          !_digest.hasMatch(json['sha256'] as String) ||
+          json['base'] != spec.base ||
+          json['asset'] != spec.assetFor(_platform()) ||
+          json['binary'] != _name) {
+        return {};
+      }
+      return json.cast<String, Object?>();
     } on Object {
       return {};
     }
   }
 
   @override
-  String? get folder =>
-      _executable.existsSync() ? _executable.parent.path : null;
+  String? get folder => _kept.isNotEmpty && _executable.existsSync()
+      ? _executable.parent.path
+      : null;
 
   @override
   String? get version => folder == null ? null : _kept['version'] as String?;
@@ -95,12 +107,31 @@ class IoToolRuntime extends ToolRuntime {
   String? _error;
 
   Future<void>? _following;
+  HttpClient? _activeClient;
+  int _generation = 0;
 
   @override
-  Future<void> follow() =>
-      _following ??= _follow().whenComplete(() => _following = null);
+  void cancel() {
+    _generation++;
+    _following = null;
+    _activeClient?.close(force: true);
+    _activeClient = null;
+    _downloading = false;
+    _error = null;
+  }
 
-  Future<void> _follow() async {
+  @override
+  Future<void> follow() {
+    final generation = _generation;
+    return _following ??= _follow(generation).whenComplete(() {
+      if (generation == _generation) _following = null;
+    });
+  }
+
+  Future<void> _follow(int generation) async {
+    // A replacement can use the same directory. An older download must not
+    // run its executable or overwrite what the replacement installed.
+    bool cancelled() => generation != _generation;
     final platform = _platform();
     final asset = spec.assetFor(platform);
     if (asset == null) {
@@ -109,10 +140,11 @@ class IoToolRuntime extends ToolRuntime {
       return;
     }
     final checked = _kept['checked'];
+    final now = _now().millisecondsSinceEpoch;
     if (folder != null &&
         checked is int &&
-        _now().difference(DateTime.fromMillisecondsSinceEpoch(checked)) <
-            every) {
+        checked <= now &&
+        checked > now - every.inMilliseconds) {
       return;
     }
     Directory? staging;
@@ -120,6 +152,7 @@ class IoToolRuntime extends ToolRuntime {
       final sums = BunRuntime.parseShaSums(
         utf8.decode(await _fetch('${spec.base}/${spec.checksums}')),
       );
+      if (cancelled()) return;
       final expected = sums[asset];
       if (expected == null) {
         throw StateError('The checksums of $id have no $asset.');
@@ -129,8 +162,10 @@ class IoToolRuntime extends ToolRuntime {
         _downloading = true;
         _error = null;
         notifyListeners();
+        if (cancelled()) return;
         final bytes = await _fetch('${spec.base}/$asset');
         final actual = await _sha256Aside(bytes);
+        if (cancelled()) return;
         if (actual != expected) {
           throw StateError('The download of $id does not match its checksum.');
         }
@@ -142,7 +177,9 @@ class IoToolRuntime extends ToolRuntime {
         await archive.writeAsBytes(bytes, flush: true);
         await unpackDownload(archive.path, runner: _runner);
         final staged = File(p.join(staging.path, _name));
-        if (!staged.existsSync()) {
+        if (cancelled()) return;
+        if (FileSystemEntity.typeSync(staged.path, followLinks: false) !=
+            FileSystemEntityType.file) {
           throw StateError('The download of $id has no $_name in it.');
         }
         await makeExecutable(
@@ -152,7 +189,9 @@ class IoToolRuntime extends ToolRuntime {
         );
         // One that does not run here is not taken up: every command of a
         // session would fail on it.
+        if (cancelled()) return;
         final version = await _versionOf(staged.path);
+        if (cancelled()) return;
         if (version == null) {
           throw StateError('The $id downloaded does not run on this machine.');
         }
@@ -160,25 +199,37 @@ class IoToolRuntime extends ToolRuntime {
         // shortcut: Windows does not rename over an executable that is
         // running, so there a new release waits for no session to use it;
         // put each in a folder of its own if that never comes.
+        if (cancelled()) return;
         await staged.rename(_executable.path);
-        _record = {'sha256': expected, 'version': version};
+        _record = {
+          'base': spec.base,
+          'asset': asset,
+          'binary': _name,
+          'sha256': expected,
+          'version': version,
+        };
       }
       _record = {..._kept, 'checked': _now().millisecondsSinceEpoch};
       await writeFileAtomically(_recordFile, jsonEncode(_record));
-      _error = null;
+      if (!cancelled()) _error = null;
     } on Object catch (error) {
+      if (cancelled()) return;
       _error = switch (error) {
         StateError(:final message) => message,
         _ => 'Could not download $id ($error).',
       };
     } finally {
-      _downloading = false;
       if (staging != null) {
-        unawaited(
-          staging.delete(recursive: true).then<void>((_) {}, onError: (_) {}),
-        );
+        try {
+          await staging.delete(recursive: true);
+        } on FileSystemException {
+          // Temporary files can still be locked on Windows.
+        }
       }
-      notifyListeners();
+      if (!cancelled()) {
+        _downloading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -199,17 +250,18 @@ class IoToolRuntime extends ToolRuntime {
 
   Future<List<int>> _fetch(String url) async {
     final client = _client()..connectionTimeout = timeout;
+    _activeClient = client;
     try {
       final request = await client.getUrl(Uri.parse(url)).timeout(timeout);
       final response = await request.close().timeout(timeout);
       if (response.statusCode != HttpStatus.ok) {
-        await response.drain<void>();
         throw HttpException('HTTP ${response.statusCode}', uri: Uri.parse(url));
       }
       final builder = BytesBuilder(copy: false);
       await response.timeout(timeout).forEach(builder.add);
       return builder.takeBytes();
     } finally {
+      if (identical(client, _activeClient)) _activeClient = null;
       client.close(force: true);
     }
   }

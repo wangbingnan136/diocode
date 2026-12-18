@@ -1405,6 +1405,17 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 120));
       expect(asked, 3);
 
+      // A manual success also cancels a pending startup retry.
+      asked = 0;
+      failing = 1;
+      final manual = managerIn('manual');
+      addTearDown(manual.dispose);
+      await manual.initialize();
+      expect(await manual.refreshCatalog(), isFalse); // shared with startup
+      expect(await manual.refreshCatalog(), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(asked, 2);
+
       // Never had: the tries there are, then no more.
       asked = 0;
       failing = 1 << 30;

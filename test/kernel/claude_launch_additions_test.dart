@@ -16,18 +16,48 @@ void main() {
   });
 
   test('nothing registered, or nothing to add just then: nothing added', () {
-    expect(ClaudeLaunchAdditions.settings(const {'env': {}}), isNull);
     expect(
-      ClaudeLaunchAdditions.environment(const {'PATH': '/bin'}, windows: false),
+      ClaudeLaunchAdditions.snapshot().settings(const {'env': {}}),
+      isNull,
+    );
+    expect(
+      ClaudeLaunchAdditions.snapshot().environment(const {
+        'PATH': '/bin',
+      }, windows: false),
       isEmpty,
     );
 
     ClaudeLaunchAdditions.register('a', () => null);
-    expect(ClaudeLaunchAdditions.settings(const {}), isNull);
+    expect(ClaudeLaunchAdditions.snapshot().settings(const {}), isNull);
     expect(
-      ClaudeLaunchAdditions.environment(const {'PATH': '/bin'}, windows: false),
+      ClaudeLaunchAdditions.snapshot().environment(const {
+        'PATH': '/bin',
+      }, windows: false),
       isEmpty,
     );
+  });
+
+  test('one launch reads a tool once, even if it is disabled before spawn', () {
+    var reads = 0;
+    ClaudeLaunchAdditions.register('a', () {
+      reads++;
+      return ClaudeLaunchAddition(
+        path: '/kept/a',
+        instructions: 'Use A.',
+        hooks: {
+          'PreToolUse': [_matcher('a')],
+        },
+      );
+    });
+    final current = ClaudeLaunchAdditions.snapshot();
+    expect(current.settings(const {}), isNotNull);
+    ClaudeLaunchAdditions.unregister('a');
+    expect(current.told(const ClaudeLaunch(cwd: '/w')).instructions, 'Use A.');
+    expect(current.environment(const {'PATH': '/bin'}, windows: false), {
+      'PATH': '/kept/a:/bin',
+    });
+    expect(reads, 1);
+    expect(ClaudeLaunchAdditions.snapshot().settings(const {}), isNull);
   });
 
   test('hooks go beside the launch\'s own, its other settings kept', () {
@@ -49,7 +79,7 @@ void main() {
       ),
     );
 
-    final settings = ClaudeLaunchAdditions.settings({
+    final settings = ClaudeLaunchAdditions.snapshot().settings({
       'env': {'X': '1'},
       'hooks': {
         'PreToolUse': [_matcher('own')],
@@ -64,7 +94,7 @@ void main() {
 
     ClaudeLaunchAdditions.unregister('a');
     ClaudeLaunchAdditions.unregister('b');
-    expect(ClaudeLaunchAdditions.settings(const {}), isNull);
+    expect(ClaudeLaunchAdditions.snapshot().settings(const {}), isNull);
   });
 
   test('folders go first on the PATH, as the system writes it', () {
@@ -78,36 +108,37 @@ void main() {
     );
 
     expect(
-      ClaudeLaunchAdditions.environment(const {
+      ClaudeLaunchAdditions.snapshot().environment(const {
         'PATH': '/usr/bin:/bin',
       }, windows: false),
       {'PATH': '/kept/a:/kept/b:/usr/bin:/bin'},
     );
     expect(
-      ClaudeLaunchAdditions.environment(const {
+      ClaudeLaunchAdditions.snapshot().environment(const {
         'Path': r'C:\Windows',
       }, windows: true),
       {'Path': r'/kept/a;/kept/b;C:\Windows'},
     );
-    expect(ClaudeLaunchAdditions.environment(const {}, windows: false), {
-      'PATH': '/kept/a:/kept/b',
-    });
+    expect(
+      ClaudeLaunchAdditions.snapshot().environment(const {}, windows: false),
+      {'PATH': '/kept/a:/kept/b'},
+    );
     // No hooks: the settings are left as they are.
-    expect(ClaudeLaunchAdditions.settings(const {}), isNull);
+    expect(ClaudeLaunchAdditions.snapshot().settings(const {}), isNull);
   });
 
   test('what features tell the agent comes after the launch\'s own '
       'instructions, and not in a prompt that is all its own', () {
     const launch = ClaudeLaunch(cwd: '/w', instructions: 'Be brief.');
     const bare = ClaudeLaunch(cwd: '/w');
-    expect(ClaudeLaunchAdditions.told(launch), same(launch));
+    expect(ClaudeLaunchAdditions.snapshot().told(launch), same(launch));
 
     // A folder alone tells nothing.
     ClaudeLaunchAdditions.register(
       'a',
       () => const ClaudeLaunchAddition(path: '/kept/a'),
     );
-    expect(ClaudeLaunchAdditions.told(launch), same(launch));
+    expect(ClaudeLaunchAdditions.snapshot().told(launch), same(launch));
 
     ClaudeLaunchAdditions.register(
       'a',
@@ -118,15 +149,15 @@ void main() {
       () => const ClaudeLaunchAddition(instructions: 'B is here.'),
     );
     expect(
-      ClaudeLaunchAdditions.told(launch).instructions,
+      ClaudeLaunchAdditions.snapshot().told(launch).instructions,
       'Be brief.\n\nOutput is short.\n\nB is here.',
     );
     expect(
-      ClaudeLaunchAdditions.told(bare).instructions,
+      ClaudeLaunchAdditions.snapshot().told(bare).instructions,
       'Output is short.\n\nB is here.',
     );
     // It reaches the CLI as the rest of what it is told does.
-    final arguments = ClaudeLaunchAdditions.told(launch).arguments;
+    final arguments = ClaudeLaunchAdditions.snapshot().told(launch).arguments;
     expect(
       arguments[arguments.indexOf('--append-system-prompt') + 1],
       endsWith('Be brief.\n\nOutput is short.\n\nB is here.'),
@@ -137,6 +168,6 @@ void main() {
       instructions: 'Title it.',
       ownPrompt: true,
     );
-    expect(ClaudeLaunchAdditions.told(own), same(own));
+    expect(ClaudeLaunchAdditions.snapshot().told(own), same(own));
   });
 }

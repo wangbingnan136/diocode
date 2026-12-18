@@ -30,6 +30,10 @@ class _Runtime extends ToolRuntime {
   String? error;
 
   int follows = 0;
+  int cancellations = 0;
+
+  @override
+  void cancel() => cancellations++;
 
   @override
   Future<void> follow() async => follows++;
@@ -91,14 +95,14 @@ void main() {
     // It downloads and runs a program: not before the user says so.
     expect(FeaturePlugins.isOn('rtk'), isFalse);
     expect(runtimes.single.follows, 0);
-    expect(ClaudeLaunchAdditions.settings(const {}), isNull);
-    expect(ClaudeLaunchAdditions.told(launch), same(launch));
+    expect(ClaudeLaunchAdditions.snapshot().settings(const {}), isNull);
+    expect(ClaudeLaunchAdditions.snapshot().told(launch), same(launch));
 
     FeaturePlugins.setOn('rtk', true);
 
     expect(keptOn, ['rtk']);
     expect(runtimes.single.follows, 1);
-    expect(ClaudeLaunchAdditions.settings(const {})!['hooks'], {
+    expect(ClaudeLaunchAdditions.snapshot().settings(const {})!['hooks'], {
       'PreToolUse': [
         {
           'matcher': 'Bash',
@@ -108,19 +112,23 @@ void main() {
         },
       ],
     });
-    expect(ClaudeLaunchAdditions.environment(path, windows: false), {
+    expect(ClaudeLaunchAdditions.snapshot().environment(path, windows: false), {
       'PATH': '/kept/rtk/bin:/usr/bin',
     });
-    final told = ClaudeLaunchAdditions.told(launch).instructions!;
+    final told = ClaudeLaunchAdditions.snapshot().told(launch).instructions!;
     expect(told, startsWith('Be brief.\n\n# Command output\n'));
     expect(told, contains('`rtk bypass <cmd>`'));
 
     FeaturePlugins.setOn('rtk', false);
 
+    expect(runtimes.single.cancellations, 1);
     expect(keptOn, isEmpty);
-    expect(ClaudeLaunchAdditions.told(launch), same(launch));
-    expect(ClaudeLaunchAdditions.settings(const {}), isNull);
-    expect(ClaudeLaunchAdditions.environment(path, windows: false), isEmpty);
+    expect(ClaudeLaunchAdditions.snapshot().told(launch), same(launch));
+    expect(ClaudeLaunchAdditions.snapshot().settings(const {}), isNull);
+    expect(
+      ClaudeLaunchAdditions.snapshot().environment(path, windows: false),
+      isEmpty,
+    );
   });
 
   test('none kept yet: no hook, which would fail every command', () {
@@ -129,13 +137,16 @@ void main() {
     FeaturePlugins.setOn('rtk', true);
 
     // Nor a word of what the tool does, which it does not yet.
-    expect(ClaudeLaunchAdditions.told(launch), same(launch));
-    expect(ClaudeLaunchAdditions.settings(const {}), isNull);
-    expect(ClaudeLaunchAdditions.environment(path, windows: false), isEmpty);
+    expect(ClaudeLaunchAdditions.snapshot().told(launch), same(launch));
+    expect(ClaudeLaunchAdditions.snapshot().settings(const {}), isNull);
+    expect(
+      ClaudeLaunchAdditions.snapshot().environment(path, windows: false),
+      isEmpty,
+    );
 
     // Downloaded since: the next session has it.
     runtimes.single.folder = '/kept/rtk/bin';
-    expect(ClaudeLaunchAdditions.settings(const {}), isNotNull);
+    expect(ClaudeLaunchAdditions.snapshot().settings(const {}), isNotNull);
   });
 
   test('the catalog downloaded again: a tool as it was is left running, one '
@@ -170,20 +181,35 @@ void main() {
       },
     ]);
     expect(runtimes, hasLength(2));
+    expect(runtimes.first.cancellations, 1);
     // Still on: the user had it so.
     expect(FeaturePlugins.isOn('rtk'), isTrue);
     expect(
-      '${ClaudeLaunchAdditions.settings(const {})!['hooks']}',
+      '${ClaudeLaunchAdditions.snapshot().settings(const {})!['hooks']}',
       contains('rtk hook claude --quiet'),
     );
 
     // Gone from the catalog: not offered, and nothing of it in a session.
     manager.downloaded([]);
+    expect(runtimes.last.cancellations, 1);
     expect(FeaturePlugins.all, isEmpty);
-    expect(ClaudeLaunchAdditions.settings(const {}), isNull);
+    expect(ClaudeLaunchAdditions.snapshot().settings(const {}), isNull);
     // Back, it is on as the user had it.
     manager.downloaded([rtkEntry]);
     expect(FeaturePlugins.isOn('rtk'), isTrue);
+  });
+
+  test('duplicate tool ids do not keep replacing the running tool on every notification', () {
+    final listings = [
+      rtkEntry,
+      {...rtkEntry, 'label': 'Another entry'},
+    ];
+    manager.downloaded(listings);
+    FeaturePlugins.setOn('rtk', true);
+    final count = runtimes.length;
+    manager.downloaded(listings);
+    expect(runtimes, hasLength(count));
+    expect(FeaturePlugins.all, hasLength(1));
   });
 
   test('not offered: a tool that is not one as the catalog must have it, and '

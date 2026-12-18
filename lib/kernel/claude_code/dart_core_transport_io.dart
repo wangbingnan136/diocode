@@ -10,6 +10,7 @@ import '../../network/tls.dart';
 import 'claude_code_transport.dart';
 import 'claude_core_setting.dart';
 import 'claude_environment.dart';
+import 'claude_launch_additions.dart';
 import 'core_ripgrep_io.dart';
 
 /// A session on BaoCode's own core: package:bao_agent's engine in an
@@ -67,7 +68,12 @@ class DartCoreTransport implements ClaudeCodeTransport {
     // Its commands run in the shell Settings → General → Command Line
     // picks (Windows): BaoCode Bash where installed, unless another.
     environment.addAll(BaoBash.coreEnvironment());
-    final instructions = launch.instructions;
+    final additions = ClaudeLaunchAdditions.snapshot();
+    environment.addAll(
+      additions.environment(environment, windows: Platform.isWindows),
+    );
+    final instructions = additions.told(launch).instructions;
+    final settings = launch.settings;
     final customPrompt = launch.ownPrompt ? null : CoreSystemPrompt.current();
     final appendedParts = [
       ClaudeLaunch.appendedSystemPrompt,
@@ -84,7 +90,7 @@ class DartCoreTransport implements ClaudeCodeTransport {
       autocompact: launch.autocompact,
       persist: launch.persist,
       directories: launch.directories,
-      flagSettings: launch.settings,
+      flagSettings: additions.settings(settings) ?? settings,
       sdkServers: launch.sdkServers,
       // The app's servers' tools offered as well.
       tools: switch (launch.tools) {

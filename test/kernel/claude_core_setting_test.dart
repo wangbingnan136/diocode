@@ -1,11 +1,13 @@
 @TestOn('mac-os || linux')
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:baocode/kernel/claude_code/claude_code_transport.dart';
 import 'package:baocode/kernel/claude_code/claude_core_setting.dart';
 import 'package:baocode/kernel/claude_code/claude_environment.dart';
+import 'package:baocode/kernel/claude_code/claude_launch_additions.dart';
 import 'package:baocode/kernel/claude_code/claude_path_setting.dart';
 import 'package:baocode/kernel/claude_code/dart_core_transport_io.dart';
 import 'package:baocode/kernel/claude_code/process_transport_io.dart';
@@ -119,6 +121,60 @@ void main() {
         args.readAsLinesSync(),
         containsAllInOrder(['-p', '--input-format', 'stream-json']),
       );
+    });
+
+    test('both local cores use a tool only while it is on', () async {
+      environment();
+      const tool = ClaudeLaunchAddition(
+        path: '/kept/demo',
+        instructions: 'Use demo.',
+        hooks: {
+          'PreToolUse': [
+            {
+              'matcher': 'Bash',
+              'hooks': [
+                {'type': 'command', 'command': 'demo hook'},
+              ],
+            },
+          ],
+        },
+      );
+      ClaudeLaunchAdditions.register('demo', () => tool);
+      addTearDown(() => ClaudeLaunchAdditions.unregister('demo'));
+      ClaudeCore.current = () => ClaudeCore.cli;
+      final cli = File(p.join(root.path, 'claude'));
+      cli.writeAsStringSync(r'''#!/bin/sh
+printf '%s' "$PATH" > "$HOME/session-path"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --settings) cat "$2" > "$HOME/session-settings" ;;
+    --append-system-prompt-file) cat "$2" > "$HOME/session-prompt" ;;
+  esac
+  shift
+done
+''');
+      final transport = await start();
+      await transport.exited.timeout(const Duration(seconds: 20));
+      String read(String file) =>
+          File(p.join(root.path, 'session-$file')).readAsStringSync();
+      expect(read('path'), startsWith('/kept/demo:'));
+      expect(jsonDecode(read('settings'))['hooks'], tool.hooks);
+      expect(read('prompt'), endsWith('Use demo.'));
+
+      final launch = ClaudeLaunch(cwd: cwd, instructions: 'Project rules.');
+      final enabled = await DartCoreTransport.engineOptions(launch);
+      expect(enabled.environment['PATH'], startsWith('/kept/demo:'));
+      expect(enabled.flagSettings['hooks'], tool.hooks);
+      expect(
+        enabled.appendSystemPrompt,
+        endsWith('Project rules.\n\nUse demo.'),
+      );
+      ClaudeLaunchAdditions.unregister('demo');
+      final disabled = await DartCoreTransport.engineOptions(launch);
+      expect(disabled.environment['PATH'], isNot(contains('/kept/demo')));
+      expect(disabled.flagSettings, isNot(contains('hooks')));
+      expect(disabled.appendSystemPrompt, endsWith('Project rules.'));
+      expect(launch.settings, isNot(contains('hooks')));
     });
 
     test('built-in core custom system prompt modes wire into engineOptions', () async {

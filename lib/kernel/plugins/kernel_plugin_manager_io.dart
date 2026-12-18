@@ -352,11 +352,15 @@ class IoKernelPluginManager extends KernelPluginManager {
       .whenComplete(() => _refreshingCatalog = null);
 
   Future<bool> _refreshCatalog() async {
+    if (_disposed) return false;
     final entries = await _assets.refreshCatalog();
     if (entries == null || _disposed) return false;
     // Publish entries and their icon directory together.
     final icons = await _assets.ensureCatalogIcons();
     if (_disposed) return false;
+    // A manual refresh may have succeeded between two startup retries.
+    _catalogRetry?.cancel();
+    _catalogRetry = null;
     _takeCatalog(entries);
     _catalogIconDir = icons;
     _notify();

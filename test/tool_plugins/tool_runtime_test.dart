@@ -16,6 +16,7 @@ const _asset = 'rtk-aarch64-apple-darwin.tar.gz';
 /// `--version`, which is answered with [version] (null: it does not run).
 class _Runner implements CommandRunner {
   String? version = '1.4.0';
+  void Function()? onVersion;
 
   @override
   Future<CommandResult> run(
@@ -25,6 +26,7 @@ class _Runner implements CommandRunner {
     Map<String, String>? environment,
   }) async {
     if (arguments.length == 1 && arguments.single == '--version') {
+      onVersion?.call();
       return switch (version) {
         final version? => CommandResult(0, stdout: 'rtk $version\n'),
         null => const CommandResult(126),
@@ -228,6 +230,56 @@ void main() {
       ),
       containsPair('version', '1.4.0'),
     );
+  });
+
+  test(
+    'turning the tool off during validation leaves the old release intact',
+    () async {
+      final tool = runtime();
+      await tool.follow();
+      now = now.add(const Duration(days: 2));
+      await release('two');
+      runner.version = '1.5.0';
+      runner.onVersion = tool.cancel;
+      await tool.follow();
+      expect(tool.version, '1.4.0');
+      expect(tool.downloading, isFalse);
+      expect(await File(p.join(tool.folder!, 'rtk')).readAsString(), 'one');
+      runner.onVersion = null;
+      await tool.follow();
+      expect(tool.version, '1.5.0');
+    },
+  );
+
+  test(
+    'switching release sources does not reuse a cached binary or its timestamp',
+    () async {
+      await runtime().follow();
+      final record = File(p.join(temp.path, 'rtk', 'installed.json'));
+      final saved = jsonDecode(await record.readAsString()) as Map;
+      saved['base'] = 'https://github.com/old/old/releases/latest/download';
+      await record.writeAsString(jsonEncode(saved));
+      requests.clear();
+      final tool = runtime();
+      expect(tool.folder, isNull);
+      await tool.follow();
+      expect(requests, ['checksums.txt', _asset]);
+      expect(tool.version, '1.4.0');
+    },
+  );
+
+  test('an invalid local record is not a working tool', () async {
+    final rtk = runtime();
+    await rtk.follow();
+    final record = File(p.join(temp.path, 'rtk', 'installed.json'));
+    await record.writeAsString(
+      jsonEncode({'version': 17, 'checked': 1000000000000000}),
+    );
+    final again = runtime();
+    expect(again.folder, isNull);
+    expect(again.version, isNull);
+    await again.follow();
+    expect(again.version, '1.4.0');
   });
 
   test('a platform upstream has no release for: said, nothing asked', () async {

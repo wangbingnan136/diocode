@@ -111,7 +111,8 @@ class ProcessTransport implements ClaudeCodeTransport {
       throw ClaudeFolderGone(launch.cwd);
     }
     // What features add to a session here (ClaudeLaunchAdditions), if any.
-    final added = ClaudeLaunchAdditions.settings(launch.settings);
+    final additions = ClaudeLaunchAdditions.snapshot();
+    final added = additions.settings(launch.settings);
     // A key goes in a file only the user reads, not the command line.
     final settingsFile = launch.hasSecrets || added != null
         ? await ClaudeSettingsFile.write(added ?? launch.settings)
@@ -124,7 +125,7 @@ class ProcessTransport implements ClaudeCodeTransport {
       ...cli.environment,
     });
     final told = toldOfBash(
-      ClaudeLaunchAdditions.told(launch),
+      additions.told(launch),
       baoBash: BaoBash.givesBaoBash(bash),
     );
     // The prompt in a file too: a bot's, with its memory and its group
@@ -156,7 +157,7 @@ class ProcessTransport implements ClaudeCodeTransport {
           ...proxy,
           ...certificates,
           ...bash,
-          ...ClaudeLaunchAdditions.environment(
+          ...additions.environment(
             cli.environment,
             windows: Platform.isWindows,
           ),

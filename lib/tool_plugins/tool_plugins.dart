@@ -63,6 +63,7 @@ FeaturePlugin toolFeature(
       );
       return () {
         timer.cancel();
+        runtime.cancel();
         ClaudeLaunchAdditions.unregister(entry.id);
       };
     },
@@ -100,7 +101,8 @@ class ToolPlugins {
           FeaturePlugins.all.any((plugin) => plugin.id == entry.id)) {
         continue;
       }
-      listed.add(entry.id);
+      // Only the first valid definition owns the tool and its timer.
+      if (!listed.add(entry.id)) continue;
       // The icon too: its file is there only once it was downloaded.
       final icon = manager.catalogIconOf(entry);
       final seen = '${jsonEncode(entry.toJson())}${icon != null}';

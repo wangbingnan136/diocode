@@ -430,15 +430,23 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
     return null;
   }
 
+  void _selectTab(_PluginTab tab) {
+    _tab = tab;
+    // Discover has no extensions filter, regardless of how we got there.
+    if (tab == _PluginTab.discover && _kind == _PluginKind.extension) {
+      _kind = null;
+    }
+  }
+
   void _applySelectedPluginId(String id) {
     final manager = _attachedManager;
     if (manager == null) return;
     _userDismissed = false;
     if (_resolvePluginSelection(manager, id) case final resolved?) {
       _selection = resolved;
-      _tab = resolved is _CatalogSelection
-          ? _PluginTab.discover
-          : _PluginTab.mine;
+      _selectTab(
+        resolved is _CatalogSelection ? _PluginTab.discover : _PluginTab.mine,
+      );
       _pendingPluginId = null;
     } else if (!manager.initialized) {
       _pendingPluginId = id;
@@ -942,14 +950,8 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
                     ),
                   ],
                   selected: _tab.name,
-                  onSelect: (id) => setState(() {
-                    _tab = _PluginTab.values.byName(id);
-                    // Discover has no extensions to narrow to.
-                    if (_tab == _PluginTab.discover &&
-                        _kind == _PluginKind.extension) {
-                      _kind = null;
-                    }
-                  }),
+                  onSelect: (id) =>
+                      setState(() => _selectTab(_PluginTab.values.byName(id))),
                 ),
                 const SizedBox(height: 8),
                 PluginKindPills(
@@ -1057,8 +1059,9 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
                             IdeButton(
                               label: l10n.pluginsGoDiscover,
                               secondary: true,
-                              onPressed: () =>
-                                  setState(() => _tab = _PluginTab.discover),
+                              onPressed: () => setState(
+                                () => _selectTab(_PluginTab.discover),
+                              ),
                             ),
                           ],
                         ],

@@ -122,8 +122,14 @@ class ToolSpec {
         uri.userInfo.isNotEmpty) {
       return null;
     }
+    // pathSegments decodes escapes. Only join plain names, so decoding
+    // cannot introduce a separator, a query, or a second traversal.
     final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-    if (segments.length < 3 || segments[2] != 'releases') return null;
+    if (segments.length < 3 ||
+        segments[2] != 'releases' ||
+        !segments.every(_name.hasMatch)) {
+      return null;
+    }
     return 'https://github.com/${segments.join('/')}';
   }
 

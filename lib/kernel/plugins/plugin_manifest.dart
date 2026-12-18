@@ -1178,9 +1178,12 @@ class CatalogEntry {
     if (id == null ||
         localizedLabel.isEmpty ||
         type == null ||
+        // Tool ids become directory names in the user's data folder.
+        (type == CatalogEntryType.tool &&
+            !KernelPluginManifest.idPattern.hasMatch(id)) ||
         (source == null && type == CatalogEntryType.kernel)) {
       throw const FormatException(
-        'Catalog entry must include id, label, a known type, and (a kernel) '
+        'Catalog entry must include a valid id, label, a known type, and (a kernel) '
         'source.',
       );
     }

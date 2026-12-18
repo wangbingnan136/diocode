@@ -52,6 +52,9 @@ void main() {
       'https://github.com.example.com/rtk-ai/rtk/releases/latest/download',
       'https://user@github.com/rtk-ai/rtk/releases/latest/download',
       'https://github.com:8443/rtk-ai/rtk/releases/latest/download',
+      'https://github.com/org%2Frepo/tool/releases/latest/download',
+      'https://github.com/org/tool/releases/latest%3Fquery/download',
+      'https://github.com/org/tool/releases/%2E%2E%2Fraw/main',
       'https://github.com/rtk-ai/rtk/raw/main',
       // Not what it seems: off the releases once its `..` are resolved.
       'https://github.com/rtk-ai/rtk/releases/../../../other/x/raw/main',
