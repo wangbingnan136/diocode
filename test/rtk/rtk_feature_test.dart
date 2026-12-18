@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:baocode/feature_plugins.dart';
+import 'package:baocode/kernel/claude_code/claude_code_transport.dart';
 import 'package:baocode/kernel/claude_code/claude_launch_additions.dart';
 import 'package:baocode/rtk/rtk_feature.dart';
 import 'package:baocode/rtk/rtk_runtime.dart';
@@ -26,11 +27,13 @@ class _Rtk extends RtkRuntime {
 }
 
 void main() {
+  const launch = ClaudeLaunch(cwd: '/w', instructions: 'Be brief.');
+
   setUp(() => FeaturePlugins.restore(const [], (_) {}));
   tearDown(() => FeaturePlugins.unregister(rtkFeatureId));
 
-  test('on: local sessions get the hook, and the RTK kept first on their '
-      'PATH; off: neither', () {
+  test('on: local sessions get the hook, the RTK kept first on their PATH, '
+      'and its note for the agent; off: none of them', () {
     final rtk = _Rtk()..folder = '/kept/bin';
     FeaturePlugins.register(rtkFeature(rtk));
 
@@ -51,9 +54,16 @@ void main() {
       }, windows: false),
       {'PATH': '/kept/bin:/usr/bin'},
     );
+    // And the agent is told its commands' output is condensed, and how to
+    // have one as it is.
+    final told = ClaudeLaunchAdditions.told(launch).instructions!;
+    expect(told, startsWith('Be brief.\n\n# Command output\n'));
+    expect(told, contains('condensed'));
+    expect(told, contains('`rtk bypass <cmd>`'));
 
     FeaturePlugins.setOn(rtkFeatureId, false);
 
+    expect(ClaudeLaunchAdditions.told(launch), same(launch));
     expect(ClaudeLaunchAdditions.settings(const {}), isNull);
     expect(
       ClaudeLaunchAdditions.environment(const {
@@ -67,6 +77,8 @@ void main() {
     final rtk = _Rtk();
     FeaturePlugins.register(rtkFeature(rtk));
 
+    // Nor a word of output being condensed, which it is not.
+    expect(ClaudeLaunchAdditions.told(launch), same(launch));
     expect(ClaudeLaunchAdditions.settings(const {}), isNull);
     expect(
       ClaudeLaunchAdditions.environment(const {

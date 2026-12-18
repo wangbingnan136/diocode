@@ -123,7 +123,10 @@ class ProcessTransport implements ClaudeCodeTransport {
       ...Platform.environment,
       ...cli.environment,
     });
-    final told = toldOfBash(launch, baoBash: BaoBash.givesBaoBash(bash));
+    final told = toldOfBash(
+      ClaudeLaunchAdditions.told(launch),
+      baoBash: BaoBash.givesBaoBash(bash),
+    );
     // The prompt in a file too: a bot's, with its memory and its group
     // chats, can be longer than a command line Windows starts.
     final promptFile = told.systemPrompt.isEmpty

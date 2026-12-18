@@ -1,10 +1,16 @@
 import 'package:flutter/foundation.dart';
 
+import 'claude_code_transport.dart' show ClaudeLaunch;
+
 /// What a feature adds to each Claude Code session started on this machine
 /// (not to one on another machine, which has none of its files).
 @immutable
 class ClaudeLaunchAddition {
-  const ClaudeLaunchAddition({this.path, this.hooks = const {}});
+  const ClaudeLaunchAddition({
+    this.path,
+    this.hooks = const {},
+    this.instructions,
+  });
 
   /// A folder put first on the session's `PATH`: what is in it is found
   /// before the user's own of that name.
@@ -13,6 +19,9 @@ class ClaudeLaunchAddition {
   /// Hooks as Claude Code's settings have them (each event's matchers), run
   /// beside the user's own.
   final Map<String, List<Map<String, Object?>>> hooks;
+
+  /// What the agent is told, after the session's own instructions.
+  final String? instructions;
 }
 
 /// The [ClaudeLaunchAddition]s of what registered one, each asked for as a
@@ -48,6 +57,20 @@ abstract final class ClaudeLaunchAdditions {
       addition.hooks.forEach(add);
     }
     return {...settings, 'hooks': hooks};
+  }
+
+  /// [launch] with what the features tell the agent after its own
+  /// instructions; [launch] itself when they have nothing to tell, or its
+  /// prompt is all its own.
+  static ClaudeLaunch told(ClaudeLaunch launch) {
+    final notes = [for (final addition in _all) ?addition.instructions];
+    if (notes.isEmpty || launch.ownPrompt) return launch;
+    return launch.copyWith(
+      instructions: [
+        if (launch.instructions case final own? when own.isNotEmpty) own,
+        ...notes,
+      ].join('\n\n'),
+    );
   }
 
   /// The `PATH` of a session started with [environment], the folders first;

@@ -1,3 +1,4 @@
+import 'package:baocode/kernel/claude_code/claude_code_transport.dart';
 import 'package:baocode/kernel/claude_code/claude_launch_additions.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -93,5 +94,49 @@ void main() {
     });
     // No hooks: the settings are left as they are.
     expect(ClaudeLaunchAdditions.settings(const {}), isNull);
+  });
+
+  test('what features tell the agent comes after the launch\'s own '
+      'instructions, and not in a prompt that is all its own', () {
+    const launch = ClaudeLaunch(cwd: '/w', instructions: 'Be brief.');
+    const bare = ClaudeLaunch(cwd: '/w');
+    expect(ClaudeLaunchAdditions.told(launch), same(launch));
+
+    // A folder alone tells nothing.
+    ClaudeLaunchAdditions.register(
+      'a',
+      () => const ClaudeLaunchAddition(path: '/kept/a'),
+    );
+    expect(ClaudeLaunchAdditions.told(launch), same(launch));
+
+    ClaudeLaunchAdditions.register(
+      'a',
+      () => const ClaudeLaunchAddition(instructions: 'Output is short.'),
+    );
+    ClaudeLaunchAdditions.register(
+      'b',
+      () => const ClaudeLaunchAddition(instructions: 'B is here.'),
+    );
+    expect(
+      ClaudeLaunchAdditions.told(launch).instructions,
+      'Be brief.\n\nOutput is short.\n\nB is here.',
+    );
+    expect(
+      ClaudeLaunchAdditions.told(bare).instructions,
+      'Output is short.\n\nB is here.',
+    );
+    // It reaches the CLI as the rest of what it is told does.
+    final arguments = ClaudeLaunchAdditions.told(launch).arguments;
+    expect(
+      arguments[arguments.indexOf('--append-system-prompt') + 1],
+      endsWith('Be brief.\n\nOutput is short.\n\nB is here.'),
+    );
+
+    const own = ClaudeLaunch(
+      cwd: '/w',
+      instructions: 'Title it.',
+      ownPrompt: true,
+    );
+    expect(ClaudeLaunchAdditions.told(own), same(own));
   });
 }
