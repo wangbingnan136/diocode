@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -77,6 +78,29 @@ class _FakeAssets implements PluginRuntimeAssets {
   Future<void> extractBundledPlugin(String id, String destDir) async {
     if (onExtract != null) return onExtract!(id, destDir);
     throw UnimplementedError();
+  }
+}
+
+class _DelayedCatalog extends _FakeAssets {
+  final reading = Completer<void>();
+  final resume = Completer<void>();
+  var downloads = 0;
+
+  @override
+  Future<List<CatalogEntry>> loadCatalog() async {
+    reading.complete();
+    await resume.future;
+    return CatalogEntry.parseList([
+      {'id': 'old', 'label': 'Old', 'source': 'github:o/r/old'},
+    ]);
+  }
+
+  @override
+  Future<List<CatalogEntry>?> refreshCatalog() async {
+    if (++downloads > 1) return null;
+    return CatalogEntry.parseList([
+      {'id': 'fresh', 'label': 'Fresh', 'source': 'github:o/r/fresh'},
+    ]);
   }
 }
 
@@ -1129,6 +1153,34 @@ void main() {
       expect(manager.cliProbes['demo']?.available, isFalse);
     });
 
+    test('early refresh shares the startup download and cannot be overwritten by stale cache', () async {
+      final saved = List.of(KernelRegistry.all);
+      addTearDown(() => KernelRegistry.use(saved));
+      final temp = Directory.systemTemp.createTempSync('kpm-early-test-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final assets = _DelayedCatalog();
+      final bun = _FakeBun();
+      addTearDown(bun.dispose);
+      final manager = IoKernelPluginManager(
+        secrets: MemorySecretStore(),
+        bun: bun,
+        kernelsDir: p.join(temp.path, 'kernels'),
+        logsDir: p.join(temp.path, 'logs'),
+        runtimeAssets: assets,
+        environment: () async => const {},
+      );
+      addTearDown(manager.dispose);
+      final init = manager.initialize();
+      await assets.reading.future;
+      final refresh = manager.refreshCatalog();
+      await Future<void>.delayed(Duration.zero);
+      assets.resume.complete();
+      await init;
+      expect(await refresh, isTrue);
+      expect(manager.catalog.map((entry) => entry.id), ['fresh']);
+      expect(assets.downloads, 1);
+    });
+
     test('downloads catalog.json and its icons from the plugins repository, '
         'keeping the last copy when offline', () async {
       final saved = List.of(KernelRegistry.all);
@@ -1141,11 +1193,19 @@ void main() {
       addTearDown(() => temp.deleteSync(recursive: true));
       final kernelsDir = p.join(temp.path, 'kernels');
       var interrupt = false;
+      var duplicate = false;
+      var oversizedIcon = false;
       final requested = <String>[];
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       server.listen((req) async {
         requested.add(req.uri.path);
+        if (oversizedIcon && req.uri.path == '/demo/icon-dark.svg') {
+          req.response.add(List.filled(maxPluginIconBytes, 32));
+          req.response.add([32]);
+          await req.response.close();
+          return;
+        }
         if (interrupt && req.uri.path.startsWith('/demo/')) {
           // Lose the staged directory after the manifest has been written.
           for (final dir in Directory(
@@ -1161,6 +1221,8 @@ void main() {
         }
         final body = switch (req.uri.path) {
           '/catalog.json' => jsonEncode([
+            if (duplicate)
+              {'id': 'demo', 'label': 'Other', 'source': 'github:o/r/demo'},
             {
               'id': 'demo',
               'label': 'Demo',
@@ -1233,6 +1295,19 @@ void main() {
         p.basename((dark.bytesLoader as SvgFileLoader).file.path),
         'demo-dark.svg',
       );
+
+      duplicate = true;
+      expect(await manager.refreshCatalog(), isFalse);
+      expect((await assets.loadCatalog()).map((e) => e.label), [
+        'Demo',
+        'Evil',
+      ]);
+      duplicate = false;
+      oversizedIcon = true;
+      expect(await manager.refreshCatalog(), isTrue);
+      expect(File(p.join(iconDir, 'demo-dark.svg')).existsSync(), isFalse);
+      expect(File(p.join(iconDir, 'demo.svg')).existsSync(), isTrue);
+      oversizedIcon = false;
 
       // A failed final rename must also preserve the copy on disk.
       interrupt = true;
