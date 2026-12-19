@@ -53,11 +53,7 @@ function asRecord(value: unknown): Record<string, unknown> {
  */
 export class AcpClient {
   private readonly proc: ReturnType<typeof Bun.spawn>;
-  private readonly stdin: {
-    write(data: string | Uint8Array): number | Promise<number>;
-    flush?(): void | Promise<void>;
-    end?(): void | Promise<void>;
-  };
+  private readonly stdin: Bun.FileSink;
   private readonly pending = new Map<number, PendingRequest>();
   private readonly stderrLines: string[] = [];
   private readonly maxStderrLines: number;

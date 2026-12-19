@@ -1462,6 +1462,12 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
       opts,
     );
 
+    // Notifications can repopulate both fields while session/prompt is pending.
+    function resetTurnUsage(): void {
+      turnCostDeltaUsd = 0;
+      turnUpdateUsage = null;
+    }
+
     // Push initial default options/commands/health
     const initialPatch: KernelStatePatch = {
       health: { status: "idle" },
@@ -1987,7 +1993,7 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
         case "session/request_permission": {
           const rawOptions = Array.isArray(params.options) ? params.options : [];
           const options: AcpPermissionOption[] = rawOptions
-            .map((entry) => {
+            .map((entry): AcpPermissionOption | null => {
               if (!entry || typeof entry !== "object") return null;
               const rec = entry as Record<string, unknown>;
               const optionId = asString(rec.optionId ?? rec.id);
@@ -2278,8 +2284,7 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
             startPromise = null;
             lastMcpServers = null;
             lastSessionCostUsd = null;
-            turnCostDeltaUsd = 0;
-            turnUpdateUsage = null;
+            resetTurnUsage();
             void closeResolvedMcp();
           }
           cancelAllApprovals();
@@ -2514,8 +2519,7 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
       startPromise = null;
       lastMcpServers = null;
       lastSessionCostUsd = null;
-      turnCostDeltaUsd = 0;
-      turnUpdateUsage = null;
+      resetTurnUsage();
       serverModel = null;
       serverMode = null;
       cancelAllApprovals();
@@ -2549,8 +2553,7 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
 
         activeTurnId = turn.id;
         cancelled = false;
-        turnCostDeltaUsd = 0;
-        turnUpdateUsage = null;
+        resetTurnUsage();
         const startedAt = Date.now();
 
         emit.turnStarted(turn.id);
@@ -2681,8 +2684,7 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
         } finally {
           if (activeTurnId === turn.id) {
             activeTurnId = null;
-            turnCostDeltaUsd = 0;
-            turnUpdateUsage = null;
+            resetTurnUsage();
           }
         }
       },

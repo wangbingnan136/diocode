@@ -306,6 +306,9 @@ async function onMessage(msg: any) {
       const perm = await request("session/request_permission", {
         toolCall: { toolCallId: "tc-edit", title: "Edit note.txt", kind: "edit", rawInput: { path: "note.txt" } },
         options: [
+          null,
+          { name: "Missing ID", kind: "allow_always" },
+          { id: "custom", label: "Custom" },
           { optionId: "allow", name: "Allow", kind: "allow_once" },
           { optionId: "always", name: "Always", kind: "allow_always" },
           { optionId: "deny", name: "Deny", kind: "reject_once" },
@@ -1563,6 +1566,10 @@ describe("@baocode/kernel-acp", () => {
                   _meta: { usage: { input_tokens: 12, output_tokens: 8, model: "default" } },
                 },
               });
+            } else if (turn === 5) {
+              // A final rate alone must not replace counts received during the prompt.
+              upd({ sessionUpdate: "usage_update", usage: { outputTokens: 7, tokensPerSecond: 3 } });
+              send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn", usage: { tokens_per_second: 5 } } });
             } else {
               // Context snapshots (size + totalTokens, with or without used, no breakdown) and no result.usage -> usage omitted (not summed).
               upd({ sessionUpdate: "usage_update", size: 100000, totalTokens: 700 });
@@ -1599,6 +1606,8 @@ describe("@baocode/kernel-acp", () => {
     await session.send({ id: "t2", text: "2" }, emit);
     await session.send({ id: "t3", text: "3" }, emit);
     await session.send({ id: "t4", text: "4" }, emit);
+    await session.send({ id: "t5", text: "5" }, emit);
+    await session.send({ id: "t6", text: "6" }, emit);
     await session.dispose!();
 
     const ended = events.filter(
@@ -1630,6 +1639,8 @@ describe("@baocode/kernel-acp", () => {
 
     expect(ended[3].usage).toBeUndefined();
     expect("usage" in ended[3]).toBe(false);
+    expect(ended[4].usage).toEqual({ outputTokens: 7, tokensPerSecond: 5 });
+    expect("usage" in ended[5]).toBe(false);
 
     const statsCosts = events
       .filter((e): e is Extract<KernelEvent, { type: "stats" }> => e.type === "stats")
