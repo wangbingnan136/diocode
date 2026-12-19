@@ -285,6 +285,11 @@ void main() {
     await tester.pump();
     expect(workspace.hostLabel('dev@localhost:2222'), 'Ubuntu');
     expect(inSidebar(find.text('Ubuntu')), findsOneWidget);
+    // The menu lists it by that name too, not its address.
+    await tester.tap(inSidebar(find.text('Ubuntu')));
+    await tester.pump();
+    expect(find.text('Ubuntu'), findsNWidgets(2));
+    expect(find.text('dev@localhost:2222'), findsNothing);
 
     workspace.setIcon(
       workspace.hostIconProject('dev@localhost:2222'),

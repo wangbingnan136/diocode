@@ -1989,7 +1989,7 @@ class _SidebarState extends State<Sidebar>
       ),
       for (final host in _workspace.sshHosts)
         SidebarMenuItem(
-          RemoteLocation.hostName(host),
+          _workspace.hostLabel(host),
           leading: _HostIcon(
             workspace: _workspace,
             host: host,
@@ -2014,7 +2014,7 @@ class _SidebarState extends State<Sidebar>
         const SidebarMenuItem.divider(),
         if (open != null)
           SidebarMenuItem(
-            l10n.sidebarOpenFolderOn(current),
+            l10n.sidebarOpenFolderOn(_workspace.hostLabel(current)),
             icon: Codicons.folderOpened,
             onSelected: () => open(current),
           ),
@@ -2074,7 +2074,7 @@ class _SidebarState extends State<Sidebar>
       builder: (context) {
         final l10n = context.l10n;
         return _ConfirmDialog(
-          title: l10n.sidebarRemoveHostTitle(RemoteLocation.hostName(host)),
+          title: l10n.sidebarRemoveHostTitle(_workspace.hostLabel(host)),
           message: l10n.sidebarRemoveHostMessage,
           action: l10n.sidebarRemove,
         );
@@ -2092,7 +2092,7 @@ class _SidebarState extends State<Sidebar>
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            context.l10n.sidebarNoProjectsOn(RemoteLocation.hostName(host)),
+            context.l10n.sidebarNoProjectsOn(_workspace.hostLabel(host)),
             textAlign: TextAlign.center,
             style: TextStyle(color: AppColors.textFaint, fontSize: 12),
           ),
@@ -2129,7 +2129,7 @@ class _SidebarState extends State<Sidebar>
                       Flexible(
                         child: Text(
                           context.l10n.sidebarOpenFolderOn(
-                            RemoteLocation.hostName(host),
+                            _workspace.hostLabel(host),
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
