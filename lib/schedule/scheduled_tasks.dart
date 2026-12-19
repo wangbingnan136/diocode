@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
 import '../workspace/preference_store.dart';
+import 'schedule_lock_stub.dart' if (dart.library.io) 'schedule_lock_io.dart';
 
 /// How often a [ScheduledTask] runs.
 enum TaskRepeat {
@@ -196,6 +198,8 @@ class ScheduledTasks extends ChangeNotifier {
   static const fileName = 'scheduled-tasks.json';
 
   final PreferenceStore store;
+  late final String? _path = schedulePath(store);
+  int _revision = 0;
 
   /// Sends [task]'s prompt to its conversation: the id that conversation
   /// goes by now, or null when it cannot take it now (gone, waiting on the
@@ -209,20 +213,37 @@ class ScheduledTasks extends ChangeNotifier {
   Timer? _timer;
   final Set<String> _running = {};
 
+  // A stop invalidates pending reads and ticks, even across a quick restart.
+  int _generation = 0;
+
   Future<void> start() async {
+    final generation = ++_generation;
     await load();
+    if (generation != _generation) return;
     _timer ??= Timer.periodic(const Duration(seconds: 30), (_) => tick());
     unawaited(tick());
   }
 
   Future<void> load() async {
+    final generation = _generation;
+    final revision = _revision;
+    final tasks = await _read();
+    if (generation != _generation || revision != _revision) return;
+    _tasks = tasks;
+    notifyListeners();
+  }
+
+  Future<List<ScheduledTask>> _read() async {
     final json = await store.read();
-    _tasks = [
+    return [
       if (json['tasks'] case final List<Object?> tasks)
         for (final task in tasks) ?ScheduledTask.fromJson(task),
     ];
-    notifyListeners();
   }
+
+  Future<void> _write(List<ScheduledTask> tasks) => store.write({
+    'tasks': [for (final task in tasks) task.toJson()],
+  });
 
   ScheduledTask? byId(String id) =>
       _tasks.where((task) => task.id == id).firstOrNull;
@@ -234,7 +255,7 @@ class ScheduledTasks extends ChangeNotifier {
       for (final t in _tasks) t.id == task.id ? task : t,
       if (at < 0) task,
     ];
-    _changed();
+    _changed(task.id, task);
   }
 
   void remove(String id) {
@@ -242,7 +263,7 @@ class ScheduledTasks extends ChangeNotifier {
       for (final t in _tasks)
         if (t.id != id) t,
     ];
-    _changed();
+    _changed(id, null);
   }
 
   /// Pauses or resumes it: resumed, it counts from now.
@@ -254,19 +275,60 @@ class ScheduledTasks extends ChangeNotifier {
 
   /// Runs the tasks that are due.
   Future<void> tick() async {
+    final generation = _generation;
+    // Two windows can have the same stale snapshot. Recheck the due time
+    // under the same lock that protects delivery and its persisted result.
+    if (_path case final path?) {
+      try {
+        final revision = _revision;
+        await withScheduleLock(path, () async {
+          if (generation != _generation || revision != _revision) return;
+          final stored = await _read();
+          if (generation != _generation || revision != _revision) return;
+          if (jsonEncode(_tasks) != jsonEncode(stored)) {
+            _tasks = stored;
+            notifyListeners();
+          }
+          await _tick(generation);
+        });
+      } on Object catch (error) {
+        debugPrint('Could not run scheduled tasks: $error');
+      }
+      return;
+    }
+    await _tick(generation);
+  }
+
+  Future<void> _tick(int generation) async {
     final now = _clock();
     for (final task in _tasks) {
+      if (generation != _generation) return;
       // A previous delivery may have yielded to an edit, pause, or another
       // tick. Only run the exact revision whose due time we are checking.
       if (!identical(byId(task.id), task)) continue;
       if (task.next case final next? when !now.isBefore(next)) {
-        await run(task.id);
+        await _deliver(task.id);
       }
     }
   }
 
   /// Runs it now, due or not; false when it could not be delivered.
   Future<bool> run(String id) async {
+    if (_path case final path?) {
+      final generation = _generation;
+      final revision = _revision;
+      return withScheduleLock(path, () async {
+        final stored = await _read();
+        if (generation != _generation || revision != _revision) return false;
+        _tasks = stored;
+        notifyListeners();
+        return _deliver(id);
+      });
+    }
+    return _deliver(id);
+  }
+
+  Future<bool> _deliver(String id) async {
     final task = byId(id);
     if (task == null || !_running.add(id)) return false;
     try {
@@ -274,7 +336,11 @@ class ScheduledTasks extends ChangeNotifier {
       if (session == null) return false;
       // An edit can change the destination while a delivery is in flight.
       if (identical(byId(id), task)) {
-        save(task.copyWith(session: session, lastRun: _clock()));
+        final updated = task.copyWith(session: session, lastRun: _clock());
+        _tasks = [for (final t in _tasks) identical(t, task) ? updated : t];
+        _revision++;
+        notifyListeners();
+        await _write(_tasks);
       }
       return true;
     } on Object catch (error) {
@@ -286,25 +352,49 @@ class ScheduledTasks extends ChangeNotifier {
     }
   }
 
-  void _changed() {
-    notifyListeners();
+  void _changed(String id, ScheduledTask? task) {
+    _revision++;
+    // Apply just this edit to disk, so a stale window cannot undo another
+    // window's delivery or remove unrelated tasks.
+    final path = _path;
+    final write = path == null
+        ? _write(_tasks)
+        : withScheduleLock(path, () async {
+            final stored = await _read();
+            final index = stored.indexWhere((t) => t.id == id);
+            if (task == null) {
+              if (index >= 0) stored.removeAt(index);
+            } else if (index < 0) {
+              stored.add(task);
+            } else {
+              final last = stored[index].lastRun;
+              stored[index] =
+                  last != null &&
+                      (task.lastRun == null || last.isAfter(task.lastRun!))
+                  ? task.copyWith(lastRun: last)
+                  : task;
+            }
+            await _write(stored);
+          });
     unawaited(
-      store.write({
-        'tasks': [for (final task in _tasks) task.toJson()],
+      write.catchError((Object error) {
+        debugPrint('Could not save scheduled tasks: $error');
       }),
     );
+    notifyListeners();
   }
 
   /// Stops running them (the feature is turned off); [start] runs them
   /// again. One that is running goes on to its end.
   void stop() {
+    _generation++;
     _timer?.cancel();
     _timer = null;
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    stop();
     super.dispose();
   }
 }

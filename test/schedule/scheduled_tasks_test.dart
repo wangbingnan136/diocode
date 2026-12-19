@@ -116,6 +116,48 @@ void main() {
       reply = 's2';
     });
 
+    test('stopping during startup prevents delivery until restarted', () async {
+      final store = MemoryPreferenceStore({
+        'tasks': [_task().toJson()],
+      });
+      final tasks = make(store);
+      addTearDown(tasks.dispose);
+      final starting = tasks.start();
+      tasks.stop();
+      await starting;
+      expect(delivered, isEmpty);
+      await tasks.start();
+      expect(delivered, ['t']);
+    });
+
+    test(
+      'stopping while delivering does not start the next due task',
+      () async {
+        final first = Completer<String?>();
+        final tasks =
+            ScheduledTasks(
+                store: MemoryPreferenceStore(),
+                clock: () => now,
+                deliver: (task) {
+                  delivered.add(task.id);
+                  return first.future;
+                },
+              )
+              ..save(_task())
+              ..save(
+                ScheduledTask.fromJson({..._task().toJson(), 'id': 'second'})!,
+              );
+        addTearDown(tasks.dispose);
+        final tick = tasks.tick();
+        tasks.stop();
+        first.complete('s2');
+        await tick;
+        expect(delivered, ['t']);
+        expect(tasks.byId('t')!.lastRun, now);
+        expect(tasks.byId('second')!.lastRun, isNull);
+      },
+    );
+
     test('runs a due task once, keeping when and where', () async {
       final store = MemoryPreferenceStore();
       final tasks = make(store)..save(_task());
