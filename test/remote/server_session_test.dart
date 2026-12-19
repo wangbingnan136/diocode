@@ -79,6 +79,27 @@ void main() {
   String blocked(String name) =>
       (File(p.join(dir.path, name))..writeAsStringSync('')).path;
 
+  /// Waits until daemon [processId] is gone, so a resume cannot attach to a
+  /// listener that is still shutting down.
+  Future<void> waitForExit(int processId) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (DateTime.now().isBefore(deadline)) {
+      if ((await Process.run('kill', ['-0', '$processId'])).exitCode != 0) {
+        return;
+      }
+      if (Platform.isLinux) {
+        final stat = File('/proc/$processId/stat');
+        if (stat.existsSync()) {
+          final text = stat.readAsStringSync();
+          final end = text.lastIndexOf(') ');
+          if (end >= 0 && text.substring(end + 2).startsWith('Z')) return;
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    fail('The daemon ($processId) did not exit');
+  }
+
   test(
     'no socket in its folder: the session is in /tmp, resumed there',
     () async {
@@ -264,8 +285,9 @@ void main() {
     final hello1 = await client.initialize().timeout(
       const Duration(seconds: 30),
     );
-    Process.killPid(hello1.pid, ProcessSignal.sigterm);
+    expect(Process.killPid(hello1.pid, ProcessSignal.sigterm), isTrue);
     await first.process.exitCode.timeout(const Duration(seconds: 10));
+    await waitForExit(hello1.pid);
 
     final resumed = await bridge(id, run: run, resume: true);
     expect(
@@ -298,7 +320,8 @@ void main() {
             !logFile.readAsStringSync().contains('connection lost'))) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
-    Process.killPid(hello2.pid, ProcessSignal.sigkill);
+    expect(Process.killPid(hello2.pid, ProcessSignal.sigkill), isTrue);
+    await waitForExit(hello2.pid);
     final resumed2 = await bridge(id2, run: run, resume: true);
     expect(
       await resumed2.channel.ended.timeout(const Duration(seconds: 10)),

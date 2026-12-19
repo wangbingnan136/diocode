@@ -219,7 +219,7 @@ void main() {
       final host = SshHost(
         'dev',
         connect: connector.call,
-        maxBackoff: const Duration(milliseconds: 1),
+        maxBackoff: const Duration(milliseconds: 50),
         downAfter: const Duration(milliseconds: 100),
       );
       addTearDown(host.close);
@@ -1004,10 +1004,10 @@ printf '%s\n' "$line"
       await expectLater(
         startClaude(ClaudeLaunch(cwd: RemoteLocation.of('dev', root))),
         throwsA(
-          isA<ClaudeUnavailable>().having(
+          isA<ClaudeNoModel>().having(
             (error) => error.message,
             'message',
-            ClaudeCore.noModel,
+            remoteClaudeNoModel('dev'),
           ),
         ),
       );

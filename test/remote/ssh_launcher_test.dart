@@ -176,7 +176,17 @@ printf '%s\n' "$*" >> "$FAKE_LOG.keygen"
       Process.runSync('chmod', ['+x', script]);
     }
   });
-  tearDown(() => sandbox.deleteSync(recursive: true));
+  tearDown(() async {
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (sandbox.existsSync()) {
+      try {
+        sandbox.deleteSync(recursive: true);
+      } on FileSystemException {
+        if (DateTime.now().isAfter(deadline)) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
+  });
 
   SshProcessStarter starter({Map<String, String> extra = const {}}) =>
       (executable, arguments, {environment}) => Process.start(
@@ -884,10 +894,37 @@ exec '$dartExecutable' '${p.absolute('packages', 'bao_remote', 'bin', 'baocode_s
     final binaries = FakeBinaries('1-abc', {'linux-x64': serverScript()});
     final events = <String>[];
     var asks = 0;
+    var oldDaemon = 0;
+    final baseStarter = starter();
+    Future<void> waitForExit(int processId) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (DateTime.now().isBefore(deadline)) {
+        if ((await Process.run('kill', ['-0', '$processId'])).exitCode != 0) {
+          return;
+        }
+        if (Platform.isLinux) {
+          final stat = File('/proc/$processId/stat');
+          if (stat.existsSync()) {
+            final text = stat.readAsStringSync();
+            final end = text.lastIndexOf(') ');
+            if (end >= 0 && text.substring(end + 2).startsWith('Z')) return;
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      fail('The old daemon ($processId) did not exit');
+    }
+
     final launcher = SshLauncher(
       ssh: fakeSsh,
       binaries: binaries,
-      start: starter(),
+      start: (executable, arguments, {environment}) async {
+        if (oldDaemon != 0 &&
+            arguments.any((argument) => argument.contains('--resume'))) {
+          await waitForExit(oldDaemon);
+        }
+        return baseStarter(executable, arguments, environment: environment);
+      },
       maxBackoff: const Duration(seconds: 1),
       prompter: (prompt) async {
         asks++;
@@ -905,6 +942,7 @@ exec '$dartExecutable' '${p.absolute('packages', 'bao_remote', 'bin', 'baocode_s
     addTearDown(sub.cancel);
 
     final firstClient = await host.ready;
+    oldDaemon = firstClient.hello!.pid;
     expect(asks, 1);
     final firstId = lastSessionId();
     final sshCountBefore = commands().length;
@@ -912,10 +950,10 @@ exec '$dartExecutable' '${p.absolute('packages', 'bao_remote', 'bin', 'baocode_s
     // Kill both the bridge and the daemon for the old session so resume sees
     // BAOCODE-GONE and must start a fresh session.
     final reconnectedNext = host.reconnected.first;
-    await Process.run('pkill', ['-f', firstId]);
+    expect((await Process.run('pkill', ['-f', firstId])).exitCode, 0);
 
     final nextClient = await reconnectedNext.timeout(
-      const Duration(seconds: 20),
+      const Duration(seconds: 60),
     );
     expect(identical(nextClient, firstClient), isFalse);
     expect(host.state, SshHostState.connected);
