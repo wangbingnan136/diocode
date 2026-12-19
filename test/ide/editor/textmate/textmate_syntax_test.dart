@@ -14,6 +14,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:bao_editor/monaco/flutter/document_snapshot.dart';
 import 'package:bao_editor/monaco/vs/editor/common/tokens/contiguous_tokens_store.dart';
 import 'package:bao_editor/monaco/vs/editor/common/tokens/line_tokens.dart';
+import 'package:bao_editor/monaco/vs/workbench/services/themes/common/color_theme_data.dart';
+import 'package:bao_editor/monaco/vs/workbench/services/themes/common/workbench_theme_service.dart'
+    show IThemeExtensionPoint;
+import 'package:bao_editor/textmate/textmate_manifest.dart'
+    show textMateAssetRoot;
 import 'package:bao_editor/textmate/textmate_syntax.dart';
 import 'package:bao_editor/textmate/textmate_worker.dart';
 import 'package:baocode/extensions/adapters/theme_extension_adapter.dart';
@@ -38,6 +43,18 @@ List<String> _lines(DocumentSnapshot snapshot) => [
   for (var i = 0; i < snapshot.lineCount; i++)
     snapshot.text.substring(snapshot.lineStarts[i], snapshot.contentEnds[i]),
 ];
+
+Future<WorkbenchThemeService> _fixtureTheme(String id, String path) async {
+  Future<String> read(String asset) async =>
+      File('$textMateAssetRoot/$asset').readAsStringSync();
+  final theme = ColorThemeData.fromExtensionTheme(
+    IThemeExtensionPoint(id: id, label: id, path: path, uiTheme: 'vs-dark'),
+    path,
+    extensionId: 'vscode.theme-defaults',
+  );
+  await theme.ensureLoaded(read);
+  return WorkbenchThemeService(initial: theme);
+}
 
 /// Waits until [document] has had no new tokens for a while.
 Future<void> _settle(TextMateDocument document) async {
@@ -108,24 +125,39 @@ void main() {
   // line loop (TokenizationSupportWithLineLimit around
   // TextMateTokenizationSupport) and what it sends back.
   test('the worker tokenizes every sample as VS Code', () async {
+    const themeId = 'Dark Modern';
     final fixture = loadTextMateFixture();
+    // Dark 2026 is the test palette but is no longer in the bundled manifest
+    // the token fixture covers. Check against Dark Modern, which it includes.
+    final themes = await _fixtureTheme(
+      themeId,
+      'themes/theme-defaults/themes/dark_modern.json',
+    );
+    final worker = TextMateSyntax(
+      themes: themes,
+      launch: () async => TextMateInProcessWorker.create(),
+    );
+    addTearDown(() {
+      worker.dispose();
+      themes.dispose();
+    });
     // vscode-textmate makes one grammar per scope name, for the first
     // language to ask (ini and properties share source.ini).
     for (final language in (fixture['grammarOrder']! as List).cast<String>()) {
-      await syntax.tokenizeFromStart(language, const ['']);
+      await worker.tokenizeFromStart(language, const ['']);
     }
     final samples = (fixture['samples']! as List).cast<Map<String, Object?>>();
     final mismatches = <String>[];
     var checked = 0;
     for (final sample in samples) {
       final cases = sample['cases']! as Map<String, Object?>;
-      var expected = cases[testColorTheme];
+      var expected = cases[themeId];
       if (expected is Map) expected = cases[expected['sameAs']];
       expected as List;
       final lines = File('$textMateFixtures/${sample['path']}')
           .readAsStringSync()
           .split(RegExp(r'\r\n|\r|\n'));
-      final actual = (await syntax.tokenizeFromStart(
+      final actual = (await worker.tokenizeFromStart(
         sample['language']! as String,
         lines,
       ))!;

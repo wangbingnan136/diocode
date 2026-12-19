@@ -180,13 +180,13 @@ void main() {
     expect(added, 1);
   });
 
-  testWidgets('Source Control lists each folder\'s repository, and shows '
-      'the one picked', (tester) async {
+  testWidgets('Source Control lists the picked repository\'s branch and '
+      'changes', (tester) async {
     final site = FakeGit(inRoot('site'))
       ..status = '## main\x00 M index.html\x00';
     final api = FakeGit(inRoot('api'))
       ..status = '## dev\x00 M main.go\x00?? new.go\x00';
-    await pumpWorkbench(
+    final workspace = await pumpWorkbench(
       tester,
       _files,
       roots: ['site', 'api'],
@@ -200,30 +200,47 @@ void main() {
 
     await chord(tester, LogicalKeyboardKey.keyG, control: true, shift: true);
     await tester.pumpAndSettle();
-    // Each under its header in the local changes (#76), with its branch
-    // (the status bar's the one shown) and its changes.
+    // The picked repository alone under its header in the local changes
+    // (#76), with its branch (the status bar's the one shown) and changes.
     expect(find.text('Repositories'), findsNothing);
-    for (final (root, branch) in [('site', 'main'), ('api', 'dev')]) {
-      expect(
-        find.descendant(
-          of: find.byKey(ValueKey('r:${inRoot(root)}')),
-          matching: find.textContaining(
-            RegExp('^$root\\s+$branch\$'),
-            findRichText: true,
-          ),
+    expect(find.byKey(ValueKey('r:${inRoot('site')}')), findsOneWidget);
+    expect(find.byKey(ValueKey('r:${inRoot('api')}')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey('r:${inRoot('site')}')),
+        matching: find.textContaining(
+          RegExp(r'^site\s+main$'),
+          findRichText: true,
         ),
-        findsOneWidget,
-      );
-    }
+      ),
+      findsOneWidget,
+    );
     expect(_statusBar('main'), findsOneWidget);
     expect(find.text('index.html'), findsWidgets);
-    expect(find.text('new.go'), findsOneWidget);
+    expect(find.text('new.go'), findsNothing);
 
-    // The one clicked is the one shown.
-    await tester.tap(find.byKey(ValueKey('r:${inRoot('api')}')).first);
+    // Picking another shows its header, branch and changes alone.
+    final apiGit = workspace.repositories
+        .firstWhere((repository) => repository.$1 == inRoot('api'))
+        .$2;
+    workspace.selectRepository(apiGit);
     await tester.pumpAndSettle();
+    expect(find.byKey(ValueKey('r:${inRoot('site')}')), findsNothing);
+    expect(find.byKey(ValueKey('r:${inRoot('api')}')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey('r:${inRoot('api')}')),
+        matching: find.textContaining(
+          RegExp(r'^api\s+dev$'),
+          findRichText: true,
+        ),
+      ),
+      findsOneWidget,
+    );
     expect(_statusBar('dev'), findsOneWidget);
     expect(_statusBar('main'), findsNothing);
+    expect(find.text('index.html'), findsNothing);
+    expect(find.text('new.go'), findsOneWidget);
   });
 
   testWidgets('Source Control picks the Git repository when earlier workspace '

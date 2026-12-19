@@ -93,10 +93,17 @@ void main() {
       '--',
       'lib/a.dart',
     ]);
-    expect(
-      git.callsTo('-c').single,
-      containsAllInOrder(['rebase', '-i', '--autosquash', '--autostash']),
-    );
+    expect(git.callsTo('rebase').single, [
+      '-c',
+      'sequence.editor=:',
+      '-c',
+      'core.editor=:',
+      'rebase',
+      '-i',
+      '--autosquash',
+      '--autostash',
+      'c1',
+    ]);
   });
 
   testWidgets("a change in a file's diff, from the button by it", (

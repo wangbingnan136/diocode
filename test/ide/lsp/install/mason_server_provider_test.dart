@@ -652,7 +652,7 @@ void main() {
     });
 
     test('jdtls uses PATH when JAVA_HOME is unset or empty', () async {
-      await File(p.join(toolsDir, 'java.exe')).create();
+      await File(p.join(toolsDir, 'java.EXE')).create();
       for (final home in [null, '']) {
         if (home == null) {
           environment.remove('JAVA_HOME');

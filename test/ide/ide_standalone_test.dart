@@ -496,7 +496,7 @@ void main() {
   });
 
   testWidgets('a chat tab\'s right click, as the sidebar\'s menu: rename in '
-      'place, Pin, Archive and Delete', (tester) async {
+      'place, Pin, Archive and Delete with Undo', (tester) async {
     final workspace = await _pumpApp(tester);
     final thread = workspace.current!;
     workspace.openInIde(thread);
@@ -538,12 +538,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(thread.archived, isTrue);
 
-    // Delete: confirmed, the agent goes.
+    // Delete: gone at once, with a moment to undo.
     await openMenu(thread);
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete').last);
-    await tester.pumpAndSettle();
+    expect(workspace.threads, isNot(contains(thread)));
+    expect(find.text('Deleted “Renamed here”'), findsOneWidget);
+    expect(find.text('Undo'), findsOneWidget);
+
+    // Left be: deleted for good after the undo window.
+    await tester.pump(Workspace.deleteDelay);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Undo'), findsNothing);
     expect(workspace.threads, isNot(contains(thread)));
   });
 
