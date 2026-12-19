@@ -570,6 +570,7 @@
   "sidebarTimeWeeks": "{count}w",
   "sidebarMonthDay": "{month, select, 1{{day} thg 1} 2{{day} thg 2} 3{{day} thg 3} 4{{day} thg 4} 5{{day} thg 5} 6{{day} thg 6} 7{{day} thg 7} 8{{day} thg 8} 9{{day} thg 9} 10{{day} thg 10} 11{{day} thg 11} 12{{day} thg 12} other{{day}/{month}}}",
   "sidebarPinned": "Đã ghim",
+  "sidebarProjects": "Dự án",
   "sidebarToday": "Hôm nay",
   "sidebarYesterday": "Hôm qua",
   "sidebarPrevious7Days": "7 ngày trước",

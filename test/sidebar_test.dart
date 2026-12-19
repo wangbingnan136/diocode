@@ -1585,6 +1585,59 @@ void main() {
     expect(find.text('/tmp/b'), findsOneWidget);
   });
 
+  testWidgets('folding Pinned leaves a lone unpinned project visible', (
+    tester,
+  ) async {
+    final workspace = await pumpKept(
+      tester,
+      KeptCatalog([kept('a1', '/tmp/a', 1), kept('a2', '/tmp/a', 2)]),
+    );
+    expect(inSidebar(find.text('Projects')), findsNothing);
+    final first = keptThread(workspace, 'a1');
+    workspace.setPinned(first, true);
+    await tester.pump();
+    expect(inSidebar(find.textContaining('Chat a1')), findsOneWidget);
+    expect(inSidebar(find.text('Chat a2')), findsOneWidget);
+    await tester.tap(inSidebar(find.text('Pinned')));
+    await tester.pump();
+    expect(inSidebar(find.textContaining('Chat a1')), findsNothing);
+    expect(inSidebar(find.text('Chat a2')), findsOneWidget);
+    workspace.setPinned(first, false);
+    await tester.pump();
+    expect(inSidebar(find.text('Projects')), findsNothing);
+    expect(inSidebar(find.text('Chat a1')), findsOneWidget);
+  });
+
+  for (final mode in [
+    SidebarGrouping.time,
+    SidebarGrouping.status,
+    SidebarGrouping.custom,
+  ]) {
+    testWidgets('Collapse All still folds pinned chats in ${mode.name} mode', (
+      tester,
+    ) async {
+      final workspace = await pumpKept(
+        tester,
+        KeptCatalog([kept('a1', '/tmp/a', 1), kept('a2', '/tmp/a', 2)]),
+      );
+      workspace
+        ..setPinned(keptThread(workspace, 'a1'), true)
+        ..sidebarGrouping = mode.name;
+      await tester.pump();
+      expect(inSidebar(find.textContaining('Chat a1')), findsOneWidget);
+      final collapse = inSidebar(
+        find.byWidgetPredicate(
+          (w) => w is SidebarIconButton && w.icon == SvgIcons.collapseAll,
+        ),
+      );
+      expect(collapse, findsOneWidget);
+      await tester.tap(collapse);
+      await tester.pump();
+      expect(inSidebar(find.textContaining('Chat a1')), findsNothing);
+      expect(inSidebar(find.textContaining('Chat a2')), findsNothing);
+    });
+  }
+
   testWidgets('Collapse All folds every project, Expand All unfolds them '
       '(#300)', (tester) async {
     await pumpKept(
@@ -1787,6 +1840,18 @@ void main() {
     expect(top(tester, 'a'), lessThan(top(tester, 'b')));
     expect(top(tester, 'a'), lessThan(top(tester, 'c')));
     expect(pin, findsOneWidget);
+
+    // Under Pinned's heading; the rest under Projects', which folds them.
+    expect(top(tester, 'Pinned'), lessThan(top(tester, 'a')));
+    expect(top(tester, 'a'), lessThan(top(tester, 'Projects')));
+    expect(top(tester, 'Projects'), lessThan(top(tester, 'b')));
+    await tester.tap(inSidebar(find.text('Projects')));
+    await tester.pump();
+    expect(inSidebar(find.text('b')), findsNothing);
+    expect(inSidebar(find.text('a')), findsOneWidget);
+    await tester.tap(inSidebar(find.text('Projects')));
+    await tester.pump();
+    expect(inSidebar(find.text('b')), findsOneWidget);
 
     // Not above the pinned one, nor it below the others.
     await mouseDrag(

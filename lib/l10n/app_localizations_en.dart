@@ -1953,6 +1953,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sidebarPinned => 'Pinned';
 
   @override
+  String get sidebarProjects => 'Projects';
+
+  @override
   String get sidebarToday => 'Today';
 
   @override

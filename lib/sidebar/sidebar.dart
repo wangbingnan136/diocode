@@ -127,9 +127,15 @@ class _Group {
   final String? agentGroup;
 
   bool get pinned => id == _pinnedGroup;
+
+  /// A heading over projects (置顶's, 项目's): folded, those under it go.
+  bool get section => pinned || id == _projectsSection;
 }
 
 const _pinnedGroup = 'pinned';
+
+/// The heading over the projects not pinned, as Codex has it.
+const _projectsSection = 'projects';
 
 /// The inbox's first group: what needs the user, at work, or pinned.
 const _priorityGroup = 'priority';
@@ -610,7 +616,7 @@ class _SidebarState extends State<Sidebar>
 
   /// The agents listed, top to bottom (see [_buildList]).
   List<AgentThread> _visibleThreads() => [
-    for (final group in _groups())
+    for (final group in _unfolded(_groups()))
       for (final thread in _rows(group).threads) ...[
         thread,
         ..._asidesListed(thread),
@@ -632,6 +638,19 @@ class _SidebarState extends State<Sidebar>
 
   bool _collapsed(_Group group) =>
       _collapsible(group) && _workspace.isCollapsed(group.id);
+
+  /// [groups] but the projects under a folded section.
+  Iterable<_Group> _unfolded(Iterable<_Group> groups) sync* {
+    var folded = false;
+    for (final group in groups) {
+      if (group.section) {
+        folded = _collapsed(group);
+      } else if (folded && group.project != null) {
+        continue;
+      }
+      yield group;
+    }
+  }
 
   /// What [thread] needs, its asides' too where they are folded under it:
   /// the most pressing (see [ThreadStatus]'s order).
@@ -1186,6 +1205,13 @@ class _SidebarState extends State<Sidebar>
     setState(_speedClear);
     if (group == null) return;
     if (_collapsed(group)) _workspace.toggleCollapsed(group.id);
+    // Its section too, else it is folded away once the search ends.
+    if (group.project case final project?) {
+      final section = _workspace.isPinnedProject(project)
+          ? _pinnedGroup
+          : _projectsSection;
+      if (_workspace.isCollapsed(section)) _workspace.toggleCollapsed(section);
+    }
     final first = _rows(group).threads.firstOrNull;
     if (first != null) setState(() => _listSelection.select(first));
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1284,8 +1310,17 @@ class _SidebarState extends State<Sidebar>
           for (final thread in rest) {
             (byProject[thread.project] ??= []).add(thread);
           }
+          final projects = _workspace.sidebarProjectsHere;
+          final firstRest = projects
+              .where((project) => !_workspace.isPinnedProject(project))
+              .firstOrNull;
           return [
-            for (final project in _workspace.sidebarProjectsHere)
+            for (final project in projects) ...[
+              // The pinned ones listed under 置顶's heading, the rest here
+              // (the only project plain, nothing to tell it from).
+              if (project == firstRest &&
+                  (_projectsShown || pinned.isNotEmpty || _pinZone))
+                _Group(_projectsSection, l10n.sidebarProjects, const []),
               _Group(
                 Workspace.projectGroup(project.path),
                 // Every host's together: a remote one's says where it is.
@@ -1300,6 +1335,7 @@ class _SidebarState extends State<Sidebar>
                 ),
                 project: project,
               ),
+            ],
           ];
         case SidebarGrouping.time:
           final todayList = <AgentThread>[];
@@ -1395,8 +1431,12 @@ class _SidebarState extends State<Sidebar>
     return [
       if (inbox)
         _Group(_priorityGroup, l10n.sidebarPriority, priority)
-      // While an agent is dragged, a place to pin it, if none is yet.
-      else if (pinned.isNotEmpty || _pinZone)
+      // While an agent is dragged, a place to pin it, if none is yet; over
+      // the pinned projects too.
+      else if (pinned.isNotEmpty ||
+          _pinZone ||
+          (_grouping == SidebarGrouping.project &&
+              _workspace.sidebarProjectsHere.any(_workspace.isPinnedProject)))
         _Group(_pinnedGroup, l10n.sidebarPinned, pinned),
       ...inbox ? byDay() : grouped(),
       // By folder, the one talked in last first.
@@ -1745,7 +1785,10 @@ class _SidebarState extends State<Sidebar>
   Widget? _buildCollapseAll() {
     final groups = [
       for (final group in _listGroups)
-        if (_collapsible(group)) group.id,
+        // Outside project view, Pinned is an ordinary group.
+        if (_collapsible(group) &&
+            (_grouping != SidebarGrouping.project || !group.section))
+          group.id,
     ];
     if (groups.length < 2) return null;
     final expand = groups.every(_workspace.isCollapsed);
@@ -2318,7 +2361,7 @@ class _SidebarState extends State<Sidebar>
         // made to put agents in; other empty groups go.
         if (group.threads.isNotEmpty ||
             group.project != null ||
-            group.pinned ||
+            group.section ||
             (group.agentGroup?.isNotEmpty ?? false))
           group,
     ];
@@ -2335,8 +2378,10 @@ class _SidebarState extends State<Sidebar>
     final maxSectionHeight = _maxProjectSectionHeight(_listProjects.length);
     final activeSections = <String>{};
     var hasRowsAbove = false;
-    for (final group in groups) {
-      final spacious = hasRowsAbove;
+    for (final group in _unfolded(groups)) {
+      // Keep the divider even when the last pinned project is folded.
+      final spacious =
+          hasRowsAbove || (group.id == _projectsSection && rows.isNotEmpty);
       rows.add(
         _ListRow(
           _ListRowKind.header,
@@ -2346,7 +2391,10 @@ class _SidebarState extends State<Sidebar>
           spacious: spacious,
         ),
       );
-      if (group.pinned && group.threads.isEmpty) {
+      // Empty but over pinned projects, it shows the place to pin only
+      // while an agent is dragged.
+      final pinZone = group.pinned && group.threads.isEmpty && _pinZone;
+      if (pinZone) {
         rows.add(
           _ListRow(_ListRowKind.pinZone, group, const ValueKey(#pinZone), 30),
         );
@@ -2401,10 +2449,7 @@ class _SidebarState extends State<Sidebar>
         );
       }
       hasRowsAbove =
-          groupRows.isNotEmpty ||
-          (group.pinned && group.threads.isEmpty) ||
-          shown.more > 0 ||
-          shown.less;
+          groupRows.isNotEmpty || pinZone || shown.more > 0 || shown.less;
     }
     _activeSectionIds
       ..clear()
@@ -2561,6 +2606,16 @@ class _SidebarState extends State<Sidebar>
       _ensureRows();
       final rows = _listRows;
       final projects = _listProjects;
+      // The header the dragged project's line goes over: a pinned one put
+      // last of the pinned, over 项目's, not under it.
+      final spotHeader = switch ((_projectSpot, _draggedProject)) {
+        (final at?, final dragged?) when at < projects.length =>
+          _workspace.isPinnedProject(dragged) &&
+                  !_workspace.isPinnedProject(projects[at])
+              ? _projectsSection
+              : Workspace.projectGroup(projects[at].path),
+        _ => null,
+      };
       _syncSelectionSlide(MediaQuery.disableAnimationsOf(context));
       if (rows.isEmpty && _speedQuery.isEmpty) {
         if (_workspace.sidebarHost case final host?) {
@@ -2659,9 +2714,7 @@ class _SidebarState extends State<Sidebar>
                               (row.thread != null &&
                                   identical(spot?.before, row.thread)) ||
                               (row.kind == _ListRowKind.header &&
-                                  row.group.project != null &&
-                                  _projectSpot ==
-                                      projects.indexOf(row.group.project!));
+                                  row.group.id == spotHeader);
                           final after =
                               (row.thread != null &&
                                   identical(spot?.after, row.thread)) ||
@@ -2804,6 +2857,20 @@ class _SidebarState extends State<Sidebar>
               ),
             ),
     );
+    // A line between the sections, in the gap over one with rows above.
+    if (group.section && topMargin > _headerTopCompact) {
+      return Stack(
+        children: [
+          header,
+          Positioned(
+            left: Sidebar.rowInset + Sidebar._rowLeadingPad,
+            right: Sidebar.rowInset,
+            top: topMargin / 2,
+            child: Container(height: 1, color: AppColors.border),
+          ),
+        ],
+      );
+    }
     // Projects are ordered by dragging their headers, where there are
     // several to order.
     if (project == null || projects.length < 2) return header;
@@ -4212,9 +4279,10 @@ class _GroupHeader extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        color: AppColors.textMuted,
-        fontSize: project != null ? 12.5 : 11.5,
-        fontWeight: FontWeight.w500,
+        // The sections (置顶, 项目) stand out over the projects under them.
+        color: group.section ? AppColors.textPrimary : AppColors.textMuted,
+        fontSize: group.section ? 14.5 : (project != null ? 12.5 : 11.5),
+        fontWeight: group.section ? FontWeight.w700 : FontWeight.w500,
       ),
     );
     if (project == null) return label;
