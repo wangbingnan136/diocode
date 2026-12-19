@@ -314,6 +314,11 @@ describe("createSessionEmitter", () => {
     expect(types.size).toBe(20);
     expect(events[1]).toEqual({ type: "activity", kind: "waiting", since: 1000 });
     expect(events[2]).toEqual({ type: "activity", kind: null });
+    expect(events.find((e) => e.type === "itemUpserted" && e.id === "t1")).toStrictEqual({
+      type: "itemUpserted",
+      id: "t1",
+      item: { t: "user", text: "hi", at: expect.any(Number) },
+    });
     expect(events.find((e) => e.type === "itemCompleted" && e.id === "a1")).toEqual({
       type: "itemCompleted",
       id: "a1",

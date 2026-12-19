@@ -1184,6 +1184,7 @@ void main() {
 
     test('claude-stream namespaces plugin control_request IDs against host collisions and drops late baocode-* replies', () async {
       late _MockChannel channel;
+      final firstRawMessage = Completer<void>();
       final rawMessages = <Map<String, Object?>>[];
       final process = PluginProcess(
         pluginId: 'agy-ctl',
@@ -1207,6 +1208,7 @@ void main() {
                         .cast<String, Object?>(),
                   );
                   ch.sendResult(id, {'ok': true});
+                  if (!firstRawMessage.isCompleted) firstRawMessage.complete();
                 case 'session/dispose':
                 case 'shutdown':
                   ch.sendResult(id, {'ok': true});
@@ -1255,7 +1257,7 @@ void main() {
         'uuid': 'u0',
         'message': {'role': 'user', 'content': 'hi'},
       });
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await firstRawMessage.future.timeout(const Duration(seconds: 5));
       rawMessages.clear();
 
       // Host emits control_request with request_id = 'baocode-1' (via host/mcpCall).
@@ -1356,6 +1358,7 @@ void main() {
 
     test('remote claude-stream omits loopback mcpServers and desktop _handoff.sessionFile', () async {
       Map<String, Object?>? createParams;
+      final firstRawMessage = Completer<void>();
       final rawMessages = <Map<String, Object?>>[];
       final process = PluginProcess(
         pluginId: 'agy-rem',
@@ -1379,6 +1382,7 @@ void main() {
                       .cast<String, Object?>(),
                 );
                 ch.sendResult(id, {'ok': true});
+                if (!firstRawMessage.isCompleted) firstRawMessage.complete();
               case 'session/dispose':
               case 'shutdown':
                 ch.sendResult(id, {'ok': true});
@@ -1431,7 +1435,7 @@ void main() {
         'uuid': 'u1',
         'message': {'role': 'user', 'content': 'hello remote'},
       });
-      await Future<void>.delayed(const Duration(milliseconds: 40));
+      await firstRawMessage.future.timeout(const Duration(seconds: 5));
 
       expect(createParams, isNotNull);
       expect(createParams!.containsKey('mcpServers'), isFalse);

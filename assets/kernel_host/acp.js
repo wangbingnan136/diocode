@@ -1467,6 +1467,10 @@ function createAcpKernel(opts) {
     let replayUserText = "";
     let activitySet = false;
     let currentEnv = buildMergedEnv(host, opts);
+    function resetTurnUsage() {
+      turnCostDeltaUsd = 0;
+      turnUpdateUsage = null;
+    }
     const initialPatch = {
       health: { status: "idle" }
     };
@@ -2098,8 +2102,7 @@ function createAcpKernel(opts) {
             startPromise = null;
             lastMcpServers = null;
             lastSessionCostUsd = null;
-            turnCostDeltaUsd = 0;
-            turnUpdateUsage = null;
+            resetTurnUsage();
             closeResolvedMcp();
           }
           cancelAllApprovals();
@@ -2283,8 +2286,7 @@ function createAcpKernel(opts) {
       startPromise = null;
       lastMcpServers = null;
       lastSessionCostUsd = null;
-      turnCostDeltaUsd = 0;
-      turnUpdateUsage = null;
+      resetTurnUsage();
       serverModel = null;
       serverMode = null;
       cancelAllApprovals();
@@ -2315,8 +2317,7 @@ function createAcpKernel(opts) {
         seenTurns.add(turn.id);
         activeTurnId = turn.id;
         cancelled = false;
-        turnCostDeltaUsd = 0;
-        turnUpdateUsage = null;
+        resetTurnUsage();
         const startedAt = Date.now();
         emit.turnStarted(turn.id);
         emit.userMessage(turn.id, turn);
@@ -2420,8 +2421,7 @@ function createAcpKernel(opts) {
         } finally {
           if (activeTurnId === turn.id) {
             activeTurnId = null;
-            turnCostDeltaUsd = 0;
-            turnUpdateUsage = null;
+            resetTurnUsage();
           }
         }
       },
