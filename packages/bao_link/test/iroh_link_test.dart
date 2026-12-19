@@ -196,7 +196,8 @@ void main() {
               if (host == 'home.example.com') {
                 return [
                   InternetAddress('203.0.113.7'),
-                  InternetAddress('fe80::1%en0'),
+                  // A numeric zone works on Linux runners without macOS en0.
+                  InternetAddress('fe80::1%1'),
                   InternetAddress('2001:db8::7'),
                   InternetAddress('203.0.113.7'),
                 ];
