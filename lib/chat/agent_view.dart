@@ -21,7 +21,6 @@ class ConversationLayer extends StatelessWidget {
     required this.entrance,
     this.cover,
     this.interactive = true,
-    this.preserveSemantics = false,
     required this.child,
   });
 
@@ -33,9 +32,6 @@ class ConversationLayer extends StatelessWidget {
 
   /// Takes pointers and is read out: the top one, while it stays.
   final bool interactive;
-  // Asides have a stable semantics container that marks the covered
-  // conversation hidden instead of dropping it from the accessibility tree.
-  final bool preserveSemantics;
   final Widget child;
 
   /// How far it slides.
@@ -64,13 +60,12 @@ class ConversationLayer extends StatelessWidget {
         return IgnorePointer(
           ignoring: !interactive,
           child: ExcludeSemantics(
-            excluding: !interactive && !preserveSemantics,
+            excluding: !interactive,
             // Out of sight: its animations (a shimmer, a spinner) rest.
             child: TickerMode(
               enabled: opacity > 0,
               child: Opacity(
                 opacity: opacity,
-                alwaysIncludeSemantics: preserveSemantics,
                 child: Transform.translate(
                   offset: Offset((1 - shown) * shift - covered * shift, 0),
                   child: child,

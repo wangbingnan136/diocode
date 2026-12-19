@@ -78,14 +78,12 @@ class _AsideLayersState extends State<AsideLayers>
           entrance: kAlwaysCompleteAnimation,
           cover: over == null ? null : _animation,
           interactive: widget.over == null,
-          preserveSemantics: true,
           child: widget.under,
         ),
         if (over != null)
           ConversationLayer(
             entrance: _animation,
             interactive: widget.over != null,
-            preserveSemantics: true,
             child: over,
           ),
       ],

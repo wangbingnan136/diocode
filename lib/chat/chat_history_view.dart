@@ -713,6 +713,22 @@ class _ChatHistoryViewState extends State<ChatHistoryView>
     ].where((text) => text.isNotEmpty).join('\n');
   }
 
+  // Only for the duration of one clipboard operation. Repeated Markdown
+  // blocks in long histories need to be parsed once per distinct text.
+  Map<String, String>? _copyMarkdown;
+
+  String _copyItem(ChatItem item, int index) {
+    final cache = _copyMarkdown;
+    if (cache != null && item is AssistantTextItem) {
+      return cache.putIfAbsent(item.text, () => chatItemCopyText(item));
+    }
+    return chatItemCopyText(
+      item,
+      expanded: _isExpanded(index),
+      l10n: context.l10n,
+    );
+  }
+
   /// Row [index] as text, as it shows: the lines of the folds it begins,
   /// and its item unless folded away.
   String _plainTextOf(int index) {
@@ -733,8 +749,7 @@ class _ChatHistoryViewState extends State<ChatHistoryView>
         }(),
       if (row.steps case final fold?)
         StepsFoldLine.text(_summaryOf(fold).tally, l10n: l10n),
-      if (row.item)
-        chatItemCopyText(item, expanded: _isExpanded(index), l10n: l10n),
+      if (row.item) _copyItem(item, index),
     ].where((text) => text.isNotEmpty).join('\n');
   }
 
@@ -2645,7 +2660,13 @@ class _ChatHistoryViewState extends State<ChatHistoryView>
   }
 
   void _copySelection() {
-    final copy = _selection.selectedCopy();
+    final ({String plain, String? rich})? copy;
+    _copyMarkdown = {};
+    try {
+      copy = _selection.selectedCopy();
+    } finally {
+      _copyMarkdown = null;
+    }
     if (copy == null) return;
     if (copy.rich case final rich?) {
       unawaited(
@@ -4812,7 +4833,17 @@ class _ChatHistoryViewState extends State<ChatHistoryView>
                   top: 0,
                   left: _gutter,
                   right: _gutter,
-                  child: _inset > 0 ? _OverRail(child: _findBar()) : _findBar(),
+                  // Do not leave a zero-height portal in the accessibility
+                  // tree when the find bar is closed. It can be detached and
+                  // referenced again without its node during a scroll.
+                  child: _inset > 0
+                      ? ListenableBuilder(
+                          listenable: _find,
+                          builder: (context, _) => _find.visible
+                              ? _OverRail(child: _findBar())
+                              : const SizedBox.shrink(),
+                        )
+                      : _findBar(),
                 ),
               ],
             ),

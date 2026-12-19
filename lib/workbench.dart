@@ -4012,7 +4012,6 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
   /// Each window's own: the same agent may show in two.
   GlobalKey _chatKey(AgentThread thread) => _chatKeys[thread] ??= GlobalKey();
   final Expando<GlobalKey> _chatKeys = Expando();
-  final Expando<GlobalKey> _layerKeys = Expando();
 
   /// Each thread's session as last carried over into its chat (see
   /// [_reloadedElsewhere]).
@@ -5550,7 +5549,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     // [_reloadedElsewhere]).
     _chatSessions[thread] = thread.session;
     // The layout's context keys, for the chat's keybindings (see ChatKeys).
-    final content = ChatKeyScope(
+    final chat = ChatKeyScope(
       lookup: embedded ? _ideChatKeyContext : _chatKeyContext,
       child: ChatScreen(
         key: _chatKey(thread),
@@ -5679,14 +5678,6 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
           null => null,
         },
       ),
-    );
-    // Keep the scrollable's accessibility subtree attached when an aside
-    // covers or uncovers it. The desktop bridge cannot reuse orphaned nodes.
-    final chat = Semantics(
-      key: _layerKeys[thread] ??= GlobalKey(),
-      container: true,
-      hidden: !layered,
-      child: content,
     );
     if (!layered) return chat;
     final shown = _withAsides(
