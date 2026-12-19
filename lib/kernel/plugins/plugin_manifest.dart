@@ -45,7 +45,7 @@ class LocalizedText {
 
   /// Parses [raw] as a [LocalizedText], supporting:
   /// - plain `String` (expanding `%key%` across [locales] when present),
-  /// - `Map<String, Object?>` (`{"en": "...", "zh": "...", "vi": "..."}`).
+  /// - `Map<String, Object?>` (`{"en": "...", "zh": "..."}`).
   ///
   /// Returns [LocalizedText.empty] when [raw] is null, blank, or unsupported.
   factory LocalizedText.parse(
