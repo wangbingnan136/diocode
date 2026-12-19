@@ -9,6 +9,7 @@ import 'package:baocode/chat/composer/composer.dart';
 import 'package:baocode/chat/widgets/markdown_view.dart';
 import 'package:baocode/chat/widgets/hover_scroll_text.dart';
 import 'package:baocode/chat/widgets/inline_rename_field.dart';
+import 'package:baocode/ide/ide_command_center.dart';
 import 'package:baocode/ide/ide_modern_ui.dart';
 import 'package:baocode/ide/ide_workbench.dart';
 import 'package:baocode/main.dart';
@@ -199,7 +200,7 @@ void main() {
     // Under the window's one row over them all, as the one conversation's
     // card was; no row under their cards, a gap from the window's foot.
     final panes = gridRect(tester);
-    expect(panes.top, grid.top + AppMetrics.titleBarHeight);
+    expect(panes.top, grid.top);
     expect(panes.bottom, grid.bottom - Islands.gap);
     final left = tester.getRect(pane(first));
     final right = tester.getRect(pane(second));
@@ -498,8 +499,8 @@ void main() {
     expect(find.bySemanticsLabel('Close pane'), findsNothing);
   });
 
-  testWidgets('on macOS a top pane\'s title bar drags the pane, not the '
-      'window; alone, the window', (tester) async {
+  testWidgets('on macOS the shared title bar drags the window and a pane bar '
+      'drags its pane', (tester) async {
     const channel = MethodChannel('baocode/window');
     var windowDrags = 0;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
@@ -517,14 +518,24 @@ void main() {
     final workspace = await pumpApp(tester);
     final away = Offset(gridRect(tester).center.dx, gridRect(tester).top + 80);
 
-    // Alone, by its title (a long one leaves little else) or beside it.
+    // The card is below the shared window bar, even with a single chat.
     var gesture = await dragTitle(tester, first, away);
     await gesture.up();
     await tester.pumpAndSettle();
     gesture = await dragTitle(tester, first, away, empty: true);
     await gesture.up();
     await tester.pumpAndSettle();
-    expect(windowDrags, 2);
+    expect(windowDrags, 0);
+    final center = tester.getRect(find.byType(IdeCommandCenter));
+    final pin = tester.getRect(find.byType(PinWindowButton));
+    expect(center.center.dy, lessThan(AppMetrics.titleBarHeight));
+    await tester.dragFrom(
+      Offset((center.right + pin.left) / 2, center.center.dy),
+      const Offset(0, 80),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    expect(windowDrags, 1);
 
     await dropAgent(tester, second, near(gridRect(tester), PaneSide.right));
     gesture = await dragTitle(
@@ -536,7 +547,7 @@ void main() {
     expect(preview(), findsOneWidget);
     await gesture.up();
     await tester.pumpAndSettle();
-    expect(windowDrags, 2);
+    expect(windowDrags, 1);
     expect(workspace.grid.topLeft!.title, second);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
@@ -1515,16 +1526,15 @@ void main() {
             .getTopRight(find.descendant(of: pane(title), matching: rightmost))
             .dx,
         tester.getRect(pane(title)).right -
-            // The side panel's toggle with its padding (2), on the card.
-            // Alone, the window's: as far from its edge as the IDE's.
-            (close ? ChatScreen.cardHeaderEnd + 2 : 8 - Islands.gap),
+            // The side panel toggle has two pixels of padding on each card.
+            (ChatScreen.cardHeaderEnd + 2),
       );
     }
 
     // A wide window: the column in the middle, well in from the sides.
     final composer = tester.getRect(find.byType(ChatComposer));
     expect(composer.left - gridRect(tester).left, greaterThan(100));
-    expectPlaced(first, find.byType(OpenInEditorButton));
+    expectPlaced(first, find.byType(SidePanelToggle));
     final editor = tester.getRect(find.byType(OpenInEditorButton));
 
     await dropAgent(tester, second, near(gridRect(tester), PaneSide.right));

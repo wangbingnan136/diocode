@@ -40,8 +40,10 @@ import 'package:path/path.dart' as p;
 final _out = Platform.environment['SHOTS'];
 
 final _repoRoot = Directory.current.path;
-final _hostDir = p.join(_repoRoot, 'assets', 'kernel_host');
-final _pluginsSourceDir = p.join(_repoRoot, 'kernels', 'plugins');
+// Offline manifests and artwork from the last bundled catalog (aa4a89ab^).
+// Production downloads plugins separately. No plugin code is executed here.
+final _hostDir = p.join(_repoRoot, 'test', 'fixtures', 'plugin_catalog');
+final _pluginsSourceDir = p.join(_hostDir, 'plugins');
 
 bool _fontsLoaded = false;
 
@@ -422,16 +424,19 @@ InstalledPluginRecord _loadRealRecord(String id) {
   );
 }
 
-Future<({List<CatalogEntry> catalog, String iconDir, Directory temp})>
-_loadRealCatalog() async {
-  final temp = Directory.systemTemp.createTempSync('plg-shot-icons-');
+Future<({List<CatalogEntry> catalog, String iconDir})> _loadRealCatalog(
+  Directory temp,
+) async {
   final assets = IoPluginRuntimeAssets(
     kernelsDir: temp.path,
     hostDirOverride: _hostDir,
   );
   final catalog = await assets.loadCatalog();
-  final iconDir = (await assets.ensureCatalogIcons())!;
-  return (catalog: catalog, iconDir: iconDir, temp: temp);
+  final iconDir = await assets.ensureCatalogIcons();
+  if (iconDir == null) {
+    throw StateError('Missing test catalog icons in $_hostDir');
+  }
+  return (catalog: catalog, iconDir: iconDir);
 }
 
 class _FakeModelSetting implements ModelSetting {
@@ -892,17 +897,13 @@ Future<void> _shootModelPicker(
 void main() {
   late List<CatalogEntry> catalog;
   late String iconDir;
-  late Directory iconTemp;
 
   setUpAll(() async {
-    final loaded = await _loadRealCatalog();
+    final temp = Directory.systemTemp.createTempSync('plg-shot-icons-');
+    addTearDown(() => temp.delete(recursive: true));
+    final loaded = await _loadRealCatalog(temp);
     catalog = loaded.catalog;
     iconDir = loaded.iconDir;
-    iconTemp = loaded.temp;
-  });
-
-  tearDownAll(() {
-    if (iconTemp.existsSync()) iconTemp.deleteSync(recursive: true);
   });
 
   testWidgets(
