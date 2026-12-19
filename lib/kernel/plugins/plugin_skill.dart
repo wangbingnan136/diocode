@@ -139,7 +139,7 @@ BaoCode reads `package.json` statically without launching the plugin process. No
 - **`baocode.type`**: Must be `"kernel"`.
 - **`baocode.apiVersion`**: Must be `1` or `2` (use `2` for new plugins using Wire Protocol v2 features).
 - **`baocode.id`**: Must match `^[a-z0-9][a-z0-9-]{0,62}\$` and cannot be `claude-code` (reserved for the built-in agent).
-- **`baocode.label`**: Required non-empty display name (`LocalizedText`: string, `%key%`, or `{ "en": "...", "zh": "...", "vi": "..." }`). `baocode.description` is an optional short `LocalizedText` summary. Keep top-level npm `description` as a plain string.
+- **`baocode.label`**: Required non-empty display name (`LocalizedText`: string, `%key%`, or `{ "en": "...", "zh": "..." }`). `baocode.description` is an optional short `LocalizedText` summary. Keep top-level npm `description` as a plain string.
 - **`baocode.entry`**: Optional relative path inside the package. Resolution order:
   `baocode.entry` → `exports["."]` (`bun` / `import` / `default`) → `main` → `./index.ts` → `./index.js`.
   Must stay inside the package directory (no absolute paths, no `..`, no escaping symlinks).
@@ -152,7 +152,7 @@ BaoCode reads `package.json` statically without launching the plugin process. No
 - **`baocode.platforms`**: Optional subset of `["macos", "windows", "linux"]`. Omit to support all desktop platforms.
 - **`baocode.cli`**: Optional `{ binary, alternates?, installCommand?, homepage?, loginHint? }` (`loginHint` accepts `LocalizedText`).
 - **`baocode.configSchema`**: Field types are `string`, `boolean`, `number`, and `enum` (requires non-empty `enum` array). Optional properties: `title` (`LocalizedText`), `description` (`LocalizedText`), `default`, `placeholder` (`LocalizedText`), `group` (`LocalizedText`), `enumLabels` (`{ "<value>": LocalizedText }` keeping raw `enum` values untouched), `required`, `secret: true` (stored in the OS secret store and delivered via `ctx.secrets` / `ctx.host.secrets`), `pathKind: "file" | "directory"`.
-- **Self-declared i18n (`LocalizedText` & `locales/<lang>.json`)**: User-facing manifest fields accept either a plain string, an inline locale map (`{ "en": "...", "zh": "...", "vi": "..." }`), or a `"%key%"` placeholder resolved from `locales/<lang>.json` (files under `locales/`, non-symlink, `^[A-Za-z0-9_-]+\\.json\$`, ≤ 256 KB, JSON object mapping keys to strings). Resolution checks exact tag (`zh-hans`/`zh-cn`), shorter prefix (`zh`), `en`, then first available value.
+- **Self-declared i18n (`LocalizedText` & `locales/<lang>.json`)**: User-facing manifest fields accept either a plain string, an inline locale map (`{ "en": "...", "zh": "..." }`), or a `"%key%"` placeholder resolved from `locales/<lang>.json` (files under `locales/`, non-symlink, `^[A-Za-z0-9_-]+\\.json\$`, ≤ 256 KB, JSON object mapping keys to strings). Resolution checks exact tag (`zh-hans`/`zh-cn`), shorter prefix (`zh`), `en`, then first available value.
 - **`baocode.protocolMode`**: Optional `"events"` (default) or `"claude-stream"` (raw Claude Code `stream-json` passthrough via `ctx.emitStream` / `session.rawControl` / `session.rawMessage`).
 - **`baocode.supportsRemote`**: Optional boolean (default `false`) indicating the plugin can run on remote SSH/WSL hosts.
 - **`baocode.legacyKernelIds`**: Optional array of previous internal ids (e.g. `["antigravity-acp"]`) so existing sessions and handoff markers stay linked.

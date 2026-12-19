@@ -3,7 +3,7 @@ export const PROTOCOL_VERSION = 2 as const;
 
 /**
  * A user-facing string or a map of BCP-47 locale tags to localized strings
- * (e.g. `{ en: "Settings", zh: "设置", vi: "Cài đặt" }`).
+ * (e.g. `{ en: "Settings", zh: "设置" }`).
  */
 export type LocalizedText = string | Record<string, string>;
 

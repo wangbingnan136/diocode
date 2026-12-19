@@ -18,7 +18,6 @@ class LanguageSettingsPage extends StatelessWidget {
   static const nativeNames = {
     AppLocale.english: 'English',
     AppLocale.simplifiedChinese: '简体中文',
-    AppLocale.vietnamese: 'Tiếng Việt',
   };
 
   @override

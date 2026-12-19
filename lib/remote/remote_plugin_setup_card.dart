@@ -442,23 +442,19 @@ class _RemotePluginSetupCardState extends State<RemotePluginSetupCard> {
     return switch (stage) {
       PluginSetupStage.needsInstall => switch (lang) {
         'zh' => '在 $host 上安装 $label',
-        'vi' => 'Cài đặt $label trên $host',
         _ => 'Install $label on $host',
       },
       PluginSetupStage.installing => switch (lang) {
         'zh' => '正在 $host 上安装 $label',
-        'vi' => 'Đang cài đặt $label trên $host',
         _ => 'Installing $label on $host',
       },
       PluginSetupStage.needsSignIn ||
       PluginSetupStage.signingIn => switch (lang) {
         'zh' => '在 $host 上登录 $label',
-        'vi' => 'Đăng nhập $label trên $host',
         _ => 'Sign in to $label on $host',
       },
       PluginSetupStage.error => switch (lang) {
         'zh' => '$host 上的 $label 不可用',
-        'vi' => '$label trên $host không khả dụng',
         _ => '$label on $host is unavailable',
       },
       _ => '',
@@ -471,8 +467,6 @@ class _RemotePluginSetupCardState extends State<RemotePluginSetupCard> {
     String locale,
   ) => switch (_lang(locale)) {
     'zh' => '$host 上尚未安装 $label。将先尝试远程直连下载，若不可达则由本机下载并上传。',
-    'vi' =>
-      '$label chưa được cài đặt trên $host. Hệ thống sẽ thử tải trực tiếp trên máy chủ trước, sau đó tự động tải từ máy này và tải lên nếu không kết nối được.',
     _ =>
       '$label is not installed on $host. It tries a direct download on the host first, and falls back to downloading here and uploading if unreachable.',
   };
@@ -480,13 +474,11 @@ class _RemotePluginSetupCardState extends State<RemotePluginSetupCard> {
   static String _defaultSignInHint(String label, String host, String locale) =>
       switch (_lang(locale)) {
         'zh' => '$host 上的 $label 尚未登录。请先完成登录以继续。',
-        'vi' => '$label trên $host chưa đăng nhập. Hãy đăng nhập để tiếp tục.',
         _ => '$label on $host is not signed in yet. Sign in to continue.',
       };
 
   static String _defaultSigningInHint(String locale) => switch (_lang(locale)) {
     'zh' => '正在等待完成登录…',
-    'vi' => 'Đang chờ hoàn tất đăng nhập…',
     _ => 'Waiting for sign-in to complete…',
   };
 }
