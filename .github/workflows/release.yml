@@ -256,6 +256,37 @@ jobs:
           job: Check remote server downloads
       - name: Package
         run: dart run tool/build_windows.dart --skip-build --remote-built --arch ${{ matrix.arch }} ${{ matrix.edition == 'channel' && '--channel' || '' }}
+      - name: Install and launch the packaged application
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem build/installers -Filter "DioCode-*-setup$env:ARCH_SUFFIX$env:SUFFIX.exe")
+          if ($files.Count -ne 1) { throw 'Expected exactly one Windows installer' }
+          $setup = $files[0].FullName
+          $dest = Join-Path $env:RUNNER_TEMP 'DioCodeCheck'
+          $install = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=$dest" -Wait -PassThru
+          if ($install.ExitCode -ne 0) {throw "Installer exited $($install.ExitCode)"}
+          $exe = Join-Path $dest 'baocode.exe'
+          $v = (Get-Item $exe).VersionInfo
+          Write-Output "$($v.ProductName) $($v.ProductVersion)"
+          $version = (Get-Content pubspec.yaml | Where-Object { $_ -match '^version:' }) -replace '^version:\s*',''
+          $built = "$($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart)+$($v.FilePrivatePart)"
+          if ($v.ProductName -ne 'DioCode' -or $built -ne $version.Trim()) { throw "Unexpected version $built, expected $version" }
+          $machine = if ($env:RUNNER_ARCH -eq 'ARM64') { 43620 } else { 34404 }
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $pe = [BitConverter]::ToInt32($bytes, 60)
+          if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne $machine) { throw 'Wrong application architecture' }
+          if ((Get-FileHash "$dest/remote/servers.json" -Algorithm SHA256).Hash -ne 'e0d3d0ed7b4606dc06e6d7d33c6b7840d1b53c87d0fcd87ea5210ecc969ff5ec') { throw 'Wrong SSH manifest' }
+          foreach ($f in @('baocode-browser-host.exe','data/app.so','flutter_windows.dll')) {
+            if (!(Test-Path (Join-Path $dest $f))) {throw "Missing $f"}
+          }
+          $env:BAOCODE_DATA_DIR = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/userdata").FullName
+          $proc = Start-Process $exe -WorkingDirectory $dest -PassThru
+          Start-Sleep -Seconds 15
+          if ($proc.HasExited) {throw "Launch exited with $($proc.ExitCode)"}
+          Write-Output 'DioCode is running after 15 seconds'
+          Stop-Process -Id $proc.Id
       - uses: actions/upload-artifact@v6
         with:
           name: windows-${{ matrix.arch }}${{ env.SUFFIX }}
