@@ -555,13 +555,15 @@ void main() {
       var top = paragraph
           .getOffsetForCaret(TextPosition(offset: offset), Rect.zero)
           .dy;
-      if (offset > 0) {
-        final box = paragraph
-            .getBoxesForSelection(
-              TextSelection(baseOffset: 0, extentOffset: offset),
-              boxHeightStyle: ui.BoxHeightStyle.max,
-            )
-            .first;
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(
+          baseOffset: 0,
+          extentOffset: paragraph.text.toPlainText().length,
+        ),
+        boxHeightStyle: ui.BoxHeightStyle.max,
+      );
+      if (boxes.isNotEmpty) {
+        final box = boxes.first;
         line = box.bottom - box.top;
         top = box.top;
       }
