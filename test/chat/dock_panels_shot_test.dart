@@ -135,16 +135,30 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      BorderRadius? stripRadius() {
-        final clip = tester.widget<ClipRRect>(
-          find
-              .descendant(
-                of: find.byType(ActivityStrip),
-                matching: find.byType(ClipRRect),
-              )
-              .first,
+      BorderRadius stripRadius() {
+        final clip = find.descendant(
+          of: find.byType(ActivityStrip),
+          matching: find.byType(ClipRRect),
         );
-        return clip.borderRadius as BorderRadius?;
+        if (clip.evaluate().isNotEmpty) {
+          return tester.widget<ClipRRect>(clip.first).borderRadius
+              as BorderRadius;
+        }
+        final containers = tester.widgetList<Container>(
+          find.descendant(
+            of: find.byType(ActivityStrip),
+            matching: find.byType(Container),
+          ),
+        );
+        final container = containers.firstWhere(
+          (widget) =>
+              widget.clipBehavior != Clip.none &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration! as BoxDecoration).borderRadius
+                  is BorderRadius,
+        );
+        return (container.decoration! as BoxDecoration).borderRadius!
+            as BorderRadius;
       }
 
       expect(stripRadius(), BorderRadius.circular(DockRadius.pill));

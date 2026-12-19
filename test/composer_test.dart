@@ -1817,11 +1817,13 @@ void main() {
       final controller = editController(tester);
       final state = tester.state<MarkdownEditorState>(editorInHistory());
       final from = state.caretRect(0)!.center;
-      final to = state.caretRect(4)!.center;
       final drag = await tester.startGesture(
         from,
         kind: PointerDeviceKind.mouse,
       );
+      await tester.pump();
+      final to = state.caretRect(4)!.center;
+      await drag.moveTo(Offset.lerp(from, to, 0.5)!);
       await tester.pump();
       await drag.moveTo(to);
       await tester.pump();

@@ -158,6 +158,11 @@ Future<void> _edit(
   expect(_editor(), findsOneWidget);
 }
 
+Future<void> _unmount(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox());
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
 void _visible(WidgetTester tester) {
   final history = tester.getRect(find.byType(ChatHistoryView));
   final editor = tester.getRect(_editor());
@@ -188,10 +193,7 @@ void main() {
       final hidden = before.top + editor.height + bottomInset - history.bottom;
       expect(hidden, greaterThan(0));
       expect(_position(tester).pixels - offset, closeTo(hidden, 0.5));
-      expect(
-        editor.bottom,
-        closeTo(history.bottom - bottomInset, 0.5),
-      );
+      expect(editor.bottom, closeTo(history.bottom - bottomInset, 0.5));
       expect(
         tester
             .widget<AnimatedOpacity>(
@@ -208,7 +210,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(_editor(), findsNothing);
       expect(_bubble(), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
+      await _unmount(tester);
     }, variant: platforms);
 
     testWidgets('opening a bottom editor expands upward from its bottom edge '
@@ -286,7 +288,7 @@ void main() {
       expect(_editor(), findsNothing);
       expect(tester.getRect(_bubble()).bottom, closeTo(before.bottom, 0.5));
       expect(tester.getRect(_bubble()).top, closeTo(before.top, 0.5));
-      await tester.pumpWidget(const SizedBox());
+      await _unmount(tester);
     }, variant: platforms);
 
     testWidgets('closing an unanchored bottom editor still shrinks downward '
@@ -316,7 +318,7 @@ void main() {
       expect(tester.getRect(_bubble()).bottom, closeTo(openedBottom, 0.5));
       expect(tester.getRect(_bubble()).top, greaterThan(opened.top + 10));
       expect(before.bottom, greaterThan(opened.top));
-      await tester.pumpWidget(const SizedBox());
+      await _unmount(tester);
     }, variant: platforms);
 
     testWidgets('an already visible message editor opens downward and closes '
@@ -332,7 +334,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(_position(tester).pixels, closeTo(offset, 0.5));
       expect(tester.getRect(_bubble()).top, closeTo(before.top, 0.5));
-      await tester.pumpWidget(const SizedBox());
+      await _unmount(tester);
     }, variant: platforms);
 
     testWidgets('clicking text below a downward-opened editor closes smoothly '
@@ -365,7 +367,7 @@ void main() {
       expect(_editor(), findsNothing);
       expect(_position(tester).pixels, closeTo(offset, 0.5));
       expect(tester.getRect(_bubble()).top, closeTo(before.top, 0.5));
-      await tester.pumpWidget(const SizedBox());
+      await _unmount(tester);
     }, variant: platforms);
 
     testWidgets('a bottom editor is revealed with reduced motion ($style)', (
@@ -374,7 +376,7 @@ void main() {
       await _stopped(tester, style, reducedMotion: true);
       await _edit(tester);
       _visible(tester);
-      await tester.pumpWidget(const SizedBox());
+      await _unmount(tester);
     }, variant: platforms);
 
     testWidgets('in a short window, the editor is not under the composer '
@@ -394,7 +396,7 @@ void main() {
         );
         await _edit(tester);
         _visible(tester);
-        await tester.pumpWidget(const SizedBox());
+        await _unmount(tester);
       }
     }, variant: platforms);
 
@@ -415,7 +417,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(position.pixels, position.maxScrollExtent);
-      await tester.pumpWidget(const SizedBox());
+      await _unmount(tester);
     }, variant: platforms);
 
     testWidgets('under the window\'s zoom, the editor opens where its message '
@@ -432,7 +434,7 @@ void main() {
           tester.getRect(_editor()).top,
           closeTo(before.top - scrolled, 1),
         );
-        await tester.pumpWidget(const SizedBox());
+        await _unmount(tester);
       }
     }, variant: platforms);
 
@@ -457,7 +459,7 @@ void main() {
       await tester.pumpAndSettle();
       _visible(tester);
       expect(_position(tester).pixels, greaterThan(offset));
-      await tester.pumpWidget(const SizedBox());
+      await _unmount(tester);
     }, variant: platforms);
   }
 }
