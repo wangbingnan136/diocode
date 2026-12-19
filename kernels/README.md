@@ -34,8 +34,7 @@ BaoCode reads `package.json` statically on startup without spawning Bun. Declare
     "label": "Example Agent",
     "description": {
       "en": "Short summary shown in Customize → Plugins",
-      "zh": "在「自定义 → 插件」中显示的简短说明",
-      "vi": "Mô tả ngắn hiển thị trong Tùy chỉnh → Plugin"
+      "zh": "在「自定义 → 插件」中显示的简短说明"
     },
     "icon": { "svg": "./icon.svg" },
     "entry": "./src/index.ts",
@@ -51,23 +50,22 @@ BaoCode reads `package.json` statically on startup without spawning Bun. Declare
       "homepage": "https://example.com",
       "loginHint": {
         "en": "Run `example-cli login` in a terminal",
-        "zh": "在终端运行 `example-cli login`",
-        "vi": "Chạy `example-cli login` trong terminal"
+        "zh": "在终端运行 `example-cli login`"
       }
     },
     "configSchema": {
       "binaryPath": {
         "type": "string",
-        "title": { "en": "CLI path", "zh": "CLI 路径", "vi": "Đường dẫn CLI" },
+        "title": { "en": "CLI path", "zh": "CLI 路径" },
         "pathKind": "file"
       },
       "extraArgs": {
         "type": "string",
-        "title": { "en": "Extra arguments", "zh": "附加参数", "vi": "Tham số bổ sung" }
+        "title": { "en": "Extra arguments", "zh": "附加参数" }
       },
       "apiKey": {
         "type": "string",
-        "title": { "en": "API key", "zh": "API 密钥", "vi": "Khóa API" },
+        "title": { "en": "API key", "zh": "API 密钥" },
         "secret": true
       }
     }
@@ -82,7 +80,7 @@ BaoCode reads `package.json` statically on startup without spawning Bun. Declare
 - **Entry resolution**: `baocode.entry` → `exports["."]` (`bun` / `import` / `default`) → `main` → `./index.ts` → `./index.js`.
 - **Icons**: `{ "brand": "<name>" }`, `{ "svg": "./icon.svg" }`, or `{ "image": "./icon.png" }` (must stay inside the package directory and be ≤ 256 KB).
 - **Secrets**: Fields marked `"secret": true` are stored in the OS secret store and delivered via the `initialize` / `plugin/configUpdated` RPCs, never written to plain settings files or CLI args. In v2, plugins can also store per-plugin key-value secrets via `ctx.host.getSecret` / `setSecret` / `deleteSecret`.
-- **Localization (`LocalizedText` & `locales/*.json`)**: User-facing manifest fields (`label`, `description`, `cli.loginHint`, `configSchema[*].{title,description,group,placeholder,enumLabels}`) and dynamic status/action/quota labels accept `LocalizedText = string | Record<string, string>` (e.g. `{ "en": "...", "zh": "...", "vi": "..." }`). Use `resolveLocalized(text, locale)` from `@baocode/kernel-sdk` — lookup normalizes `_` to `-`, tries exact tag (`zh-Hans`, `zh-CN`), progressively shorter language prefix (`zh`), `en`, then the first non-empty value. Plugins may also place `locales/<lang>.json` files (≤ 256 KB, no symlinks) in the package root and reference keys as `"%myKey%"` in `package.json`. Keep top-level npm `"description"` as a plain string.
+- **Localization (`LocalizedText` & `locales/*.json`)**: User-facing manifest fields (`label`, `description`, `cli.loginHint`, `configSchema[*].{title,description,group,placeholder,enumLabels}`) and dynamic status/action/quota labels accept `LocalizedText = string | Record<string, string>` (e.g. `{ "en": "...", "zh": "..." }`). Use `resolveLocalized(text, locale)` from `@baocode/kernel-sdk` — lookup normalizes `_` to `-`, tries exact tag (`zh-Hans`, `zh-CN`), progressively shorter language prefix (`zh`), `en`, then the first non-empty value. Plugins may also place `locales/<lang>.json` files (≤ 256 KB, no symlinks) in the package root and reference keys as `"%myKey%"` in `package.json`. Keep top-level npm `"description"` as a plain string.
 - **Bundled `skills` directory**: Set `"skills": "./skills"` (must stay inside the package directory) containing `<skill-name>/SKILL.md` entries. BaoCode automatically discovers skills from enabled plugins and hides them when the plugin is disabled or uninstalled.
 - **Protocol mode (`events` vs `claude-stream`)**: Defaults to `"events"` (structured `KernelEvent` via `ctx.emit`). Plugins declaring `"protocolMode": "claude-stream"` (and capability `"claudeStream"`) emit raw Claude Code `stream-json` frames via `ctx.emitStream(message)` / `emit.stream(message)` and accept inbound `user` / `control_response` / `control_request` messages via `session.rawMessage` and `session.rawControl`.
 - **Remote support & legacy IDs**: Set `"supportsRemote": true` when the plugin can execute on SSH/WSL hosts via `baocode-server` (inspect `ctx.hostInfo.isRemote`). Set `"legacyKernelIds"` (e.g. `["antigravity-acp"]`) to preserve session compatibility after renaming a built-in kernel.

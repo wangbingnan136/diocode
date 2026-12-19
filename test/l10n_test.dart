@@ -107,7 +107,7 @@ void main() {
   group('ARB files', () {
     test('all translations have the same keys as English', () {
       final en = _messages(_arb('app_en.arb'));
-      for (final lang in ['zh', 'vi']) {
+      for (final lang in ['zh']) {
         final translated = _messages(_arb('app_$lang.arb'));
         expect(translated.difference(en), isEmpty, reason: 'only in $lang');
         expect(en.difference(translated), isEmpty, reason: 'missing in $lang');
@@ -116,7 +116,7 @@ void main() {
 
     test('every translated message is nonempty', () {
       final en = _arb('app_en.arb');
-      for (final lang in ['zh', 'vi']) {
+      for (final lang in ['zh']) {
         final translated = _arb('app_$lang.arb');
         for (final key in _messages(en)) {
           final value = translated[key];
@@ -124,14 +124,6 @@ void main() {
           expect((value! as String).trim(), isNotEmpty, reason: '$lang: $key');
         }
       }
-    });
-
-    test('Vietnamese has curated common and language-setting strings', () {
-      final vi = _arb('app_vi.arb');
-      expect(vi['@@locale'], 'vi');
-      expect(vi['commonCancel'], 'Hủy');
-      expect(vi['languageSettingsDisplayLanguage'], 'Ngôn ngữ hiển thị');
-      expect(vi['cmdCategoryTerminal'], 'Terminal');
     });
   });
 
@@ -149,9 +141,8 @@ void main() {
       expect(AppLocale.normalize('zh-CN'), 'zh-cn');
       expect(AppLocale.normalize('zh_Hans'), 'zh-cn');
       expect(AppLocale.normalize('EN-us'), 'en');
-      expect(AppLocale.normalize('vi'), 'vi');
-      expect(AppLocale.normalize('vi-VN'), 'vi');
-      expect(AppLocale.normalize('VI_vn'), 'vi');
+      // A Vietnamese setting kept from before follows the system.
+      expect(AppLocale.normalize('vi'), isNull);
       expect(AppLocale.normalize('fr'), isNull);
       expect(AppLocale.normalize('  '), isNull);
       expect(AppLocale.normalize(null), isNull);
@@ -206,7 +197,7 @@ void main() {
       );
       expect(
         AppLocale.systemLocale(const [Locale('vi', 'VN')]),
-        const Locale('vi'),
+        const Locale('en'),
       );
       expect(AppLocale.systemLocale(const [Locale('fr')]), const Locale('en'));
     });
@@ -258,21 +249,14 @@ void main() {
       expect(find.text('Region & Language'), findsNothing);
       expect(storage.writes, ['zh-cn']);
 
-      await tester.tap(find.text('简体中文'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Tiếng Việt'));
-      await tester.pumpAndSettle();
-      expect(locale.setting, AppLocale.vietnamese);
-      expect(locale.locale, const Locale('vi'));
-      expect(find.text('Ngôn ngữ hiển thị'), findsOneWidget);
-      expect(storage.writes, ['zh-cn', 'vi']);
+      expect(find.text('Tiếng Việt'), findsNothing);
 
-      await tester.tap(find.text('Tiếng Việt'));
+      await tester.tap(find.text('简体中文'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('English'));
       await tester.pumpAndSettle();
       expect(find.text('Region & Language'), findsOneWidget);
-      expect(storage.writes, ['zh-cn', 'vi', 'en']);
+      expect(storage.writes, ['zh-cn', 'en']);
     });
 
     testWidgets('the app follows the setting without restarting', (

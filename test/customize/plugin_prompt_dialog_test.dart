@@ -254,7 +254,6 @@ void main() {
     for (final (locale, expected) in const [
       (Locale('en'), 'Sign in'),
       (Locale('zh'), '登录'),
-      (Locale('vi'), 'Đăng nhập'),
     ]) {
       testWidgets('renders "$expected" in ${locale.languageCode}', (
         tester,
