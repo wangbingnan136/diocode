@@ -4637,6 +4637,7 @@ class ClaudeCodeKernel
           ? recalled
           : null;
       if (effort != null) _appliedEffort = effort;
+      if (variant == null) _model = id;
       _change([
         ?_modelChange(variant?.value, again: again),
         if (effort != null)
@@ -4828,7 +4829,7 @@ class ClaudeCodeKernel
       if (!_builtinAvailable) return null;
       return switch (_currentModel?.value) {
         final value? => _baseOf(value),
-        null => _models.isEmpty ? 'default' : null,
+        null => _baseOf(_model ?? 'default'),
       };
     },
     select: _selectModel,

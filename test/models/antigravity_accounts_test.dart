@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:bao_websearch/bao_websearch.dart';
 import 'package:baocode/models/antigravity/antigravity_accounts_io.dart';
 import 'package:baocode/models/antigravity/antigravity_api.dart';
 import 'package:baocode/models/codex/codex_accounts_io.dart';
@@ -16,6 +17,22 @@ import 'package:baocode/usage/usage_ledger.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 typedef Answer = (int status, List<String> lines);
+
+class _FakeWebSearch extends WebSearch {
+  final queries = <String>[];
+
+  @override
+  Future<List<SearchHit>> search(
+    String query, {
+    List<String> allowedDomains = const [],
+    List<String> blockedDomains = const [],
+  }) async {
+    queries.add(query);
+    return [
+      SearchHit('Dart', 'https://dart.dev', 'The language', ['fake']),
+    ];
+  }
+}
 
 /// Google's token endpoint and Code Assist, on this machine.
 class FakeGoogle {
@@ -117,6 +134,7 @@ void main() {
   late AntigravityAccounts accounts;
   late ModelProxy proxy;
   late UsageLedger ledger;
+  late _FakeWebSearch webSearch;
   const a = ProviderAccount(id: 'a@x', email: 'a@x', accountId: 'proj-a');
   const b = ProviderAccount(id: 'b@x', email: 'b@x', accountId: 'proj-b');
 
@@ -147,6 +165,7 @@ void main() {
       providers: () => providers,
       endpoints: google.endpoints,
     );
+    webSearch = _FakeWebSearch();
     proxy = ModelProxy(
       provider: (id) => providers.provider(id),
       key: (_) async => null,
@@ -154,6 +173,7 @@ void main() {
       antigravity: accounts,
       signatures: MemorySignatureStore(),
       usage: () => ledger,
+      webSearch: webSearch,
       token: 'tok',
     );
   });
@@ -391,7 +411,7 @@ void main() {
     expect(provider().account('a@x')?.plan, 'Google AI Pro');
   });
 
-  test('web search forwards googleSearch for Gemini and returns tool error for Claude', () async {
+  test('web search forwards googleSearch for Gemini and runs locally for Claude', () async {
     google.reply = (path, body) => switch (path) {
       '/v1internal:streamGenerateContent' => (
         200,
@@ -442,8 +462,8 @@ void main() {
       {'googleSearch': <String, Object?>{}},
     ]);
 
-    // Unsupported Antigravity model: HTTP 200 with web_search_tool_result_error,
-    // no upstream call and no API error.
+    // Claude does not run web search on Antigravity: the proxy answers it
+    // locally without calling Antigravity.
     final claudeStream = await ask(
       'claude-opus-5-5(high)',
       first: 'Search for: Dart 4',
@@ -451,16 +471,10 @@ void main() {
     );
     expect(claudeStream.status, 200);
     expect(claudeStream.text, isNot(contains('event: error')));
-    expect(
-      claudeStream.text,
-      contains('"type":"web_search_tool_result_error"'),
-    );
-    expect(
-      claudeStream.text,
-      contains(
-        'Web search is not supported for claude-opus-5-5 on Antigravity.',
-      ),
-    );
+    expect(claudeStream.text, contains('"type":"web_search_tool_result"'));
+    expect(claudeStream.text, contains('"title":"Dart"'));
+    expect(claudeStream.text, contains('https://dart.dev'));
+    expect(claudeStream.text, contains('The language'));
     final claudeJson = await ask(
       'claude-opus-5-5(high)',
       first: 'Search for: Dart 4',
@@ -471,7 +485,20 @@ void main() {
     final decoded = jsonDecode(claudeJson.text) as Map;
     final blocks = decoded['content'] as List;
     expect((blocks[1] as Map)['type'], 'web_search_tool_result');
-    expect(((blocks[1] as Map)['content'] as Map)['error_code'], 'unavailable');
+    expect((blocks[1] as Map)['content'], [
+      {
+        'type': 'web_search_result',
+        'title': 'Dart',
+        'url': 'https://dart.dev',
+        'encrypted_content': '',
+        'page_age': null,
+      },
+    ]);
+    expect(
+      (blocks[2] as Map)['text'],
+      '1. Dart\nURL: https://dart.dev\nThe language',
+    );
+    expect(webSearch.queries, ['Dart 4', 'Dart 4']);
     // Upstream was never called for Claude's web search.
     expect(google.to('/v1internal:streamGenerateContent'), hasLength(1));
   });
