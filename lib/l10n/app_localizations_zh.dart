@@ -1894,7 +1894,10 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get sidebarPinned => '已置顶';
+  String get sidebarPinned => '置顶';
+
+  @override
+  String get sidebarProjects => '项目';
 
   @override
   String get sidebarToday => '今天';

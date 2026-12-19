@@ -3520,6 +3520,12 @@ abstract class AppLocalizations {
   /// **'Pinned'**
   String get sidebarPinned;
 
+  /// No description provided for @sidebarProjects.
+  ///
+  /// In en, this message translates to:
+  /// **'Projects'**
+  String get sidebarProjects;
+
   /// No description provided for @sidebarToday.
   ///
   /// In en, this message translates to:

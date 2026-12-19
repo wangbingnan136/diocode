@@ -1986,6 +1986,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get sidebarPinned => 'Đã ghim';
 
   @override
+  String get sidebarProjects => 'Dự án';
+
+  @override
   String get sidebarToday => 'Hôm nay';
 
   @override

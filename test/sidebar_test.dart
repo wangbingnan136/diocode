@@ -1788,6 +1788,18 @@ void main() {
     expect(top(tester, 'a'), lessThan(top(tester, 'c')));
     expect(pin, findsOneWidget);
 
+    // Under Pinned's heading; the rest under Projects', which folds them.
+    expect(top(tester, 'Pinned'), lessThan(top(tester, 'a')));
+    expect(top(tester, 'a'), lessThan(top(tester, 'Projects')));
+    expect(top(tester, 'Projects'), lessThan(top(tester, 'b')));
+    await tester.tap(inSidebar(find.text('Projects')));
+    await tester.pump();
+    expect(inSidebar(find.text('b')), findsNothing);
+    expect(inSidebar(find.text('a')), findsOneWidget);
+    await tester.tap(inSidebar(find.text('Projects')));
+    await tester.pump();
+    expect(inSidebar(find.text('b')), findsOneWidget);
+
     // Not above the pinned one, nor it below the others.
     await mouseDrag(
       tester,
