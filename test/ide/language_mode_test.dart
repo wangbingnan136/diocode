@@ -80,22 +80,28 @@ void main() {
     );
     await storage.load();
     keepLanguageModes(storage);
+    addTearDown(() async {
+      // Restoring the singleton also queues a write. Drain it before deleting
+      // the temporary directory, including when the test fails.
+      overrides.load(const {});
+      await storage.load();
+      storage.dispose();
+    });
     overrides.set('/x/run', 'shellscript');
-    // Written as it is kept, off the call.
-    for (var i = 0; i < 100; i++) {
-      if (storage.get<Map<Object?, Object?>>(languageModesKey) != null) break;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    // Queued after the edit: once it is written.
+    // load() is serialized with the set() queued by the change listener.
     await storage.load();
     expect(storage.get<Map<Object?, Object?>>(languageModesKey), {
       '/x/run': 'shellscript',
     });
 
-    overrides.load(const {});
+    // Read into a fresh instance. Clearing the live one would write the
+    // empty override map to this file before we can verify its contents.
     final again = GlobalStorage('${folder.path}/storage.json');
+    addTearDown(again.dispose);
     await again.load();
-    overrides.load(again.get<Map<Object?, Object?>>(languageModesKey));
-    expect(overrides.of('/x/run'), 'shellscript');
+    final restored = EditorLanguageOverrides();
+    addTearDown(restored.dispose);
+    restored.load(again.get<Map<Object?, Object?>>(languageModesKey));
+    expect(restored.of('/x/run'), 'shellscript');
   });
 }

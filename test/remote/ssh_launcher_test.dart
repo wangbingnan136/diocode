@@ -61,6 +61,24 @@ void main() {
   late File log;
   late String fakeSsh;
   late String fakeBin;
+  late Directory serverDir;
+  late String serverKernel;
+
+  // Compile once, outside the SSH handshake deadline. The server and its
+  // daemon both run the real program, without compiling on each connection.
+  setUpAll(() async {
+    serverDir = await Directory.systemTemp.createTemp('diocode-ssh-server-');
+    serverKernel = p.join(serverDir.path, 'baocode_server.dill');
+    final built = await Process.run(dartExecutable, [
+      'compile',
+      'kernel',
+      '-o',
+      serverKernel,
+      'bin/baocode_server.dart',
+    ], workingDirectory: 'packages/bao_remote');
+    expect(built.exitCode, 0, reason: '${built.stdout}${built.stderr}');
+  });
+  tearDownAll(() => serverDir.delete(recursive: true));
 
   setUp(() {
     sandbox = Directory.systemTemp.createTempSync('baocode-ssh-');
@@ -202,10 +220,10 @@ printf '%s\n' "$*" >> "$FAKE_LOG.keygen"
         includeParentEnvironment: false,
       );
 
-  /// A "server build" that runs the real server from source.
+  /// The launcher for this suite's compiled server.
   List<int> serverScript() => utf8.encode('''#!/bin/sh
 printf '%s\\n' "\$*" >> "\$FAKE_LOG.server"
-exec '$dartExecutable' '${p.absolute('packages', 'bao_remote', 'bin', 'baocode_server.dart')}' --data "\$HOME/server-data" "\$@"
+exec '$dartExecutable' '$serverKernel' --data "\$HOME/server-data" "\$@"
 ''');
 
   List<String> commands() => log.existsSync()
