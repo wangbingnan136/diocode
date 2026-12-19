@@ -1318,7 +1318,8 @@ class _SidebarState extends State<Sidebar>
             for (final project in projects) ...[
               // The pinned ones listed under 置顶's heading, the rest here
               // (the only project plain, nothing to tell it from).
-              if (project == firstRest && _projectsShown)
+              if (project == firstRest &&
+                  (_projectsShown || pinned.isNotEmpty || _pinZone))
                 _Group(_projectsSection, l10n.sidebarProjects, const []),
               _Group(
                 Workspace.projectGroup(project.path),
@@ -1784,8 +1785,10 @@ class _SidebarState extends State<Sidebar>
   Widget? _buildCollapseAll() {
     final groups = [
       for (final group in _listGroups)
-        // Not the sections: folded, they would hide the projects folded.
-        if (_collapsible(group) && !group.section) group.id,
+        // Outside project view, Pinned is an ordinary group.
+        if (_collapsible(group) &&
+            (_grouping != SidebarGrouping.project || !group.section))
+          group.id,
     ];
     if (groups.length < 2) return null;
     final expand = groups.every(_workspace.isCollapsed);
@@ -2376,7 +2379,9 @@ class _SidebarState extends State<Sidebar>
     final activeSections = <String>{};
     var hasRowsAbove = false;
     for (final group in _unfolded(groups)) {
-      final spacious = hasRowsAbove;
+      // Keep the divider even when the last pinned project is folded.
+      final spacious =
+          hasRowsAbove || (group.id == _projectsSection && rows.isNotEmpty);
       rows.add(
         _ListRow(
           _ListRowKind.header,
