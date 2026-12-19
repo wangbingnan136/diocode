@@ -9,7 +9,6 @@ import 'package:bao_remote/client.dart';
 import 'package:bao_remote/local.dart'
     show ClaudeEnvironment, CliLocator, ManagedClaude;
 import 'package:baocode/kernel/claude_code/claude_code_transport.dart';
-import 'package:baocode/kernel/claude_code/claude_core_setting.dart';
 import 'package:baocode/l10n/l10n.dart';
 import 'package:baocode/remote/remote_binaries.dart';
 import 'package:baocode/remote/remote_claude.dart';
@@ -39,9 +38,7 @@ void main() {
   final previous = SshHosts.instance;
 
   setUp(() async {
-    // The CLI's install: the CLI asked for.
-    ClaudeCore.current = () => ClaudeCore.cli;
-    addTearDown(() => ClaudeCore.current = () => ClaudeCore.fallback);
+    // The CLI's install: CLI picked for this server in Settings → SSH.
     // flutter_test answers every HttpClient request with a 400.
     HttpOverrides.global = null;
     dataDir = Directory.systemTemp.createTempSync('baocode-install-data-');
@@ -50,7 +47,10 @@ void main() {
     final project = Directory(p.join(home.path, 'project'))..createSync();
     root = project.resolveSymbolicLinksSync();
     connector = MemoryConnector(dataDir.path);
-    hosts = SshHosts.instance = SshHosts(connect: connector.call);
+    hosts = SshHosts.instance = SshHosts(connect: connector.call)
+      ..savedServers = () => const {
+        'dev': SshServer(hostName: 'dev', core: SshCore.cli),
+      };
     final environment = {
       'PATH': '/usr/bin:/bin',
       'HOME': home.path,

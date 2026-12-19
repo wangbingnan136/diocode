@@ -1,0 +1,116 @@
+{
+  "name": "@baocode/kernel-auggie",
+  "version": "0.1.0",
+  "description": "BaoCode kernel plugin for Auggie CLI (Augment Code, ACP)",
+  "baocode": {
+    "type": "kernel",
+    "apiVersion": 1,
+    "id": "auggie",
+    "label": "Auggie",
+    "description": {
+      "en": "Augment Code CLI coding agent over ACP",
+      "zh": "基于 ACP 的 Augment Code CLI 编程智能体"
+    },
+    "icon": {
+      "svg": "./icon.svg",
+      "svgDark": "./icon-dark.svg"
+    },
+    "entry": "./src/index.ts",
+    "capabilities": [
+      "model",
+      "mode",
+      "commands",
+      "context",
+      "images",
+      "watchEdits",
+      "catalog"
+    ],
+    "platforms": [
+      "macos",
+      "windows",
+      "linux"
+    ],
+    "supportsRemote": true,
+    "cli": {
+      "binary": "auggie",
+      "installCommand": "npm install -g @augmentcode/auggie",
+      "homepage": "https://augmentcode.com",
+      "loginHint": {
+        "en": "Run `auggie login` (or `auggie auth login` on v1.x) in a terminal, or configure AUGMENT_SESSION_AUTH.",
+        "zh": "在终端中运行 `auggie login`（v1.x 请运行 `auggie auth login`），或配置 AUGMENT_SESSION_AUTH。"
+      }
+    },
+    "configSchema": {
+      "binaryPath": {
+        "type": "string",
+        "title": {
+          "en": "CLI path",
+          "zh": "CLI 路径"
+        },
+        "description": {
+          "en": "Optional path to the auggie executable. Defaults to searching PATH.",
+          "zh": "可选的 auggie 可执行文件路径。默认在 PATH 中查找。"
+        },
+        "pathKind": "file"
+      },
+      "model": {
+        "type": "string",
+        "title": {
+          "en": "Default model",
+          "zh": "默认模型"
+        },
+        "description": {
+          "en": "Optional model ID passed via --model when starting Auggie.",
+          "zh": "启动 Auggie 时通过 --model 传入的可选模型 ID。"
+        }
+      },
+      "askOnly": {
+        "type": "boolean",
+        "title": {
+          "en": "Ask mode (read-only)",
+          "zh": "问答模式（只读）"
+        },
+        "description": {
+          "en": "Pass --ask to restrict Auggie to retrieval and non-editing tools.",
+          "zh": "传入 --ask，将 Auggie 限制为仅使用检索与非编辑工具。"
+        },
+        "default": false
+      },
+      "sessionAuth": {
+        "type": "string",
+        "title": {
+          "en": "Session auth JSON",
+          "zh": "会话认证 JSON"
+        },
+        "description": {
+          "en": "Optional OAuth session payload passed via AUGMENT_SESSION_AUTH.",
+          "zh": "可选 OAuth 会话凭据，通过 AUGMENT_SESSION_AUTH 传入。"
+        },
+        "secret": true
+      },
+      "tokenFile": {
+        "type": "string",
+        "title": {
+          "en": "Token file",
+          "zh": "令牌文件"
+        },
+        "description": {
+          "en": "Optional path passed via --augment-token-file.",
+          "zh": "可选路径，通过 --augment-token-file 传入。"
+        },
+        "pathKind": "file"
+      },
+      "extraArgs": {
+        "type": "string",
+        "title": {
+          "en": "Extra arguments",
+          "zh": "额外参数"
+        },
+        "description": {
+          "en": "Additional CLI arguments appended when launching Auggie.",
+          "zh": "启动 Auggie 时附加的额外 CLI 参数。"
+        }
+      }
+    }
+  }
+}

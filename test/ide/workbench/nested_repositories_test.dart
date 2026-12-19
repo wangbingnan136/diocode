@@ -106,12 +106,12 @@ void main() {
     );
   });
 
-  testWidgets('Source Control lists the repositories found in the folder, '
-      'and shows the one picked', (tester) async {
+  testWidgets('Source Control shows the picked repository found in the '
+      'folder, with its branch and changes', (tester) async {
     final own = FakeGit(testRoot)..status = '## main\x00 M README.md\x00';
     final app = FakeGit(inRoot('app'))
       ..status = '## dev\x00 M main.dart\x00?? new.dart\x00';
-    await pumpWorkbench(
+    final workspace = await pumpWorkbench(
       tester,
       const {'README.md': '', 'app/main.dart': '', 'app/new.dart': ''},
       git: own.repository(),
@@ -124,9 +124,33 @@ void main() {
 
     await chord(tester, LogicalKeyboardKey.keyG, control: true, shift: true);
     await tester.pumpAndSettle();
-    // Every repository under its header in the local changes (#76): its
-    // branch after its name, and its changes.
+    // The picked repository alone under its header in the local changes
+    // (#76): its branch after its name, and its changes.
     expect(find.text('Repositories'), findsNothing);
+    expect(find.byKey(ValueKey('r:$testRoot')), findsOneWidget);
+    expect(find.byKey(ValueKey('r:${inRoot('app')}')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey('r:$testRoot')),
+        matching: find.textContaining(
+          RegExp(r'^project\s+main$'),
+          findRichText: true,
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('README.md'), findsWidgets);
+    expect(find.text('new.dart'), findsNothing);
+    expect(_statusBar('main'), findsOneWidget);
+
+    // Picking the repository found in the folder shows its header, branch
+    // and changes alone.
+    final appGit = workspace.repositories
+        .firstWhere((repository) => repository.$1 == inRoot('app'))
+        .$2;
+    workspace.selectRepository(appGit);
+    await tester.pumpAndSettle();
+    expect(find.byKey(ValueKey('r:$testRoot')), findsNothing);
     final appHeader = find.byKey(ValueKey('r:${inRoot('app')}')).first;
     expect(
       find.descendant(
@@ -138,14 +162,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('README.md'), findsWidgets);
+    expect(find.text('README.md'), findsNothing);
     expect(find.text('new.dart'), findsOneWidget);
-
-    // The one clicked is the one shown (the status bar's branch).
-    expect(_statusBar('dev'), findsNothing);
-    await tester.tap(appHeader);
-    await tester.pumpAndSettle();
     expect(_statusBar('dev'), findsOneWidget);
+    expect(_statusBar('main'), findsNothing);
   });
 }
 

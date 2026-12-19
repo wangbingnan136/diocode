@@ -555,13 +555,15 @@ void main() {
       var top = paragraph
           .getOffsetForCaret(TextPosition(offset: offset), Rect.zero)
           .dy;
-      if (offset > 0) {
-        final box = paragraph
-            .getBoxesForSelection(
-              TextSelection(baseOffset: 0, extentOffset: offset),
-              boxHeightStyle: ui.BoxHeightStyle.max,
-            )
-            .first;
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(
+          baseOffset: 0,
+          extentOffset: paragraph.text.toPlainText().length,
+        ),
+        boxHeightStyle: ui.BoxHeightStyle.max,
+      );
+      if (boxes.isNotEmpty) {
+        final box = boxes.first;
         line = box.bottom - box.top;
         top = box.top;
       }
@@ -1815,11 +1817,13 @@ void main() {
       final controller = editController(tester);
       final state = tester.state<MarkdownEditorState>(editorInHistory());
       final from = state.caretRect(0)!.center;
-      final to = state.caretRect(4)!.center;
       final drag = await tester.startGesture(
         from,
         kind: PointerDeviceKind.mouse,
       );
+      await tester.pump();
+      final to = state.caretRect(4)!.center;
+      await drag.moveTo(Offset.lerp(from, to, 0.5)!);
       await tester.pump();
       await drag.moveTo(to);
       await tester.pump();

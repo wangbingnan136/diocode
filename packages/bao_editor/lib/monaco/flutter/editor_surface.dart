@@ -2293,12 +2293,15 @@ class _EditorSurfaceState extends State<EditorSurface>
   }
 
   void _onPanZoomUpdate(PointerPanZoomUpdateEvent event) {
+    // The list may have recycled this editor since the gesture started.
+    if (!mounted) return;
     // Trackpad scrolling: content follows the fingers pixel for pixel.
     _scrollBy(-event.localPanDelta.dx, -event.localPanDelta.dy);
     _fling?.update(event);
   }
 
   void _onPanZoomEnd(PointerPanZoomEndEvent event) {
+    if (!mounted) return;
     final layout = _layout;
     if (layout == null) return;
     _fling?.end(

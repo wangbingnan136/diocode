@@ -465,22 +465,41 @@ class IdeModal extends StatelessWidget {
 
   Widget _buildFooter(BuildContext context) {
     final customFooter = footer;
+    final actionList = actions ?? const <Widget>[];
+    final leading = footerLeading;
+    final actionWrap = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
+      children: actionList,
+    );
+    final Widget footerContent;
+    if (customFooter != null) {
+      footerContent = customFooter;
+    } else if (leading == null) {
+      footerContent = Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: actionWrap,
+      );
+    } else if (actionList.isEmpty) {
+      footerContent = Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: leading,
+      );
+    } else {
+      footerContent = OverflowBar(
+        alignment: MainAxisAlignment.spaceBetween,
+        overflowAlignment: OverflowBarAlignment.end,
+        spacing: 16,
+        overflowSpacing: 8,
+        children: [leading, actionWrap],
+      );
+    }
     return _IdeModalFooterScope(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-        child:
-            customFooter ??
-            Row(
-              children: [
-                ?footerLeading,
-                const Spacer(),
-                if (actions case final actionList?)
-                  for (final (i, action) in actionList.indexed) ...[
-                    if (i > 0) const SizedBox(width: 8),
-                    action,
-                  ],
-              ],
-            ),
+        child: footerContent,
       ),
     );
   }

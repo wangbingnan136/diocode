@@ -64,7 +64,9 @@ void main() {
 
       expect(await client().read(root, at('b.txt')), 'one\r\ntwo\r\n');
       await client().write(root, at('b.txt'), 'one\ntwo\nthree\n');
-      // The file's own line endings are kept.
+      // Line endings are written as given, including explicit EOL changes.
+      expect(File(at('b.txt')).readAsStringSync(), 'one\ntwo\nthree\n');
+      await client().write(root, at('b.txt'), 'one\r\ntwo\r\nthree\r\n');
       expect(File(at('b.txt')).readAsStringSync(), 'one\r\ntwo\r\nthree\r\n');
     });
 
@@ -79,31 +81,29 @@ void main() {
         expect(decoded.encoding, 'gbk');
         expect(decoded.text, source);
 
-        // Saving keeps GBK and CRLF.
+        const updated = '-- 远程服务端脚本配置\r\nlocal id = 2\r\n';
+        // Saving keeps GBK and the line endings given.
         await client().writeEncoded(
           root,
           at('gbk.lua'),
-          '-- 远程服务端脚本配置\nlocal id = 2\n',
+          updated,
           expectedText: source,
         );
         expect(
           File(at('gbk.lua')).readAsBytesSync(),
-          TextEncodings.encode('-- 远程服务端脚本配置\r\nlocal id = 2\r\n', 'gbk'),
+          TextEncodings.encode(updated, 'gbk'),
         );
 
         // Converting to UTF-8 with BOM via writeEncoded.
         await client().writeEncoded(
           root,
           at('gbk.lua'),
-          '-- 远程服务端脚本配置\nlocal id = 2\n',
+          updated,
           encoding: 'utf8bom',
         );
         final converted = File(at('gbk.lua')).readAsBytesSync();
         expect(converted.sublist(0, 3), [0xEF, 0xBB, 0xBF]);
-        expect(
-          TextEncodings.decode(converted, 'utf8bom'),
-          '-- 远程服务端脚本配置\r\nlocal id = 2\r\n',
-        );
+        expect(TextEncodings.decode(converted, 'utf8bom'), updated);
       },
     );
 

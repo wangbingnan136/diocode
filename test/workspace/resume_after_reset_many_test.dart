@@ -124,6 +124,11 @@ void main() {
     for (final entry in resumes.entries) entry.sessionId,
   ];
 
+  Future<void> settleUsage(WidgetTester tester) async {
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 250));
+  }
+
   testWidgets('agents stopped one after another at the same limit all go '
       'on once it resets, then are no longer listed', (tester) async {
     await start(tester);
@@ -139,6 +144,7 @@ void main() {
     await elapse(tester, const Duration(hours: 1, minutes: 1));
     expect([continued('a'), continued('b'), continued('c')], [1, 1, 1]);
     expect(listed(), isEmpty);
+    await settleUsage(tester);
   });
 
   testWidgets('the setting off: none goes on, and none is listed past the '
@@ -152,6 +158,7 @@ void main() {
     await elapse(tester, const Duration(hours: 1, minutes: 1));
     expect([continued('a'), continued('b')], [0, 0]);
     expect(listed(), isEmpty);
+    await settleUsage(tester);
   });
 
   testWidgets('limits resetting at different times: each goes on at its '
@@ -167,6 +174,7 @@ void main() {
     await elapse(tester, const Duration(hours: 2));
     expect([continued('a'), continued('b')], [1, 1]);
     expect(listed(), isEmpty);
+    await settleUsage(tester);
   });
 
   testWidgets('stopped at the limit again as it goes on (the reset not '
@@ -198,6 +206,7 @@ void main() {
     await elapse(tester, const Duration(minutes: 2));
     expect(continued('a'), 2);
     expect(listed(), isEmpty);
+    await settleUsage(tester);
   });
 
   testWidgets('due while the app was closed: all go on as it opens, '
@@ -217,5 +226,6 @@ void main() {
     }
     expect([continued('a'), continued('b'), continued('c')], [1, 1, 0]);
     expect(listed(), isEmpty);
+    await settleUsage(tester);
   });
 }
