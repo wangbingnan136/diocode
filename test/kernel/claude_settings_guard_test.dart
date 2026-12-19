@@ -5,6 +5,7 @@ import 'package:baocode/kernel/agent_kernel.dart';
 import 'package:baocode/kernel/claude_code/claude_code_kernel.dart';
 import 'package:baocode/kernel/claude_code/claude_code_transport.dart';
 import 'package:baocode/kernel/claude_code/claude_settings_guard.dart';
+import 'package:baocode/kernel/kernel_types.dart' show KernelHealthStatus;
 import 'package:baocode/kernel/mock/mock_kernels.dart';
 import 'package:baocode/l10n/l10n.dart';
 import 'package:baocode/models/model_providers.dart';
@@ -593,16 +594,16 @@ void main() {
       // 1. Initial launch caches stale custom models from dirty settings.json.
       await guard.inspect();
       await ClaudeCodeKernel.refreshBuiltinModels();
+      // The earlier non-persistent probe also populated the cache, but
+      // closed its transport. Wait for the actual session before testing
+      // whether restoring the defaults releases it.
+      final ready = kernel.events.firstWhere(
+        (_) => kernel.health.status == KernelHealthStatus.ready,
+      );
       kernel.prepare();
-      await pumpEventQueue();
-      // Wait for async storage.json write triggered by _applyInitialize.
-      for (var i = 0; i < 40; i++) {
-        if (storage.get<List<Object?>>(ClaudeCodeKernel.modelCacheKey) !=
-            null) {
-          break;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await ready.timeout(const Duration(seconds: 5));
+      await storage.load();
+      expect(launches.last.persist, isTrue);
       expect(kernel.model.options.map((o) => o.id), ['default', 'fable']);
       expect(
         storage.get<List<Object?>>(ClaudeCodeKernel.modelCacheKey)?.length,
