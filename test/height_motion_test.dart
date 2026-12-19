@@ -9,6 +9,7 @@ import 'package:baocode/chat/chat_session.dart';
 import 'package:baocode/chat/composer/composer.dart';
 import 'package:baocode/chat/widgets/fold_line.dart';
 import 'package:baocode/chat/composer/composer_embeds.dart';
+import 'package:baocode/chat/widgets/chat_minimap.dart';
 import 'package:baocode/chat/selection/chat_selection.dart';
 import 'package:baocode/chat/widgets/tool_call_row.dart';
 import 'package:baocode/chat/widgets/user_message_bubble.dart';
@@ -214,6 +215,9 @@ void main() {
   testWidgets('the editor opens from the message down, and closes back', (
     tester,
   ) async {
+    final minimap = ChatMinimap.enabled.value;
+    ChatMinimap.enabled.value = false;
+    addTearDown(() => ChatMinimap.enabled.value = minimap);
     await pumpScreen(tester);
     await reveal(tester, '第 2 轮');
     final bubble = find.ancestor(
