@@ -95,6 +95,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   }
 
+  Future<void> settleUsage(WidgetTester tester) async {
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 250));
+  }
+
   testWidgets('usage limit: the workspace lists an agent stopped at it, '
       'and continues it once it resets', (tester) async {
     await hitLimit(tester);
@@ -112,6 +117,7 @@ void main() {
       contains('The usage limit has reset. Continue where you left off.'),
     );
     expect(resumes['session-1'], isNull);
+    await settleUsage(tester);
   });
 
   testWidgets('usage limit: a turn that goes through takes the agent off', (
@@ -123,6 +129,7 @@ void main() {
     clis.last.push({'type': 'result', 'subtype': 'success', 'is_error': false});
     await tester.pump(const Duration(milliseconds: 100));
     expect(resumes['session-1'], isNull);
+    await settleUsage(tester);
   });
 
   testWidgets('usage limit: switched to another provider while waiting, it '
@@ -139,6 +146,7 @@ void main() {
     now = now.add(const Duration(hours: 1, minutes: 1));
     await tester.pump(const Duration(hours: 1, minutes: 1));
     expect(clis.last.users.length, sent);
+    await settleUsage(tester);
   });
 
   testWidgets('usage limit: deleted, it is forgotten', (tester) async {
@@ -146,5 +154,6 @@ void main() {
     workspace.delete(kept());
     expect(resumes['session-1'], isNull);
     await tester.pump(const Duration(milliseconds: 100));
+    await settleUsage(tester);
   });
 }

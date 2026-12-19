@@ -1,5 +1,6 @@
 import 'package:baocode/platform/context_menu.dart';
 import 'package:baocode/settings/pages/general_page.dart';
+import 'package:baocode/settings/pages/settings_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -33,7 +34,11 @@ class _Menu implements ContextMenuInstaller {
       () async => calls.add('settings');
 }
 
-Future<_Menu> _pump(WidgetTester tester, _Menu menu) async {
+Future<_Menu> _pump(
+  WidgetTester tester,
+  _Menu menu, {
+  required String heading,
+}) async {
   tester.view.physicalSize = const Size(1000, 3200);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -42,13 +47,30 @@ Future<_Menu> _pump(WidgetTester tester, _Menu menu) async {
     const MaterialApp(home: Scaffold(body: GeneralSettingsPage())),
   );
   await tester.pumpAndSettle();
+  await tester.scrollUntilVisible(
+    find.text(heading),
+    400,
+    scrollable: find
+        .descendant(
+          of: find.byType(GeneralSettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .first,
+  );
+  await tester.pumpAndSettle();
   return menu;
 }
 
-Future<void> _tap(WidgetTester tester, String label) async {
-  await tester.ensureVisible(find.text(label));
+Finder _row(String heading) =>
+    find.ancestor(of: find.text(heading), matching: find.byType(SettingsRow));
+
+Finder _inRow(Finder row, String label) =>
+    find.descendant(of: row, matching: find.text(label));
+
+Future<void> _tap(WidgetTester tester, Finder target) async {
+  await tester.ensureVisible(target);
   await tester.pumpAndSettle();
-  await tester.tap(find.text(label));
+  await tester.tap(target);
 }
 
 void main() {
@@ -57,23 +79,24 @@ void main() {
 
   testWidgets('macOS: Finder\'s, turned on with its items named, off, and '
       'System Settings\' extensions a button away', (tester) async {
-    final menu = await _pump(tester, _Menu());
-    expect(find.text('Finder Context Menu'), findsOneWidget);
-    expect(find.text('Off'), findsOneWidget);
+    final menu = await _pump(tester, _Menu(), heading: 'Finder Context Menu');
+    final row = _row('Finder Context Menu');
+    expect(_inRow(row, 'Finder Context Menu'), findsOneWidget);
+    expect(_inRow(row, 'Off'), findsOneWidget);
 
-    await _tap(tester, 'Turn On');
+    await _tap(tester, _inRow(row, 'Turn On'));
     await tester.pumpAndSettle();
     expect(menu.calls, [
       (agent: 'Open with BaoCode', ide: 'Open with Fast Ide'),
     ]);
-    expect(find.text('On'), findsOneWidget);
+    expect(_inRow(row, 'On'), findsOneWidget);
 
-    await _tap(tester, 'Turn Off');
+    await _tap(tester, _inRow(row, 'Turn Off'));
     await tester.pumpAndSettle();
     expect(menu.calls.last, 'uninstall');
-    expect(find.text('Off'), findsOneWidget);
+    expect(_inRow(row, 'Off'), findsOneWidget);
 
-    await _tap(tester, 'System Settings…');
+    await _tap(tester, _inRow(row, 'System Settings…'));
     await tester.pump();
     expect(menu.calls.last, 'settings');
   }, variant: mac);
@@ -81,26 +104,36 @@ void main() {
   testWidgets('Windows: Explorer\'s; what failed is told under it', (
     tester,
   ) async {
-    await _pump(tester, _Menu(failure: 'Access is denied.'));
-    expect(find.text('File Explorer Context Menu'), findsOneWidget);
-    await _tap(tester, 'Turn On');
+    await _pump(
+      tester,
+      _Menu(failure: 'Access is denied.'),
+      heading: 'File Explorer Context Menu',
+    );
+    final row = _row('File Explorer Context Menu');
+    expect(_inRow(row, 'File Explorer Context Menu'), findsOneWidget);
+    await _tap(tester, _inRow(row, 'Turn On'));
     await tester.pumpAndSettle();
     expect(
-      find.text('Could not change the context menu: Access is denied.'),
+      _inRow(row, 'Could not change the context menu: Access is denied.'),
       findsOneWidget,
     );
-    expect(find.text('Off'), findsOneWidget);
+    expect(_inRow(row, 'Off'), findsOneWidget);
   }, variant: windows);
 
   testWidgets('a build without the Finder extension says so, its buttons '
       'off', (tester) async {
-    await _pump(tester, _Menu(status_: ContextMenuStatus.unsupported));
+    await _pump(
+      tester,
+      _Menu(status_: ContextMenuStatus.unsupported),
+      heading: 'Finder Context Menu',
+    );
+    final row = _row('Finder Context Menu');
     expect(
-      find.text('This build of the app has no Finder extension.'),
+      _inRow(row, 'This build of the app has no Finder extension.'),
       findsOneWidget,
     );
-    await _tap(tester, 'Turn On');
+    await _tap(tester, _inRow(row, 'Turn On'));
     await tester.pumpAndSettle();
-    expect(find.text('On'), findsNothing);
+    expect(_inRow(row, 'On'), findsNothing);
   }, variant: mac);
 }
