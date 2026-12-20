@@ -12,6 +12,7 @@ import '../base/give_way_row.dart';
 import '../base/smooth_scroll.dart';
 import '../chat/chat_keys.dart';
 import '../chat/composer/composer_mock_data.dart' show fuzzyMatch;
+import '../chat/conversation_text.dart';
 import '../chat/floating/floating_placement.dart';
 import '../chat/widgets/hover_builder.dart';
 import '../chat/widgets/inline_rename_field.dart';
@@ -4834,7 +4835,8 @@ class _ThreadRow extends StatelessWidget {
   final List<SidebarMenuItem> Function(List<AgentThread>) moveItems;
   final List<AgentThread> Function() dragThreads;
 
-  List<SidebarMenuItem> _items(AppLocalizations l10n) {
+  List<SidebarMenuItem> _items(BuildContext context) {
+    final l10n = context.l10n;
     final targets = menuTargets();
     final pinned = targets.every((thread) => thread.pinned);
     final archived = targets.every((thread) => thread.archived);
@@ -4913,13 +4915,26 @@ class _ThreadRow extends StatelessWidget {
         ),
       // Claude Code finds the conversation by it (none before the first
       // message).
-      if (thread.id case final id?)
+      if (thread.id case final id?) ...[
+        SidebarMenuItem(
+          l10n.sidebarCopyConversation,
+          icon: Icons.article_outlined,
+          onSelected: () =>
+              unawaited(copyConversation(context, thread, full: true)),
+        ),
+        SidebarMenuItem(
+          l10n.sidebarCopyConversationText,
+          icon: Icons.chat_bubble_outline_rounded,
+          onSelected: () =>
+              unawaited(copyConversation(context, thread, full: false)),
+        ),
         SidebarMenuItem(
           l10n.sidebarCopySessionId,
           icon: Icons.content_copy_rounded,
           onSelected: () =>
               unawaited(Clipboard.setData(ClipboardData(text: id))),
         ),
+      ],
       SidebarMenuItem(
         l10n.commonDelete,
         icon: Icons.delete_outline_rounded,
@@ -4932,7 +4947,7 @@ class _ThreadRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final row = SidebarMenu(
-      items: () => _items(context.l10n),
+      items: () => _items(context),
       placement: (side: FloatingSide.bottom, align: FloatingAlign.end),
       builder: (context, menu) => IdeListRow(
         height: height,

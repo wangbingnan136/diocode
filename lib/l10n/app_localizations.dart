@@ -3824,6 +3824,30 @@ abstract class AppLocalizations {
   /// **'Open Stash #{id}'**
   String sidebarOpenStash(int id);
 
+  /// An agent's menu: copies its whole conversation as Markdown, with every step (thoughts, tool calls and what they gave).
+  ///
+  /// In en, this message translates to:
+  /// **'Copy full conversation'**
+  String get sidebarCopyConversation;
+
+  /// An agent's menu: copies only what the user and the agent said in its conversation, as Markdown.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy messages only'**
+  String get sidebarCopyConversationText;
+
+  /// A copied conversation: the heading over the user's messages.
+  ///
+  /// In en, this message translates to:
+  /// **'User'**
+  String get conversationUser;
+
+  /// A copied conversation: the heading over the agent's replies and steps.
+  ///
+  /// In en, this message translates to:
+  /// **'Assistant'**
+  String get conversationAgent;
+
   /// An agent's menu in the sidebar: copies its conversation into a new agent, which opens.
   ///
   /// In en, this message translates to:
