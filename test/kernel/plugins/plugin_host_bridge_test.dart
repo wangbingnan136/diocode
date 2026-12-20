@@ -635,8 +635,9 @@ void main() {
       final p1 = makeProcess((ch, msg) {
         final id = msg['id'];
         if (id == null) return;
-        if (msg['method'] == 'initialize')
+        if (msg['method'] == 'initialize') {
           ch.sendResult(id, {'protocolVersion': 2});
+        }
         if (msg['method'] == 'session/create') {
           strictParams = (msg['params']! as Map).cast();
           ch.sendResult(id, {'ok': true});
@@ -676,8 +677,9 @@ void main() {
       final p2 = makeProcess((ch, msg) {
         final id = msg['id'];
         if (id == null) return;
-        if (msg['method'] == 'initialize')
+        if (msg['method'] == 'initialize') {
           ch.sendResult(id, {'protocolVersion': 2});
+        }
         if (msg['method'] == 'session/create') {
           remoteParams = (msg['params']! as Map).cast();
           ch.sendResult(id, {'ok': true});
