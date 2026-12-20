@@ -201,6 +201,32 @@ Future<Map<String, Object?>> _postJson(
   }
 }
 
+// Subscribe before sending. A loaded runner can take more than a second
+// to create the session or finish a loopback request.
+Future<Map<String, Object?>> _control(
+  PluginClaudeTransport transport,
+  String id,
+  String subtype, [
+  Map<String, Object?> extra = const {},
+]) async {
+  final reply = transport.messages.firstWhere(
+    (m) => m['type'] == 'control_response' &&
+        (m['response'] as Map)['request_id'] == id,
+  );
+  transport.write({
+    'type': 'control_request',
+    'request_id': id,
+    'request': {'subtype': subtype, ...extra},
+  });
+  final message = await reply.timeout(
+    const Duration(seconds: 10),
+    onTimeout: () => fail('Timed out waiting for $subtype ($id)'),
+  );
+  final response = message['response']! as Map;
+  expect(response['subtype'], 'success', reason: '$subtype ($id) failed: ${response['error']}');
+  return (response['response']! as Map).cast();
+}
+
 void main() {
   group('sanitizePluginMcpConfig & enabledPluginMcpServers', () {
     late Directory temp;
@@ -353,11 +379,15 @@ void main() {
     test('bridges user HTTP + colon-named plugin MCP alongside baocode SDK, enforces switches, augments mcp_status, and closes cleanly', () async {
       await HttpOverrides.runWithHttpOverrides(() async {
         final upstreamDeleted = <String>[];
+        final disconnected = Completer<void>();
         final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => upstream.close(force: true));
         upstream.listen((req) async {
           if (req.method == 'DELETE') {
             upstreamDeleted.add(req.uri.path);
+            if (upstreamDeleted.contains('/user') && upstreamDeleted.contains('/db') && !disconnected.isCompleted) {
+              disconnected.complete();
+            }
             req.response.statusCode = 200;
             await req.response.close();
             return;
@@ -445,13 +475,9 @@ void main() {
         );
         addTearDown(transport.close);
 
-        final responses = <String, Map<String, Object?>>{};
         final sdkCalls = <String>[];
         final sub = transport.messages.listen((msg) {
-          if (msg['type'] == 'control_response') {
-            final r = (msg['response']! as Map).cast<String, Object?>();
-            responses[r['request_id']! as String] = r;
-          } else if (msg['type'] == 'control_request') {
+          if (msg['type'] == 'control_request') {
             final req = (msg['request']! as Map).cast<String, Object?>();
             if (req['subtype'] == 'mcp_message') {
               sdkCalls.add(req['server_name']! as String);
@@ -474,23 +500,7 @@ void main() {
         });
         addTearDown(sub.cancel);
 
-        Future<Map<String, Object?>> control(
-          String id,
-          String subtype, [
-          Map<String, Object?> extra = const {},
-        ]) async {
-          transport.write({
-            'type': 'control_request',
-            'request_id': id,
-            'request': {'subtype': subtype, ...extra},
-          });
-          for (var i = 0; i < 100 && !responses.containsKey(id); i++) {
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-          }
-          return (responses.remove(id)!['response']! as Map).cast();
-        }
-
-        await control('c1', 'initialize', {'sdkMcpServers': ['baocode']});
+        await _control(transport, 'c1', 'initialize', {'sdkMcpServers': ['baocode']});
         final servers = (createParams!['mcpServers']! as List)
             .cast<Map<String, Object?>>();
         final byName = {for (final s in servers) s['name']! as String: s};
@@ -544,7 +554,7 @@ void main() {
         expect((((dbCall['result']! as Map)['content']! as List).single as Map)['text'], 'ok:/db');
 
         // claude-stream mcp_status is augmented with host-bridged servers (including disabled).
-        final status = await control('c2', 'mcp_status');
+        final status = await _control(transport, 'c2', 'mcp_status');
         final statusList = (status['mcpServers']! as List).cast<Map<String, Object?>>();
         final statusByName = {for (final s in statusList) s['name']: s['status']};
         expect(statusByName['user-http'], 'connected');
@@ -552,7 +562,7 @@ void main() {
         expect(statusByName['off-srv'], 'disabled');
 
         // Mid-session apply_flag_settings disables user-http via denyRules & invokes hook.
-        await control('c3', 'apply_flag_settings', {
+        await _control(transport, 'c3', 'apply_flag_settings', {
           'settings': launch.switchSettings(
             const ExtensionSwitches(disabledServers: {'off-srv', 'user-http'}),
             whole: true,
@@ -567,7 +577,7 @@ void main() {
         expect((deniedAfter['error']! as Map)['code'], -32000);
 
         transport.close();
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await disconnected.future.timeout(const Duration(seconds: 10));
         expect(upstreamDeleted, containsAll(['/user', '/db']));
       }, _RealHttpOverrides());
     });
@@ -603,10 +613,7 @@ void main() {
         createKernel: (ctx) => makeKernel(ctx, p1),
       );
       addTearDown(t1.close);
-      t1.write({'type': 'control_request', 'request_id': 'i1', 'request': {'subtype': 'initialize'}});
-      for (var i = 0; i < 50 && strictParams == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await _control(t1, 'i1', 'initialize');
       expect(
         (strictParams!['mcpServers']! as List).map((s) => (s as Map)['name']),
         ['baocode'],
@@ -655,10 +662,7 @@ void main() {
         createKernel: (ctx) => makeKernel(ctx, p2),
       );
       addTearDown(t2.close);
-      t2.write({'type': 'control_request', 'request_id': 'i2', 'request': {'subtype': 'initialize'}});
-      for (var i = 0; i < 50 && remoteParams == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await _control(t2, 'i2', 'initialize');
       expect(briefLoaderCalls, 0);
       expect(remoteParams!['sdkServers'], ['baocode']);
       expect(
@@ -717,7 +721,8 @@ void main() {
         ..writeAsStringSync('---\npaths:\n  - "lib/**"\n---\nHIDDEN_BODY');
 
       Map<String, Object?>? createParams;
-      final rawMessages = <Map<String, Object?>>[];
+      final rawMessages = StreamController<Map<String, Object?>>.broadcast();
+      addTearDown(rawMessages.close);
       final proc = makeProcess((ch, msg) {
         final id = msg['id'];
         if (id == null) return;
@@ -751,18 +756,7 @@ void main() {
       );
       addTearDown(transport.close);
 
-      final doneIds = <String>{};
-      final sub = transport.messages.listen((m) {
-        if (m['type'] == 'control_response') {
-          doneIds.add((m['response']! as Map)['request_id']! as String);
-        }
-      });
-      addTearDown(sub.cancel);
-
-      transport.write({'type': 'control_request', 'request_id': 'init', 'request': {'subtype': 'initialize'}});
-      for (var i = 0; i < 100 && !doneIds.contains('init'); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await _control(transport, 'init', 'initialize');
       final initialBrief = createParams!['brief']! as Map<String, Object?>;
       expect(initialBrief['text'], contains('Use AGENTS rules.'));
       expect(initialBrief['text'], contains('lib/**'));
@@ -773,37 +767,22 @@ void main() {
       );
 
       // Effort-only change does NOT attach _brief.
-      transport.write({
-        'type': 'control_request',
-        'request_id': 'eff',
-        'request': {'subtype': 'apply_flag_settings', 'settings': {'effortLevel': 'high'}},
+      await _control(transport, 'eff', 'apply_flag_settings', {
+        'settings': {'effortLevel': 'high'},
       });
-      for (var i = 0; i < 50 && !doneIds.contains('eff'); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      final u1 = rawMessages.stream.first;
       transport.write({'type': 'user', 'uuid': 'u1', 'message': {'role': 'user', 'content': 'hi'}});
-      for (var i = 0; i < 50 && rawMessages.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect(rawMessages.single.containsKey('_brief'), isFalse);
+      final u1Data = await u1.timeout(const Duration(seconds: 10));
+      expect(u1Data.containsKey('_brief'), isFalse);
 
       // skillOverrides invalidates cached brief and attaches updated _brief.
-      transport.write({
-        'type': 'control_request',
-        'request_id': 'sw',
-        'request': {
-          'subtype': 'apply_flag_settings',
-          'settings': {'skillOverrides': {'sync-s': 'off'}},
-        },
+      await _control(transport, 'sw', 'apply_flag_settings', {
+        'settings': {'skillOverrides': {'sync-s': 'off'}},
       });
-      for (var i = 0; i < 50 && !doneIds.contains('sw'); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      final u2 = rawMessages.stream.first;
       transport.write({'type': 'user', 'uuid': 'u2', 'message': {'role': 'user', 'content': 'next'}});
-      for (var i = 0; i < 100 && rawMessages.length < 2; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      final updated = rawMessages[1]['_brief']! as Map<String, Object?>;
+      final u2Data = await u2.timeout(const Duration(seconds: 10));
+      final updated = u2Data['_brief']! as Map<String, Object?>;
       expect(
         (updated['skills']! as List).map((s) => (s as Map)['name']),
         ['bundled-skill'],
@@ -820,8 +799,8 @@ void main() {
         },
       });
 
-      final sentTurns = <Map<String, Object?>>[];
-      var turnNum = 0;
+      final sentTurns = StreamController<Map<String, Object?>>.broadcast();
+      addTearDown(sentTurns.close);
       final proc = makeProcess((ch, msg) {
         final id = msg['id'];
         if (id == null) return;
@@ -838,7 +817,6 @@ void main() {
           case 'session/send':
             final turn = ((msg['params']! as Map)['turn']! as Map).cast<String, Object?>();
             sentTurns.add(turn);
-            turnNum++;
             ch.sendResult(id, {'ok': true});
             ch.sendNotification('session/event', {
               'instanceId': 'inst-1',
@@ -861,40 +839,24 @@ void main() {
       );
       addTearDown(transport.close);
 
-      final emitted = <Map<String, Object?>>[];
-      final sub = transport.messages.listen(emitted.add);
-      addTearDown(sub.cancel);
-
+      final t1 = sentTurns.stream.first;
       transport.write({'type': 'user', 'uuid': 't1', 'message': {'role': 'user', 'content': 'first'}});
-      for (var i = 0; i < 100 && turnNum < 1; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect((sentTurns[0]['notes'] as List? ?? const []), isEmpty);
+      final t1Data = await t1.timeout(const Duration(seconds: 10));
+      expect((t1Data['notes'] as List? ?? const []), isEmpty);
 
       // mcp_status merges plugin-reported and host-bridged servers.
-      transport.write({'type': 'control_request', 'request_id': 'ms', 'request': {'subtype': 'mcp_status'}});
-      for (var i = 0; i < 50 && !emitted.any((m) => (m['response'] as Map?)?['request_id'] == 'ms'); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      final msResp = emitted.firstWhere((m) => (m['response'] as Map?)?['request_id'] == 'ms');
-      final msList = (((msResp['response']! as Map)['response']! as Map)['mcpServers']! as List)
-          .cast<Map<String, Object?>>();
+      final status = await _control(transport, 'ms', 'mcp_status');
+      final msList = (status['mcpServers']! as List).cast<Map<String, Object?>>();
       expect(msList.map((s) => s['name']), unorderedEquals(['plugin-only', 'host-only']));
 
       // Disable skill 'alpha' -> turn 2 gets concise brief-change note.
-      transport.write({
-        'type': 'control_request',
-        'request_id': 'sw',
-        'request': {'subtype': 'apply_flag_settings', 'settings': {'skillOverrides': {'alpha': 'off'}}},
+      await _control(transport, 'sw', 'apply_flag_settings', {
+        'settings': {'skillOverrides': {'alpha': 'off'}},
       });
-      for (var i = 0; i < 50 && !emitted.any((m) => (m['response'] as Map?)?['request_id'] == 'sw'); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      final t2 = sentTurns.stream.first;
       transport.write({'type': 'user', 'uuid': 't2', 'message': {'role': 'user', 'content': 'second'}});
-      for (var i = 0; i < 100 && turnNum < 2; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      final notes = (sentTurns[1]['notes']! as List).cast<String>();
+      final t2Data = await t2.timeout(const Duration(seconds: 10));
+      final notes = (t2Data['notes']! as List).cast<String>();
       expect(notes.any((n) => n.contains('<system-reminder>') && n.contains('alpha')), isTrue);
     });
 
@@ -1094,26 +1056,7 @@ void main() {
         );
         addTearDown(transport.close);
 
-        final doneIds = <String>{};
-        final sub = transport.messages.listen((m) {
-          if (m['type'] == 'control_response') {
-            doneIds.add((m['response']! as Map)['request_id']! as String);
-          }
-        });
-        addTearDown(sub.cancel);
-
-        Future<void> ctrl(String id, String subtype, [Map<String, Object?> extra = const {}]) async {
-          transport.write({
-            'type': 'control_request',
-            'request_id': id,
-            'request': {'subtype': subtype, ...extra},
-          });
-          for (var i = 0; i < 100 && !doneIds.contains(id); i++) {
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-          }
-        }
-
-        await ctrl('i1', 'initialize');
+        await _control(transport, 'i1', 'initialize');
         final servers = (createParams!['mcpServers']! as List).cast<Map<String, Object?>>();
         expect(servers.map((s) => s['name']), ['active-srv']);
         final url = servers.single['url']! as String;
@@ -1129,7 +1072,7 @@ void main() {
         );
 
         // Permissions-only update clears disabled servers/tools AND strips stale keys from merged settings.
-        await ctrl('s1', 'apply_flag_settings', {
+        await _control(transport, 's1', 'apply_flag_settings', {
           'settings': {'permissions': {'deny': <String>[]}},
         });
         expect(flagSnapshots.single.containsKey(ExtensionSwitches.serversKey), isFalse);
