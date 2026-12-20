@@ -4931,8 +4931,7 @@ class _ThreadRow extends StatelessWidget {
         SidebarMenuItem(
           l10n.sidebarCopySessionId,
           icon: Icons.content_copy_rounded,
-          onSelected: () =>
-              unawaited(Clipboard.setData(ClipboardData(text: id))),
+          onSelected: () => unawaited(copySessionId(context, id)),
         ),
       ],
       SidebarMenuItem(

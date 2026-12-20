@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:bao_remote/claude.dart' show ClaudeHistoryPage;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -92,6 +95,7 @@ Future<Workspace> pumpKept(
   WidgetTester tester,
   KeptCatalog catalog, {
   PreferenceStore? preferences,
+  ClaudeHistoryPager? readHistoryPage,
 }) async {
   tester.view.physicalSize = const Size(1400, 900);
   tester.view.devicePixelRatio = 1;
@@ -103,8 +107,12 @@ Future<Workspace> pumpKept(
     icon: Icons.auto_awesome_rounded,
     description: '',
     catalog: catalog,
-    create: (context) =>
-        ClaudeCodeKernel(claude, context, start: MockClaudeCodeTransport.start),
+    create: (context) => ClaudeCodeKernel(
+      claude,
+      context,
+      start: MockClaudeCodeTransport.start,
+      readHistoryPage: readHistoryPage,
+    ),
   );
   final workspace = Workspace(kernels: [claude], preferences: preferences);
   await tester.pumpWidget(BaoCodeApp(workspace: workspace));
@@ -595,18 +603,13 @@ void main() {
     }
   });
 
-  testWidgets('an agent\'s menu copies its session id, once it has one', (
-    tester,
-  ) async {
-    final workspace = await pumpKept(
-      tester,
-      KeptCatalog([kept('a1', '/tmp/a', 1), kept('a2', '/tmp/a', 2)]),
-    );
+  List<String> captureCopies(WidgetTester tester, {bool reject = false}) {
     final copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
       (call) async {
         if (call.method == 'Clipboard.setData') {
+          if (reject) throw PlatformException(code: 'denied');
           copied.add((call.arguments as Map)['text'] as String);
         }
         return null;
@@ -619,17 +622,162 @@ void main() {
       ),
     );
 
-    await pickFromMenu(tester, 'Chat a2', 'Copy session ID');
-    expect(copied, ['a2']);
+    return copied;
+  }
 
-    // Its conversation, read first (none here): copied, and said so.
+  ClaudeHistoryPage page(String text, {String? earlier}) => ClaudeHistoryPage([
+    {
+      'type': 'user',
+      'uuid': text,
+      'message': {'role': 'user', 'content': text},
+    },
+  ], earlier: earlier);
+
+  testWidgets('copy conversation waits for all pages in chronological order', (
+    tester,
+  ) async {
+    final first = Completer<ClaudeHistoryPage>();
+    final workspace = await pumpKept(
+      tester,
+      KeptCatalog([kept('a1', '/tmp/a', 1), kept('a2', '/tmp/a', 2)]),
+      readHistoryPage: (record, {required turns, before}) async {
+        if (record.id != 'a2') return page('other');
+        return before == null ? first.future : page('older');
+      },
+    );
+    final copied = captureCopies(tester);
+    final selected = workspace.current;
     await pickFromMenu(tester, 'Chat a2', 'Copy messages only');
+    expect(copied, isEmpty);
+    first.complete(page('latest', earlier: 'latest'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(copied, hasLength(2));
+    expect(copied, ['## User\n\nolder\n\n## User\n\nlatest']);
+    expect(workspace.current, same(selected));
     expect(find.text('Copied'), findsOneWidget);
+    expect(find.text('Undo'), findsNothing);
     await tester.pump(const Duration(seconds: 3));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Copied'), findsNothing);
+  });
+
+  testWidgets(
+    'copy conversation retries a failed page without copying the error',
+    (tester) async {
+      var attempts = 0;
+      await pumpKept(
+        tester,
+        KeptCatalog([kept('a1', '/tmp/a', 1), kept('a2', '/tmp/a', 2)]),
+        readHistoryPage: (record, {required turns, before}) async {
+          if (record.id != 'a2') return page('other');
+          if (before == null) return page('latest', earlier: 'latest');
+          if (++attempts == 1) throw StateError('offline');
+          return page('older');
+        },
+      );
+      final copied = captureCopies(tester);
+      await pickFromMenu(tester, 'Chat a2', 'Copy full conversation');
+      expect(copied, isEmpty);
+      await pickFromMenu(tester, 'Chat a2', 'Copy full conversation');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(copied, ['## User\n\nolder\n\n## User\n\nlatest']);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(milliseconds: 300));
+    },
+  );
+
+  testWidgets('copy conversation never replaces a newer session ID copy', (
+    tester,
+  ) async {
+    final slow = Completer<ClaudeHistoryPage>();
+    await pumpKept(
+      tester,
+      KeptCatalog([kept('a1', '/tmp/a', 1), kept('a2', '/tmp/a', 2)]),
+      readHistoryPage: (record, {required turns, before}) async =>
+          record.id == 'a2' ? slow.future : page('other'),
+    );
+    final copied = captureCopies(tester);
+    await pickFromMenu(tester, 'Chat a2', 'Copy messages only');
+    await pickFromMenu(tester, 'Chat a1', 'Copy session ID');
+    slow.complete(page('late'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(copied, ['a1']);
+    expect(find.text('Copied'), findsNothing);
+  });
+
+  testWidgets('copy conversation leaves the Undo action available', (
+    tester,
+  ) async {
+    final workspace = await pumpKept(
+      tester,
+      KeptCatalog([kept('a1', '/tmp/a', 1), kept('a2', '/tmp/a', 2)]),
+      readHistoryPage: (record, {required turns, before}) async =>
+          page(record.id),
+    );
+    final copied = captureCopies(tester);
+    final removed = keptThread(workspace, 'a2');
+    await pickFromMenu(tester, 'Chat a2', 'Delete');
+    await pickFromMenu(tester, 'Chat a1', 'Copy messages only');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(copied, ['## User\n\na1']);
+    await tester.tap(find.text('Undo'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(workspace.threads, contains(removed));
+  });
+
+  for (final failure in [
+    'first page',
+    'earlier page',
+    'timeout',
+    'clipboard',
+  ]) {
+    testWidgets('copy conversation preserves clipboard on $failure failure', (
+      tester,
+    ) async {
+      await pumpKept(
+        tester,
+        KeptCatalog([kept('a1', '/tmp/a', 1), kept('a2', '/tmp/a', 2)]),
+        readHistoryPage: (record, {required turns, before}) async {
+          if (record.id != 'a2' || failure == 'clipboard') return page('ready');
+          if (failure == 'timeout') {
+            return Completer<ClaudeHistoryPage>().future;
+          }
+          if (failure == 'first page' || before != null) {
+            throw StateError('offline');
+          }
+          return page('only the end', earlier: 'more');
+        },
+      );
+      final copied = captureCopies(tester, reject: failure == 'clipboard');
+      await pickFromMenu(tester, 'Chat a2', 'Copy full conversation');
+      if (failure == 'timeout') await tester.pump(const Duration(seconds: 31));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(copied, isEmpty);
+      expect(find.text('Copied'), findsNothing);
+      expect(find.text('Could not copy conversation'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+  }
+
+  testWidgets('an agent\'s menu copies its session id, once it has one', (
+    tester,
+  ) async {
+    final workspace = await pumpKept(
+      tester,
+      KeptCatalog([kept('a1', '/tmp/a', 1), kept('a2', '/tmp/a', 2)]),
+    );
+    final copied = captureCopies(tester);
+    await pickFromMenu(tester, 'Chat a2', 'Copy session ID');
+    expect(copied, ['a2']);
+
+    // An empty conversation must not erase the previously copied ID.
+    await pickFromMenu(tester, 'Chat a2', 'Copy messages only');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(copied, ['a2']);
+    expect(find.text('Nothing to copy'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 300));
 
     // A new agent has no session until its first message.
     workspace.create(project: workspace.projects.single);

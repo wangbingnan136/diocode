@@ -24,12 +24,41 @@ String conversationText(
   String? speaker;
   for (final item in items) {
     final (who, text) = switch (item) {
-      UserMessageItem(:final text, :final fromAgent) => (
+      UserMessageItem(queued: true) => (null, ''),
+      UserMessageItem(:final text, :final fromAgent, :final images) => (
         fromAgent ?? l10n.conversationUser,
-        text,
+        [
+          if (text.isNotEmpty) text,
+          for (final image in images)
+            if (image.number == null)
+              '[${l10n.shownImage}]'
+            else if (!text.contains(imageReference(image.number!)))
+              imageReference(image.number!),
+        ].join(' '),
       ),
       AssistantTextItem(:final text) => (l10n.conversationAgent, text),
       LiveStatusItem() => (null, ''),
+      AgentItem(
+        :final description,
+        :final prompt,
+        :final children,
+        :final result,
+      )
+          when full =>
+        (
+          l10n.conversationAgent,
+          [
+            description,
+            if (prompt != null && prompt != description) prompt,
+            if (children.isNotEmpty)
+              conversationText(children, full: true, l10n: l10n),
+            if (result != null &&
+                !children.whereType<AssistantTextItem>().any(
+                  (child) => child.text == result,
+                ))
+              result,
+          ].join('\n\n'),
+        ),
       _ when full => (
         l10n.conversationAgent,
         chatItemPlainText(item, expanded: true, l10n: l10n),
@@ -38,10 +67,10 @@ String conversationText(
     };
     if (who == null || text.trim().isEmpty) continue;
     if (item is UserMessageItem || who != speaker) parts.add('## $who');
-    speaker = who;
+    speaker = item is UserMessageItem ? null : who;
     parts.add(
       item is UserMessageItem || item is AssistantTextItem
-          ? text.trim()
+          ? text.trimRight()
           : _fenced(text.trimRight()),
     );
   }
@@ -57,33 +86,53 @@ String _fenced(String text) {
   return '$fence\n$text\n$fence';
 }
 
-/// Copies [thread]'s whole conversation ([conversationText]): opened if it
-/// was not, as a click on it does, and read back to its start; then says
-/// so at the window's bottom, where [context] still is.
+// A delayed remote read must not replace a newer copy from either menu.
+int _copyRequest = 0;
+
+Future<void> copySessionId(BuildContext context, String id) async {
+  if (!context.mounted) return;
+  final request = ++_copyRequest;
+  try {
+    await Clipboard.setData(ClipboardData(text: id));
+  } on Object {
+    if (context.mounted && request == _copyRequest) {
+      showUndoToast(
+        context,
+        context.l10n.copyFailed,
+        shown: const Duration(seconds: 3),
+      );
+    }
+  }
+}
+
+/// Copy only a complete conversation. A read failure or an empty selection
+/// leaves the previous clipboard contents untouched.
 Future<void> copyConversation(
   BuildContext context,
   AgentThread thread, {
   required bool full,
 }) async {
+  if (!context.mounted) return;
+  final request = ++_copyRequest;
   final l10n = context.l10n;
-  final session = thread.session;
-  // As session_read waits for it; a remote host's may take a while.
-  for (var i = 0; i < 300 && session.loadingHistory; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+  var message = l10n.conversationCopyFailed;
+  try {
+    final items = await thread.session.readConversation();
+    if (request != _copyRequest) return;
+    if (items != null) {
+      final text = conversationText(items, full: full, l10n: l10n);
+      if (text.isEmpty) {
+        message = l10n.conversationCopyEmpty;
+      } else {
+        await Clipboard.setData(ClipboardData(text: text));
+        message = l10n.turnCopied;
+      }
+    }
+  } on Object {
+    // A host or the system clipboard can be unavailable.
+    message = l10n.conversationCopyFailed;
   }
-  while (session.hasEarlierHistory) {
-    final before = session.prependedCount;
-    await session.loadEarlier();
-    // A read that failed added nothing: copy what there is, not spin.
-    if (session.prependedCount == before) break;
-  }
-  final text = conversationText(
-    [for (var i = 0; i < session.itemCount; i++) session.itemAt(i)],
-    full: full,
-    l10n: l10n,
-  );
-  await Clipboard.setData(ClipboardData(text: text));
-  if (context.mounted) {
-    showUndoToast(context, l10n.turnCopied, shown: const Duration(seconds: 2));
+  if (context.mounted && request == _copyRequest) {
+    showUndoToast(context, message, shown: const Duration(seconds: 2));
   }
 }

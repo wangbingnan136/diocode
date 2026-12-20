@@ -2078,6 +2078,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sidebarCopyConversationText => '复制纯对话';
 
   @override
+  String get copyFailed => '复制失败';
+
+  @override
+  String get conversationCopyFailed => '无法复制对话';
+
+  @override
+  String get conversationCopyEmpty => '没有可复制的内容';
+
+  @override
   String get conversationUser => '用户';
 
   @override

@@ -2134,6 +2134,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sidebarCopyConversationText => 'Copy messages only';
 
   @override
+  String get copyFailed => 'Copy failed';
+
+  @override
+  String get conversationCopyFailed => 'Could not copy conversation';
+
+  @override
+  String get conversationCopyEmpty => 'Nothing to copy';
+
+  @override
   String get conversationUser => 'User';
 
   @override

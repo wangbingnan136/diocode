@@ -326,6 +326,7 @@ class ClaudeCodeKernel
   /// What to read the turns before those read by, if there are some.
   String? _earlier;
   Future<void>? _earlierLoad;
+  bool _earlierFailed = false;
 
   /// How what was read begins, where that is within a turn (a long one is
   /// cut so; see [ClaudeTranslator.head]): the turn the page before it ends
@@ -4140,9 +4141,14 @@ class ClaudeCodeKernel
       _headKernel = translator.hasHeadAssistant
           ? null
           : (translator.firstPromptKernel ?? _headKernel);
+      if (_earlierFailed) {
+        _earlierFailed = false;
+        emit(ItemRemoved(nextSeq, 'history-error'));
+      }
       emit(HistoryPrepended(nextSeq, prepended));
     } on Object catch (error) {
       if (_disposed) return;
+      _earlierFailed = true;
       emit(
         ItemUpserted(
           nextSeq,

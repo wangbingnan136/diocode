@@ -351,6 +351,35 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
     _ => Future.value(),
   };
 
+  /// A stable snapshot for export, or null if any part could not be read.
+  /// A page can already be loading for a view of this same conversation.
+  Future<List<ChatItem>?> readConversation() async {
+    const timeout = Duration(seconds: 30);
+    if (_disposed) return null;
+    if (loadingHistory || loadingEarlier) {
+      final ready = Completer<void>();
+      void check() {
+        if (!loadingHistory && !loadingEarlier && !ready.isCompleted) {
+          ready.complete();
+        }
+      }
+
+      addListener(check);
+      try {
+        await ready.future.timeout(timeout);
+      } finally {
+        removeListener(check);
+      }
+    }
+    while (!_disposed && hasEarlierHistory) {
+      final before = prependedCount;
+      await loadEarlier().timeout(timeout);
+      if (hasEarlierHistory && prependedCount == before) return null;
+    }
+    if (_disposed || _transcript.indexOf('history-error') != null) return null;
+    return [for (var i = 0; i < _transcript.length; i++) _transcript.itemAt(i)];
+  }
+
   /// Searches unloaded earlier turns for [pattern] via the session's turn
   /// index. Returns matching turns oldest first, or empty when unavailable.
   Future<List<({String promptUuid, int occurrences})>> searchEarlier(

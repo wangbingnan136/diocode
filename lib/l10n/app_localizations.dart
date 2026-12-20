@@ -3836,6 +3836,24 @@ abstract class AppLocalizations {
   /// **'Copy messages only'**
   String get sidebarCopyConversationText;
 
+  /// No description provided for @copyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy failed'**
+  String get copyFailed;
+
+  /// No description provided for @conversationCopyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not copy conversation'**
+  String get conversationCopyFailed;
+
+  /// No description provided for @conversationCopyEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing to copy'**
+  String get conversationCopyEmpty;
+
   /// A copied conversation: the heading over the user's messages.
   ///
   /// In en, this message translates to:

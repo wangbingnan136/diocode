@@ -22,14 +22,17 @@ void showUndoToast(
 }) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
-  _UndoToast.current?.call();
+  // Copy feedback must not take away the chance to undo a deletion.
+  final current = _UndoToast.active[overlay];
+  if (current != null && current.canUndo && onUndo == null) return;
+  current?.remove();
   late final OverlayEntry entry;
   // Once: by a newer one, or when it is done, whichever comes first.
   var removed = false;
   void remove() {
     if (removed) return;
     removed = true;
-    if (_UndoToast.current == remove) _UndoToast.current = null;
+    _UndoToast.active[overlay] = null;
     entry.remove();
   }
 
@@ -41,7 +44,7 @@ void showUndoToast(
       onDone: remove,
     ),
   );
-  _UndoToast.current = remove;
+  _UndoToast.active[overlay] = (remove: remove, canUndo: onUndo != null);
   overlay.insert(entry);
 }
 
@@ -54,7 +57,7 @@ class _UndoToast extends StatefulWidget {
   });
 
   /// Takes the one showing away.
-  static VoidCallback? current;
+  static final active = Expando<({VoidCallback remove, bool canUndo})>();
 
   final String message;
   final VoidCallback? onUndo;

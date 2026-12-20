@@ -75,7 +75,7 @@ List<IdeMenuAction> ideAgentMenuActions(
       ),
       IdeMenuAction(
         l10n.sidebarCopySessionId,
-        onSelected: () => unawaited(Clipboard.setData(ClipboardData(text: id))),
+        onSelected: () => unawaited(copySessionId(context, id)),
       ),
     ],
   ];

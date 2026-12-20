@@ -77,11 +77,11 @@ void main() {
 
   testWidgets('Open Project on this machine, or All, picks a folder here '
       'though the open agent is on a host', (tester) async {
-    final picked = <String>[];
+    var pickDirectoryCalls = 0;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('baocode/window'),
       (call) async {
-        if (call.method == 'pickDirectory') picked.add(call.method);
+        if (call.method == 'pickDirectory') pickDirectoryCalls++;
         return null;
       },
     );
@@ -99,13 +99,13 @@ void main() {
     await tester.pump();
     await tester.tap(inSidebar(find.text('Open Project')));
     await tester.pump();
-    expect(picked, ['pickDirectory']);
+    expect(pickDirectoryCalls, 1);
 
     workspace.sidebarAllHosts = true;
     await tester.pump();
     await tester.tap(inSidebar(find.text('Open Project')));
     await tester.pump();
-    expect(picked, ['pickDirectory', 'pickDirectory']);
+    expect(pickDirectoryCalls, 2);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a folder opened on a host: the sidebar lists that host, and '

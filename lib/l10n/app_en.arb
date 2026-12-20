@@ -1129,6 +1129,9 @@
   "@sidebarCopyConversationText": {
     "description": "An agent's menu: copies only what the user and the agent said in its conversation, as Markdown."
   },
+  "copyFailed": "Copy failed",
+  "conversationCopyFailed": "Could not copy conversation",
+  "conversationCopyEmpty": "Nothing to copy",
   "conversationUser": "User",
   "@conversationUser": {
     "description": "A copied conversation: the heading over the user's messages."
