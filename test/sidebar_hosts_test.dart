@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:baocode/icons/project_icon.dart';
 import 'package:baocode/kernel/agent_kernel.dart';
@@ -72,6 +73,39 @@ void main() {
     workspace.sidebarHost = 'box';
     await tester.pump();
     expect(inSidebar(find.text('Open Project')), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('Open Project on this machine, or All, picks a folder here '
+      'though the open agent is on a host', (tester) async {
+    final picked = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('baocode/window'),
+      (call) async {
+        if (call.method == 'pickDirectory') picked.add(call.method);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('baocode/window'),
+        null,
+      ),
+    );
+    final workspace = await pumpLoaded(tester);
+    await workspace.openFolder('ssh://dev/srv/app');
+    expect(workspace.current?.project.host, 'dev');
+
+    workspace.sidebarHost = null;
+    await tester.pump();
+    await tester.tap(inSidebar(find.text('Open Project')));
+    await tester.pump();
+    expect(picked, ['pickDirectory']);
+
+    workspace.sidebarAllHosts = true;
+    await tester.pump();
+    await tester.tap(inSidebar(find.text('Open Project')));
+    await tester.pump();
+    expect(picked, ['pickDirectory', 'pickDirectory']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a folder opened on a host: the sidebar lists that host, and '

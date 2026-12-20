@@ -318,8 +318,8 @@ class Sidebar extends StatefulWidget {
   /// Where rows are dragged to show beside the open agent; none when null.
   final ChatDrag? drag;
 
-  /// Asks for a folder to open as a project; null where there is none to
-  /// ask (the web).
+  /// Asks for a folder of this machine to open as a project, wherever the
+  /// open agent is; null where there is none to ask (the web).
   final VoidCallback? onOpenFolder;
 
   /// Adds an SSH host (connected to, then a folder there to open, or not),

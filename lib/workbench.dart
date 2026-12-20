@@ -3732,7 +3732,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
         _closeCustomize();
         onOpened?.call();
       },
-      onOpenFolder: WindowControls.canPickDirectory ? _openFolder : null,
+      onOpenFolder: WindowControls.canPickDirectory ? _openLocalFolder : null,
       onAddSshHost: WindowControls.canPickDirectory
           ? () => _openRemoteProject(switchTo: true)
           : null,
@@ -4429,6 +4429,12 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
       );
       return;
     }
+    await _openLocalFolder();
+  }
+
+  /// This machine's folder picked in the file manager, whatever host the
+  /// current agent is on: the sidebar's Open Project listing this machine.
+  Future<void> _openLocalFolder() async {
     final path = await WindowControls.pickDirectory();
     if (path == null || !mounted) return;
     await _openedFolder(path);
