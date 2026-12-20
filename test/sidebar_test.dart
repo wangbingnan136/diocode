@@ -622,6 +622,15 @@ void main() {
     await pickFromMenu(tester, 'Chat a2', 'Copy session ID');
     expect(copied, ['a2']);
 
+    // Its conversation, read first (none here): copied, and said so.
+    await pickFromMenu(tester, 'Chat a2', 'Copy messages only');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(copied, hasLength(2));
+    expect(find.text('Copied'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Copied'), findsNothing);
+
     // A new agent has no session until its first message.
     workspace.create(project: workspace.projects.single);
     workspace.rename(workspace.selected, 'Fresh');

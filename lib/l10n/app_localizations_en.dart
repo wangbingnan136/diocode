@@ -2128,6 +2128,18 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get sidebarCopyConversation => 'Copy full conversation';
+
+  @override
+  String get sidebarCopyConversationText => 'Copy messages only';
+
+  @override
+  String get conversationUser => 'User';
+
+  @override
+  String get conversationAgent => 'Assistant';
+
+  @override
   String get sidebarFork => 'Fork';
 
   @override

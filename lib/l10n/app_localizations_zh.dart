@@ -2072,6 +2072,18 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get sidebarCopyConversation => '复制完整对话';
+
+  @override
+  String get sidebarCopyConversationText => '复制纯对话';
+
+  @override
+  String get conversationUser => '用户';
+
+  @override
+  String get conversationAgent => '助手';
+
+  @override
   String get sidebarFork => 'Fork 对话';
 
   @override

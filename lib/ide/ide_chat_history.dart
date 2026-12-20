@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../base/smooth_scroll.dart';
+import '../chat/conversation_text.dart';
 import '../l10n/l10n.dart';
 import '../theme/codicons.dart';
 import '../theme/workbench_theme.dart' show themeColors;
@@ -28,7 +29,8 @@ import 'ide_quick_input.dart' show IdeQuickInput;
 
 /// An agent's own actions on a menu (as the sidebar's): rename where it
 /// can be, pin or archive one that is listed, fork one with a
-/// conversation, copy the id Claude Code finds it by.
+/// conversation, copy it (in full or its messages only) or the id Claude
+/// Code finds it by.
 List<IdeMenuAction> ideAgentMenuActions(
   BuildContext context,
   AgentThread thread, {
@@ -60,11 +62,22 @@ List<IdeMenuAction> ideAgentMenuActions(
       IdeMenuAction(l10n.sidebarFork, onSelected: () => onFork(thread)),
     // Claude Code finds the conversation by it (none before the first
     // message).
-    if (thread.id case final id?)
+    if (thread.id case final id?) ...[
+      IdeMenuAction(
+        l10n.sidebarCopyConversation,
+        onSelected: () =>
+            unawaited(copyConversation(context, thread, full: true)),
+      ),
+      IdeMenuAction(
+        l10n.sidebarCopyConversationText,
+        onSelected: () =>
+            unawaited(copyConversation(context, thread, full: false)),
+      ),
       IdeMenuAction(
         l10n.sidebarCopySessionId,
         onSelected: () => unawaited(Clipboard.setData(ClipboardData(text: id))),
       ),
+    ],
   ];
 }
 

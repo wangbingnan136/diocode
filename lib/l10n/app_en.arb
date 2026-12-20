@@ -1121,6 +1121,22 @@
   "@sidebarCopySessionId": {
     "description": "An agent's menu in the sidebar: copies the id of its session, which Claude Code finds the conversation by."
   },
+  "sidebarCopyConversation": "Copy full conversation",
+  "@sidebarCopyConversation": {
+    "description": "An agent's menu: copies its whole conversation as Markdown, with every step (thoughts, tool calls and what they gave)."
+  },
+  "sidebarCopyConversationText": "Copy messages only",
+  "@sidebarCopyConversationText": {
+    "description": "An agent's menu: copies only what the user and the agent said in its conversation, as Markdown."
+  },
+  "conversationUser": "User",
+  "@conversationUser": {
+    "description": "A copied conversation: the heading over the user's messages."
+  },
+  "conversationAgent": "Assistant",
+  "@conversationAgent": {
+    "description": "A copied conversation: the heading over the agent's replies and steps."
+  },
   "sidebarFork": "Fork",
   "@sidebarFork": {
     "description": "An agent's menu in the sidebar: copies its conversation into a new agent, which opens."
