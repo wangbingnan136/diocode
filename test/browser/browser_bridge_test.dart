@@ -53,6 +53,22 @@ void main() {
     expect(manifest.readAsStringSync(), other);
   });
 
+  test('take over a browser host whose executable is gone', () async {
+    final ours = File(p.join(home.path, 'ours'))..createSync(recursive: true);
+    final other = File(p.join(home.path, 'other'))..createSync();
+    BrowserBridge.hostExecutableOverride = ours.path;
+    addTearDown(() => BrowserBridge.hostExecutableOverride = null);
+    String installed() => jsonDecode(manifest.readAsStringSync())['path'];
+
+    manifest.writeAsStringSync(jsonEncode({'path': other.path}));
+    await bridge.installHost();
+    expect(installed(), other.path);
+
+    other.deleteSync();
+    await bridge.installHost();
+    expect(installed(), ours.path);
+  }, skip: Platform.isWindows);
+
   void send(Socket socket, Map<String, Object?> message) {
     final body = utf8.encode(jsonEncode(message));
     socket
