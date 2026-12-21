@@ -1,7 +1,5 @@
 import 'package:baocode/chat/chat_screen.dart';
-import 'package:baocode/customize/feature_plugin_row.dart';
 import 'package:baocode/feature_plugins.dart';
-import 'package:baocode/ide/ide_switch.dart';
 import 'package:baocode/keybindings/keybinding_service.dart';
 import 'package:baocode/main.dart';
 import 'package:baocode/sidebar/sidebar.dart';
@@ -118,30 +116,6 @@ void main() {
     FeaturePlugins.restore(const [], kept.add, on: const ['tool']);
     FeaturePlugins.register(tool('third'));
     expect(FeaturePlugins.isOn('tool'), isTrue);
-  });
-
-  testWidgets('its row: its name over what it does, and its switch', (
-    tester,
-  ) async {
-    final feature = _Feature();
-    FeaturePlugins.register(feature.plugin);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: FeaturePluginRow(plugin: feature.plugin)),
-      ),
-    );
-    expect(find.text('Test feature'), findsOneWidget);
-    expect(find.text('What it does'), findsOneWidget);
-    expect(tester.widget<IdeSwitch>(find.byType(IdeSwitch)).value, isTrue);
-
-    await tester.tap(find.byType(IdeSwitch));
-    await tester.pump();
-    expect(FeaturePlugins.isOn('test'), isFalse);
-    expect(tester.widget<IdeSwitch>(find.byType(IdeSwitch)).value, isFalse);
-
-    await tester.tap(find.byType(IdeSwitch));
-    await tester.pump();
-    expect(FeaturePlugins.isOn('test'), isTrue);
   });
 
   testWidgets('turned off while its page shows: the chat again, and its row '

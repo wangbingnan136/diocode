@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bao_agent/bao_agent.dart' show ForeignBrief, SessionStore;
 
 import '../claude_code/claude_code_transport.dart';
@@ -5,6 +7,14 @@ import 'kernel_plugin_manager.dart';
 import 'kernel_plugin_manager_io.dart';
 import 'plugin_claude_transport.dart';
 import 'plugin_process.dart';
+
+export 'plugin_claude_transport.dart'
+    show
+        RemoteMcpCallResult,
+        RemoteMcpCallStart,
+        RemotePermissionDecision,
+        RemoteWorkspaceConfig,
+        RemoteWorkspaceHostCallbacks;
 
 /// Starts a desktop [PluginClaudeTransport] for [ClaudeLaunch.pluginId].
 Future<ClaudeCodeTransport> startPlugin(ClaudeLaunch launch) async {
@@ -27,6 +37,10 @@ Future<ClaudeCodeTransport> startPluginTransport(
   PluginProcess? processOverride,
   SessionStore? store,
   ForeignBrief? brief,
+  RemoteWorkspaceConfig? remoteWorkspace,
+  Future<Map<String, Object?>?> Function()? briefLoader,
+  Future<List<Map<String, Object?>>> Function()? mcpServersLoader,
+  FutureOr<void> Function(Map<String, Object?> settings)? onFlagSettingsChanged,
 }) async {
   if (pluginId.isEmpty) {
     throw const ClaudeUnavailable('No plugin selected.');
@@ -69,8 +83,22 @@ Future<ClaudeCodeTransport> startPluginTransport(
     handoffDir: manager.handoffDir,
     store: store,
     brief: brief,
+    remoteWorkspace: remoteWorkspace,
+    briefLoader: briefLoader,
+    mcpServersLoader: mcpServersLoader,
+    onFlagSettingsChanged: onFlagSettingsChanged,
     isRemote: isRemote,
     createKernel: (context) {
+      final current = manager.installedById(canonicalId);
+      if (current == null) {
+        throw ClaudeUnavailable('Plugin "$pluginId" is not installed.');
+      }
+      if (!current.enabled) {
+        throw ClaudeUnavailable(
+          '${current.manifest.label} is disabled.',
+          detail: 'Enable it in Plugins.',
+        );
+      }
       final session = manager.createSession(
         canonicalId,
         context,

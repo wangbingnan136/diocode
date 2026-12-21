@@ -33,6 +33,7 @@ import type {
   DiffLine,
   ForeignBrief,
   HealthCheckResult,
+  ImageAttachment,
   InteractionAnswer,
   KernelCatalog,
   KernelCommand,
@@ -64,6 +65,7 @@ import {
 } from "./client.ts";
 import type {
   AcpKernelOptions,
+  AcpLaunchPurpose,
   AcpLaunchSpec,
   AcpPermissionOption,
 } from "./types.ts";
@@ -74,6 +76,8 @@ const DEFAULT_TERMINAL_OUTPUT_LIMIT = 256 * 1024;
 const MAX_LCS_CELLS = 250_000;
 const MAX_SYMLINK_DEPTH = 40;
 const ACP_PATH_FORBIDDEN = -32001;
+const DISABLED_LOCAL_TOOL_MESSAGE =
+  "Local filesystem/terminal tools are disabled for this remote session; use the remote MCP server tools (Read, Edit, Write, Bash, TaskStop) instead.";
 const SLASH_COMMAND_PATTERN = /^\/[A-Za-z0-9][A-Za-z0-9:_-]*(?:\s|$)/;
 
 /**
@@ -1159,6 +1163,63 @@ function toolCallOutput(
   return undefined;
 }
 
+function collectImageBlocks(value: unknown, out: ImageAttachment[]): void {
+  if (!value) return;
+  if (Array.isArray(value)) {
+    for (const entry of value) collectImageBlocks(entry, out);
+    return;
+  }
+  if (typeof value !== "object") return;
+  const rec = value as Record<string, unknown>;
+  if (rec.type === "content" && rec.content !== undefined) {
+    collectImageBlocks(rec.content, out);
+    return;
+  }
+  if (rec.type !== "image") return;
+  const name = asString(rec.name);
+  const flatData = asString(rec.data);
+  if (flatData) {
+    const mediaType =
+      asString(rec.mediaType ?? rec.mimeType ?? rec.media_type) ?? "image/png";
+    out.push({ data: flatData, mediaType, ...(name ? { name } : {}) });
+    return;
+  }
+  if (rec.source && typeof rec.source === "object" && !Array.isArray(rec.source)) {
+    const src = rec.source as Record<string, unknown>;
+    const srcType = asString(src.type);
+    if (srcType && srcType !== "base64") return;
+    const srcData = asString(src.data);
+    if (!srcData) return;
+    const mediaType =
+      asString(
+        src.media_type ??
+          src.mediaType ??
+          src.mimeType ??
+          rec.mediaType ??
+          rec.mimeType,
+      ) ?? "image/png";
+    out.push({ data: srcData, mediaType, ...(name ? { name } : {}) });
+  }
+}
+
+function toolCallImages(call: TrackedToolCall): ImageAttachment[] {
+  const images: ImageAttachment[] = [];
+  collectImageBlocks(call.content, images);
+  if (images.length === 0 && call.rawOutput !== undefined) {
+    if (Array.isArray(call.rawOutput)) {
+      collectImageBlocks(call.rawOutput, images);
+    } else if (call.rawOutput && typeof call.rawOutput === "object") {
+      const rec = call.rawOutput as Record<string, unknown>;
+      if (rec.content !== undefined) {
+        collectImageBlocks(rec.content, images);
+      } else if (rec.type === "image") {
+        collectImageBlocks(rec, images);
+      }
+    }
+  }
+  return images;
+}
+
 // --- Factory -----------------------------------------------------------------
 
 /**
@@ -1174,9 +1235,10 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
     host: KernelHostContext,
     cwd: string,
     settings: Record<string, string>,
+    purpose: AcpLaunchPurpose,
   ): Promise<AcpLaunchSpec> {
     if (opts.resolveLaunch) {
-      return await opts.resolveLaunch(host, cwd, settings);
+      return await opts.resolveLaunch(host, cwd, settings, purpose);
     }
     const env = buildMergedEnv(host, opts);
     const configuredPath = asString(host.config[binaryConfigKey]);
@@ -1211,7 +1273,7 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
     if (opts.resolveLaunch) {
       let spec: AcpLaunchSpec;
       try {
-        spec = await opts.resolveLaunch(host, process.cwd(), {});
+        spec = await opts.resolveLaunch(host, process.cwd(), {}, "health");
       } catch (err) {
         return {
           status: "failed",
@@ -1288,7 +1350,7 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
   ): Promise<SessionRecord[]> {
     let spec: AcpLaunchSpec;
     try {
-      spec = await resolveLaunch(host, cwd ?? process.cwd(), {});
+      spec = await resolveLaunch(host, cwd ?? process.cwd(), {}, "catalog");
     } catch {
       return [];
     }
@@ -1491,6 +1553,8 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
     }
     emit.state(initialPatch);
 
+    const disablesBuiltinTools =
+      Array.isArray(ctx.workspace?.tools) && ctx.workspace.tools.length === 0;
     const sdkServerSet = new Set(
       (Array.isArray(ctx.sdkServers) ? ctx.sdkServers : []).filter(
         (name): name is string => typeof name === "string" && name.length > 0,
@@ -1691,6 +1755,7 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
         ) ?? call.location;
       const normalizedPath = rawPath ? normalizeAcpPath(rawPath) : undefined;
       const output = toolCallOutput(call, terminals);
+      const images = toolCallImages(call);
 
       // Emit diff cards + fileEdited events for any diff content blocks.
       for (let i = 0; i < call.content.length; i++) {
@@ -1746,7 +1811,18 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
         (b) => b && typeof b === "object" && (b as Record<string, unknown>).type === "terminal",
       );
 
-      if (call.kind === "execute" && (command || hasTerminalBlock || output !== undefined)) {
+      const isMcpTool = Boolean(
+        call.name &&
+          (call.name.startsWith("mcp__") ||
+            call.name.startsWith("mcp_remote_") ||
+            call.name === "call_mcp_tool"),
+      );
+
+      if (
+        !isMcpTool &&
+        call.kind === "execute" &&
+        (command || hasTerminalBlock || output !== undefined)
+      ) {
         const cmdText = command ?? call.title ?? call.name ?? "command";
         emit.terminal(toolCallId, {
           command: cmdText,
@@ -1756,7 +1832,7 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
           startedAt: call.startedAt,
         });
       } else {
-        const mappedKind = mapToolKind(call.kind);
+        const mappedKind = isMcpTool ? "mcp" : mapToolKind(call.kind);
         const target =
           call.title ??
           (normalizedPath ? splitPath(normalizedPath).fileName : undefined) ??
@@ -1770,6 +1846,7 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
           callId: toolCallId,
           status: mapToolStatus(call.status),
           ...(output !== undefined ? { output } : {}),
+          ...(images.length > 0 ? { images } : {}),
           ...(Object.keys(call.rawInput).length > 0 ? { input: call.rawInput } : {}),
         });
       }
@@ -2072,6 +2149,9 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
         }
 
         case "fs/read_text_file": {
+          if (disablesBuiltinTools) {
+            throw new AcpError(ACP_PATH_FORBIDDEN, DISABLED_LOCAL_TOOL_MESSAGE);
+          }
           const rawPath = asString(params.path);
           if (!rawPath) {
             throw new AcpError(ACP_INTERNAL_ERROR, "fs/read_text_file missing path");
@@ -2098,6 +2178,9 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
         }
 
         case "fs/write_text_file": {
+          if (disablesBuiltinTools) {
+            throw new AcpError(ACP_PATH_FORBIDDEN, DISABLED_LOCAL_TOOL_MESSAGE);
+          }
           const rawPath = asString(params.path);
           if (!rawPath) {
             throw new AcpError(ACP_INTERNAL_ERROR, "fs/write_text_file missing path");
@@ -2116,6 +2199,9 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
         }
 
         case "terminal/create": {
+          if (disablesBuiltinTools) {
+            throw new AcpError(ACP_PATH_FORBIDDEN, DISABLED_LOCAL_TOOL_MESSAGE);
+          }
           const terminalId = `acp-term:${++termSeq}`;
           const term = spawnManagedTerminal(
             terminalId,
@@ -2254,7 +2340,12 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
 
       startPromise = (async () => {
         emit.health({ status: "starting" });
-        const spec = await resolveLaunch(host, workspaceRoot, desiredSettings);
+        const spec = await resolveLaunch(
+          host,
+          workspaceRoot,
+          desiredSettings,
+          "session",
+        );
         assertActive();
         currentEnv = buildMergedEnv(host, opts, spec.env);
         intentionalClose = false;
@@ -2299,10 +2390,15 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
 
         const initRes = await nextClient.request("initialize", {
           protocolVersion: 1,
-          clientCapabilities: {
-            fs: { readTextFile: true, writeTextFile: true },
-            terminal: true,
-          },
+          clientCapabilities: disablesBuiltinTools
+            ? {
+                fs: { readTextFile: false, writeTextFile: false },
+                terminal: false,
+              }
+            : {
+                fs: { readTextFile: true, writeTextFile: true },
+                terminal: true,
+              },
           clientInfo: opts.initClientInfo ?? {
             name: "baocode",
             version: host.appVersion || "0.1.0",
@@ -2332,6 +2428,25 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
         ): Promise<Record<string, unknown>> => {
           assertActive();
           const allNames = configuredMcpNames();
+          const requiresRemoteMcp = (ctx.mcpServers ?? []).some(
+            (s) => s?.name === "remote",
+          );
+          if (
+            requiresRemoteMcp &&
+            (opts.skipMcpServers || mcpUnsupportedClients.has(nextClient))
+          ) {
+            const detail = opts.skipMcpServers
+              ? "MCP servers are disabled for this plugin."
+              : "the CLI previously reported that HTTP MCP servers are unsupported.";
+            const msg = `${opts.id} rejected the required "remote" HTTP MCP server and cannot run on a remote SSH workspace without HTTP MCP support: ${detail}`;
+            if (allNames.length > 0) {
+              lastMcpServers = buildMcpServersStatus("failed", msg);
+              emit.state({ mcpServers: lastMcpServers });
+            }
+            throw new AcpError(ACP_INVALID_PARAMS, msg, {
+              remoteMcpRequired: true,
+            });
+          }
           const shouldSendMcp =
             !opts.skipMcpServers &&
             allNames.length > 0 &&
@@ -2363,6 +2478,22 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
                   .toLowerCase()
                   .includes("mcp");
               if (explicitMcpError) mcpUnsupportedClients.add(nextClient);
+              const hasRemoteMcp =
+                requiresRemoteMcp ||
+                formatted.some((s) => s.name === "remote");
+              if (hasRemoteMcp) {
+                const msg = `${opts.id} rejected the required "remote" HTTP MCP server and cannot run on a remote SSH workspace without HTTP MCP support: ${errMsg}`;
+                const fatal = explicitMcpError || method === "session/new";
+                if (fatal && allNames.length > 0) {
+                  lastMcpServers = buildMcpServersStatus("failed", errMsg);
+                  emit.state({ mcpServers: lastMcpServers });
+                }
+                throw new AcpError(
+                  err instanceof AcpError ? err.code : ACP_INVALID_PARAMS,
+                  msg,
+                  fatal ? { remoteMcpRequired: true } : undefined,
+                );
+              }
               host.log(
                 "warn",
                 `[${opts.id}] ${method} rejected mcpServers (${errMsg}); retrying without MCP servers`,
@@ -2412,7 +2543,12 @@ export function createAcpKernel(opts: AcpKernelOptions): KernelDefinition {
               assertActive();
               if (
                 err instanceof AcpError &&
-                (err.closed || err.code === -32000)
+                (err.closed ||
+                  err.code === -32000 ||
+                  (err.data !== null &&
+                    typeof err.data === "object" &&
+                    (err.data as Record<string, unknown>).remoteMcpRequired ===
+                      true))
               ) {
                 throw err;
               }

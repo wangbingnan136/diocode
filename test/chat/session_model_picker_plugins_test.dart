@@ -16,7 +16,7 @@ import 'package:baocode/settings/settings_dialog.dart'
     show SettingsOpener, SettingsSection;
 import 'package:baocode/theme/app_theme.dart';
 import 'package:baocode/theme/theme_optical_widgets.dart'
-    show OpticalDialogSurface;
+    show OpticalControlSurface, OpticalDialogSurface;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -188,6 +188,7 @@ class _FakePluginManager extends KernelPluginManager {
   final Set<String> loaded = {};
   final Map<String, String> errors = {};
   final List<({String pluginId, String? cwd})> refreshCalls = [];
+  final List<String?> seenHosts = [];
 
   @override
   List<InstalledPluginRecord> get installed => List.unmodifiable(_installed);
@@ -212,15 +213,22 @@ class _FakePluginManager extends KernelPluginManager {
   BunRuntime get bun => BunRuntime.instance;
 
   @override
-  bool isLoadingModels(String pluginId, {String? host}) =>
-      loading.contains(pluginId);
+  bool isLoadingModels(String pluginId, {String? host}) {
+    seenHosts.add(host);
+    return loading.contains(pluginId);
+  }
 
   @override
-  String? modelLoadError(String pluginId, {String? host}) => errors[pluginId];
+  String? modelLoadError(String pluginId, {String? host}) {
+    seenHosts.add(host);
+    return errors[pluginId];
+  }
 
   @override
-  bool hasLoadedModels(String pluginId, {String? host}) =>
-      loaded.contains(pluginId);
+  bool hasLoadedModels(String pluginId, {String? host}) {
+    seenHosts.add(host);
+    return loaded.contains(pluginId);
+  }
 
   @override
   Future<void> refreshPluginModels(String pluginId, {String? cwd}) async {
@@ -551,6 +559,13 @@ void main() {
       await tester.tap(find.byType(SessionModelPicker));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      final railDot = find.byWidgetPredicate(
+        (widget) =>
+            widget is Container &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration! as BoxDecoration).shape == BoxShape.circle,
+      );
+      expect(railDot, findsNothing);
 
       // Hovering over a rail item (even well past 80ms) does not switch panes
       // or trigger a model refresh.
@@ -563,6 +578,23 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
       expect(find.text('Amp One'), findsNothing);
       expect(manager.refreshCalls, isEmpty);
+
+      // Hovered rail row matches the right pane's hover fill instead of
+      // overwriting AppColors.hover's alpha channel.
+      BoxDecoration rowDecoration(String label) =>
+          tester
+                  .widget<OpticalControlSurface>(
+                    find
+                        .ancestor(
+                          of: find.text(label).last,
+                          matching: find.byType(OpticalControlSurface),
+                        )
+                        .first,
+                  )
+                  .fallbackDecoration!
+              as BoxDecoration;
+      expect(rowDecoration('Amp').color, AppColors.hover);
+      expect(rowDecoration('Amp').color, rowDecoration('Opus').color);
 
       // Clicking Amp switches immediately and triggers refresh.
       await tester.tap(find.text('Amp'));
@@ -604,8 +636,12 @@ void main() {
         ],
         effortOptions: {
           pluginModelRef('codex'): const [high],
+          pluginModelRef('codex', 'o3-pro'): const [high],
         },
-        selectedEffort: {pluginModelRef('codex'): 'high'},
+        selectedEffort: {
+          pluginModelRef('codex'): 'high',
+          pluginModelRef('codex', 'o3-pro'): 'high',
+        },
       );
 
       await tester.tap(find.byType(SessionModelPicker));
@@ -630,13 +666,24 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
 
-      // Named model shows "Plugin · Model".
+      // Named model omits the plugin label prefix (the pill shows its icon).
       harness.kernel.setOptions([
         _builtin('opus', 'Opus'),
         _pluginOpt('codex', 'o3', 'o3', _codexGroup),
+        _pluginOpt('codex', 'o3-pro', 'o3-pro', _codexGroup),
       ], selected: pluginModelRef('codex', 'o3'));
       await tester.pump();
-      expect(find.text('Codex · o3'), findsOneWidget);
+      expect(find.text('o3'), findsOneWidget);
+      expect(find.text('Codex · o3'), findsNothing);
+
+      harness.kernel.setOptions([
+        _builtin('opus', 'Opus'),
+        _pluginOpt('codex', 'o3', 'o3', _codexGroup),
+        _pluginOpt('codex', 'o3-pro', 'o3-pro', _codexGroup),
+      ], selected: pluginModelRef('codex', 'o3-pro'));
+      await tester.pump();
+      expect(find.text('o3-pro · High'), findsOneWidget);
+      expect(find.text('Codex · o3-pro · High'), findsNothing);
     },
   );
 
@@ -834,7 +881,7 @@ void main() {
   );
 
   testWidgets(
-    'remote session shows only supportsRemote plugins and passes remote cwd on refresh',
+    'remote session shows all enabled plugins and refreshes models against local host',
     (tester) async {
       final manager = _FakePluginManager([
         _pluginRecord('codex', 'Codex', supportsRemote: true),
@@ -855,13 +902,13 @@ void main() {
 
       expect(find.text('Claude Code'), findsOneWidget);
       expect(find.text('Codex'), findsOneWidget);
-      expect(find.text('Amp'), findsNothing);
+      expect(find.text('Amp'), findsOneWidget);
 
       await tester.tap(find.text('Codex'));
       await tester.pump();
-      expect(manager.refreshCalls, [
-        (pluginId: 'codex', cwd: 'ssh://dev/repo'),
-      ]);
+      expect(manager.refreshCalls, [(pluginId: 'codex', cwd: null)]);
+      expect(manager.seenHosts, isNotEmpty);
+      expect(manager.seenHosts.every((h) => h == null), isTrue);
     },
   );
 
@@ -1014,7 +1061,8 @@ void main() {
       expect(_menuCardRect(tester).width, 180 + 1 + 340);
       expect(find.text('Claude Code'), findsNothing);
       expect(find.text('Codex'), findsOneWidget);
-      expect(find.text('Amp One'), findsOneWidget);
+      // Closed pill and right-pane row both display "Amp One".
+      expect(find.text('Amp One'), findsNWidgets(2));
       expect(tester.takeException(), isNull);
     },
   );
@@ -1057,12 +1105,17 @@ void main() {
       await tester.enterText(find.byType(EditableText), 'opus');
       await tester.pump();
       expect(find.text('Opus'), findsOneWidget);
-      expect(find.text('Amp One'), findsNothing);
+      // Only the closed pill still shows "Amp One"; the menu row is filtered out.
+      expect(find.text('Amp One'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Amp One')).dy,
+        greaterThan(card.bottom),
+      );
 
-      // Clearing search returns to the viewed Amp rail.
+      // Clearing search returns to the viewed Amp rail (pill + menu row).
       await tester.enterText(find.byType(EditableText), '');
       await tester.pump();
-      expect(find.text('Amp One'), findsOneWidget);
+      expect(find.text('Amp One'), findsNWidgets(2));
       expect(find.text('Opus'), findsNothing);
 
       // Submitting a cross-kernel match picks it and closes the menu.
@@ -1073,4 +1126,141 @@ void main() {
       expect(harness.kernel.selectedHistory, ['opus']);
     },
   );
+
+  testWidgets(
+    'dragging rail rows reorders them, persists order, and keeps clicks working',
+    (tester) async {
+      final stored = ValueNotifier<List<String>>(const [
+        '_builtin',
+        'hidden-plugin',
+        'codex',
+        'amp',
+      ]);
+      final prevCurrent = ModelPickerRailOrderSetting.current;
+      final prevChanges = ModelPickerRailOrderSetting.changes;
+      final prevWrite = ModelPickerRailOrderSetting.write;
+      ModelPickerRailOrderSetting.current = () => stored.value;
+      ModelPickerRailOrderSetting.changes = stored;
+      ModelPickerRailOrderSetting.write = (order) => stored.value = order;
+      addTearDown(() {
+        ModelPickerRailOrderSetting.current = prevCurrent;
+        ModelPickerRailOrderSetting.changes = prevChanges;
+        ModelPickerRailOrderSetting.write = prevWrite;
+        stored.dispose();
+      });
+
+      final manager = _FakePluginManager([
+        _pluginRecord('codex', 'Codex'),
+        _pluginRecord('amp', 'Amp'),
+      ])..loaded.addAll(['codex', 'amp']);
+      KernelPluginManager.current = manager;
+      final options = [
+        _builtin('opus', 'Opus'),
+        _pluginOpt('codex', 'default', 'Codex', _codexGroup),
+        _pluginOpt('amp', 'a1', 'Amp One', _ampGroup),
+      ];
+      await _pumpPicker(tester, options: options);
+      await tester.tap(find.byType(SessionModelPicker));
+      await tester.pumpAndSettle();
+
+      List<String> railOrder() {
+        final labels = ['Claude Code', 'Codex', 'Amp'];
+        labels.sort(
+          (a, b) => tester
+              .getTopLeft(find.text(a))
+              .dy
+              .compareTo(tester.getTopLeft(find.text(b)).dy),
+        );
+        return labels;
+      }
+
+      expect(railOrder(), ['Claude Code', 'Codex', 'Amp']);
+
+      // A tiny 2px trackpad wobble during a mouse click still switches rails.
+      final mouse = await tester.startGesture(
+        tester.getCenter(find.text('Codex')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.moveBy(const Offset(1, 2));
+      await tester.pump();
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Default'), findsOneWidget);
+      expect(railOrder(), ['Claude Code', 'Codex', 'Amp']);
+
+      // Dragging Amp above Claude Code moves it to the top, leaves the menu
+      // open on the currently viewed rail, and preserves hidden-plugin's slot.
+      final ampStart = tester.getCenter(find.text('Amp'));
+      final codexCenter = tester.getCenter(find.text('Codex'));
+      final topTarget = tester.getTopLeft(find.text('Claude Code'));
+      final drag = await tester.startGesture(
+        ampStart,
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveTo(Offset(ampStart.dx, ampStart.dy - 10));
+      await tester.pump();
+      await drag.moveTo(Offset(ampStart.dx, codexCenter.dy));
+      await tester.pump(const Duration(milliseconds: 250));
+      await drag.moveTo(Offset(ampStart.dx, topTarget.dy - 10));
+      await tester.pump(const Duration(milliseconds: 250));
+      await drag.up();
+      await tester.pumpAndSettle();
+
+      expect(railOrder(), ['Amp', 'Claude Code', 'Codex']);
+      expect(stored.value, ['amp', 'hidden-plugin', '_builtin', 'codex']);
+      expect(find.text('Default'), findsOneWidget);
+
+      // Dragging Claude Code downward in a single jump past Codex (and into
+      // the empty rail space below) still moves it cleanly to the end.
+      final claudeStart = tester.getCenter(find.text('Claude Code'));
+      final dragDown = await tester.startGesture(
+        claudeStart,
+        kind: PointerDeviceKind.mouse,
+      );
+      await dragDown.moveTo(Offset(claudeStart.dx, claudeStart.dy + 10));
+      await tester.pump();
+      await dragDown.moveTo(
+        Offset(claudeStart.dx, _menuCardRect(tester).bottom - 20),
+      );
+      await tester.pump();
+      await dragDown.up();
+      await tester.pumpAndSettle();
+
+      expect(railOrder(), ['Amp', 'Codex', 'Claude Code']);
+      expect(stored.value, ['amp', 'hidden-plugin', 'codex', '_builtin']);
+
+      // Reopening reflects the persisted order, and cross-rail search follows it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(SessionModelPicker));
+      await tester.pumpAndSettle();
+      expect(railOrder(), ['Amp', 'Codex', 'Claude Code']);
+
+      await tester.enterText(find.byType(EditableText), 'o');
+      await tester.pump();
+      expect(
+        tester.getTopLeft(find.text('Amp One').last).dy,
+        lessThan(tester.getTopLeft(find.text('Opus').last).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('Opus').last).dy,
+        lessThan(_menuCardRect(tester).bottom),
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  test('ModelPickerRailOrderSetting.parse and merge handle duplicates', () {
+    expect(
+      ModelPickerRailOrderSetting.parse(['amp', '', 42, '_builtin', 'amp']),
+      ['amp', '_builtin'],
+    );
+    expect(
+      ModelPickerRailOrderSetting.merge(
+        ['_builtin', '_builtin', 'hidden', 'codex'],
+        ['codex', 'new-one', '_builtin'],
+      ),
+      ['codex', 'hidden', 'new-one', '_builtin'],
+    );
+  });
 }
