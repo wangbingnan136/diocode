@@ -562,7 +562,10 @@ void main() {
 
       await manager.initialize();
       await manager.install(const BundledPluginSource('codex'));
-      expect(await manager.checkRegistryUpdates(respectSettings: false), isEmpty);
+      expect(
+        await manager.checkRegistryUpdates(respectSettings: false),
+        isEmpty,
+      );
       await manager.update('codex');
       expect(installer.asked, isEmpty);
     });

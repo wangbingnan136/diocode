@@ -133,7 +133,10 @@ Future<bool> _pidAlive(int pid) async {
   return res.exitCode == 0;
 }
 
-Future<void> _waitForPidGone(int pid, {Duration timeout = const Duration(seconds: 5)}) async {
+Future<void> _waitForPidGone(
+  int pid, {
+  Duration timeout = const Duration(seconds: 5),
+}) async {
   final deadline = DateTime.now().add(timeout);
   while (DateTime.now().isBefore(deadline)) {
     if (!await _pidAlive(pid)) return;
@@ -153,67 +156,70 @@ void main() {
     setUp(() => h = _startServer());
     tearDown(() => h.close());
 
-    test('text numbering, offset 0->1, limit, empty, past-EOF, dedup', () async {
-      final file = File(p.join(h.workDir.path, 'notes.txt'))
-        ..writeAsStringSync('alpha\nbeta\ngamma\n');
+    test(
+      'text numbering, offset 0->1, limit, empty, past-EOF, dedup',
+      () async {
+        final file = File(p.join(h.workDir.path, 'notes.txt'))
+          ..writeAsStringSync('alpha\nbeta\ngamma\n');
 
-      final r1 = (await h.client.toolRead(
-        sessionId: 's1',
-        cwd: h.workDir.path,
-        filePath: 'notes.txt',
-      ))!;
-      expect(r1.isError, isFalse);
-      expect(r1.path, file.path);
-      expect(_textOf(r1.content), '1\talpha\n2\tbeta\n3\tgamma\n4\t');
+        final r1 = (await h.client.toolRead(
+          sessionId: 's1',
+          cwd: h.workDir.path,
+          filePath: 'notes.txt',
+        ))!;
+        expect(r1.isError, isFalse);
+        expect(r1.path, file.path);
+        expect(_textOf(r1.content), '1\talpha\n2\tbeta\n3\tgamma\n4\t');
 
-      // Unchanged re-read dedup.
-      final r2 = (await h.client.toolRead(
-        sessionId: 's1',
-        cwd: h.workDir.path,
-        filePath: 'notes.txt',
-      ))!;
-      expect(r2.isError, isFalse);
-      expect(_textOf(r2.content), ReadTool.unchanged);
+        // Unchanged re-read dedup.
+        final r2 = (await h.client.toolRead(
+          sessionId: 's1',
+          cwd: h.workDir.path,
+          filePath: 'notes.txt',
+        ))!;
+        expect(r2.isError, isFalse);
+        expect(_textOf(r2.content), ReadTool.unchanged);
 
-      // Different session is NOT deduped.
-      final rOther = (await h.client.toolRead(
-        sessionId: 's2',
-        cwd: h.workDir.path,
-        filePath: 'notes.txt',
-      ))!;
-      expect(_textOf(rOther.content), contains('1\talpha'));
+        // Different session is NOT deduped.
+        final rOther = (await h.client.toolRead(
+          sessionId: 's2',
+          cwd: h.workDir.path,
+          filePath: 'notes.txt',
+        ))!;
+        expect(_textOf(rOther.content), contains('1\talpha'));
 
-      // offset 0 treated as 1, limit 2.
-      final rSlice = (await h.client.toolRead(
-        sessionId: 's1',
-        cwd: h.workDir.path,
-        filePath: 'notes.txt',
-        offset: 0,
-        limit: 2,
-      ))!;
-      expect(_textOf(rSlice.content), '1\talpha\n2\tbeta');
+        // offset 0 treated as 1, limit 2.
+        final rSlice = (await h.client.toolRead(
+          sessionId: 's1',
+          cwd: h.workDir.path,
+          filePath: 'notes.txt',
+          offset: 0,
+          limit: 2,
+        ))!;
+        expect(_textOf(rSlice.content), '1\talpha\n2\tbeta');
 
-      // Past EOF.
-      final rEof = (await h.client.toolRead(
-        sessionId: 's1',
-        cwd: h.workDir.path,
-        filePath: 'notes.txt',
-        offset: 99,
-      ))!;
-      expect(rEof.isError, isFalse);
-      expect(_textOf(rEof.content), contains('<system-reminder>'));
-      expect(_textOf(rEof.content), contains('only 4 lines'));
+        // Past EOF.
+        final rEof = (await h.client.toolRead(
+          sessionId: 's1',
+          cwd: h.workDir.path,
+          filePath: 'notes.txt',
+          offset: 99,
+        ))!;
+        expect(rEof.isError, isFalse);
+        expect(_textOf(rEof.content), contains('<system-reminder>'));
+        expect(_textOf(rEof.content), contains('only 4 lines'));
 
-      // Empty file.
-      File(p.join(h.workDir.path, 'empty.txt')).writeAsStringSync('');
-      final rEmpty = (await h.client.toolRead(
-        sessionId: 's1',
-        cwd: h.workDir.path,
-        filePath: 'empty.txt',
-      ))!;
-      expect(rEmpty.isError, isFalse);
-      expect(_textOf(rEmpty.content), contains('empty'));
-    });
+        // Empty file.
+        File(p.join(h.workDir.path, 'empty.txt')).writeAsStringSync('');
+        final rEmpty = (await h.client.toolRead(
+          sessionId: 's1',
+          cwd: h.workDir.path,
+          filePath: 'empty.txt',
+        ))!;
+        expect(rEmpty.isError, isFalse);
+        expect(_textOf(rEmpty.content), contains('empty'));
+      },
+    );
 
     test('tilde expansion, EISDIR, not-found sibling suggestion, binary, encodings', () async {
       final homeFile = File(p.join(h.homeDir.path, 'hello.txt'))
@@ -402,8 +408,9 @@ void main() {
       expect(_textOf(rBad.content), contains('%PDF-'));
 
       // > 10 pages without `pages` param -> asks caller for pages: "1-5".
-      File(p.join(h.workDir.path, 'long.pdf'))
-          .writeAsStringSync('%PDF-1.4\n1 0 obj << /Type /Pages /Count 25 >> endobj\n');
+      File(p.join(h.workDir.path, 'long.pdf')).writeAsStringSync(
+        '%PDF-1.4\n1 0 obj << /Type /Pages /Count 25 >> endobj\n',
+      );
       final rLong = (await h.client.toolRead(
         sessionId: 's1',
         cwd: h.workDir.path,
@@ -422,7 +429,8 @@ void main() {
       expect(rRange.isError, isTrue);
 
       // Unknown page count without `pages` -> actionable error, never document block.
-      File(p.join(h.workDir.path, 'unknown.pdf')).writeAsStringSync('%PDF-1.4\n');
+      File(p.join(h.workDir.path, 'unknown.pdf'))
+          .writeAsStringSync('%PDF-1.4\n');
       final rUnk = (await h.client.toolRead(
         sessionId: 's1',
         cwd: h.workDir.path,
@@ -433,38 +441,45 @@ void main() {
       expect(rUnk.content.every((b) => b['type'] != 'document'), isTrue);
     });
 
-    test('reads .ipynb cells and flattens embedded image blocks to MCP shape', () async {
-      final pngB64 = base64Encode(_makeSolidPng(4, 4, 10));
-      final nb = {
-        'cells': [
-          {
-            'id': 'c1',
-            'cell_type': 'code',
-            'source': ['print("hi")\n'],
-            'outputs': [
-              {'output_type': 'stream', 'text': ['hi\n']},
-              {
-                'output_type': 'display_data',
-                'data': {'image/png': pngB64},
-              },
-            ],
-          },
-        ],
-        'metadata': {},
-      };
-      File(p.join(h.workDir.path, 'demo.ipynb')).writeAsStringSync(jsonEncode(nb));
-      final rNb = (await h.client.toolRead(
-        sessionId: 's1',
-        cwd: h.workDir.path,
-        filePath: 'demo.ipynb',
-      ))!;
-      expect(rNb.isError, isFalse);
-      expect(_textOf(rNb.content), contains('<cell id="c1">print("hi")'));
-      final img = rNb.content.firstWhere((b) => b['type'] == 'image');
-      expect(img['mimeType'], 'image/png');
-      expect(img['data'], pngB64);
-      expect(img.containsKey('source'), isFalse);
-    });
+    test(
+      'reads .ipynb cells and flattens embedded image blocks to MCP shape',
+      () async {
+        final pngB64 = base64Encode(_makeSolidPng(4, 4, 10));
+        final nb = {
+          'cells': [
+            {
+              'id': 'c1',
+              'cell_type': 'code',
+              'source': ['print("hi")\n'],
+              'outputs': [
+                {
+                  'output_type': 'stream',
+                  'text': ['hi\n'],
+                },
+                {
+                  'output_type': 'display_data',
+                  'data': {'image/png': pngB64},
+                },
+              ],
+            },
+          ],
+          'metadata': {},
+        };
+        File(p.join(h.workDir.path, 'demo.ipynb'))
+            .writeAsStringSync(jsonEncode(nb));
+        final rNb = (await h.client.toolRead(
+          sessionId: 's1',
+          cwd: h.workDir.path,
+          filePath: 'demo.ipynb',
+        ))!;
+        expect(rNb.isError, isFalse);
+        expect(_textOf(rNb.content), contains('<cell id="c1">print("hi")'));
+        final img = rNb.content.firstWhere((b) => b['type'] == 'image');
+        expect(img['mimeType'], 'image/png');
+        expect(img['data'], pngB64);
+        expect(img.containsKey('source'), isFalse);
+      },
+    );
   });
 
   group('tool/edit', () {
@@ -498,7 +513,11 @@ void main() {
       expect(_textOf(unread.content), contains('read'));
 
       // Read then mutate externally with newer mtime.
-      await h.client.toolRead(sessionId: 's1', cwd: h.workDir.path, filePath: 'a.txt');
+      await h.client.toolRead(
+        sessionId: 's1',
+        cwd: h.workDir.path,
+        filePath: 'a.txt',
+      );
       file.writeAsStringSync('foo\nbar\nfoo\nchanged\n');
       file.setLastModifiedSync(DateTime.now().add(const Duration(seconds: 5)));
       final stale = (await h.client.toolEdit(
@@ -512,7 +531,11 @@ void main() {
       expect(_textOf(stale.content), contains('changed since'));
 
       // Re-read, touch mtime without changing text -> allowed!
-      await h.client.toolRead(sessionId: 's1', cwd: h.workDir.path, filePath: 'a.txt');
+      await h.client.toolRead(
+        sessionId: 's1',
+        cwd: h.workDir.path,
+        filePath: 'a.txt',
+      );
       file.setLastModifiedSync(DateTime.now().add(const Duration(seconds: 10)));
 
       // Multi-match without replace_all rejected.
@@ -549,7 +572,10 @@ void main() {
       expect(ok.originalFile, 'foo\nbar\nfoo\nchanged\n');
       expect(ok.structuredPatch, isNotEmpty);
       final hunk = ok.structuredPatch.first;
-      expect(hunk.keys, containsAll(['oldStart', 'oldLines', 'newStart', 'newLines', 'lines']));
+      expect(
+        hunk.keys,
+        containsAll(['oldStart', 'oldLines', 'newStart', 'newLines', 'lines']),
+      );
       expect(hunk['lines'], contains('-bar'));
       expect(hunk['lines'], contains('+baz'));
       expect(file.readAsStringSync(), 'foo\nbaz\nfoo\nchanged\n');
@@ -571,7 +597,11 @@ void main() {
       // Typographic quotes.
       final q = File(p.join(h.workDir.path, 'q.txt'))
         ..writeAsStringSync('Say “hello”\n');
-      await h.client.toolRead(sessionId: 's1', cwd: h.workDir.path, filePath: 'q.txt');
+      await h.client.toolRead(
+        sessionId: 's1',
+        cwd: h.workDir.path,
+        filePath: 'q.txt',
+      );
       final rq = (await h.client.toolEdit(
         sessionId: 's1',
         cwd: h.workDir.path,
@@ -585,7 +615,11 @@ void main() {
       // Whole-line delete consumes trailing \n.
       final del = File(p.join(h.workDir.path, 'del.txt'))
         ..writeAsStringSync('one\ntwo\nthree\n');
-      await h.client.toolRead(sessionId: 's1', cwd: h.workDir.path, filePath: 'del.txt');
+      await h.client.toolRead(
+        sessionId: 's1',
+        cwd: h.workDir.path,
+        filePath: 'del.txt',
+      );
       await h.client.toolEdit(
         sessionId: 's1',
         cwd: h.workDir.path,
@@ -598,7 +632,11 @@ void main() {
       // CRLF + UTF-8 BOM preserved.
       final crlf = File(p.join(h.workDir.path, 'crlf.txt'))
         ..writeAsBytesSync([0xEF, 0xBB, 0xBF, ...utf8.encode('a\r\nb\r\n')]);
-      await h.client.toolRead(sessionId: 's1', cwd: h.workDir.path, filePath: 'crlf.txt');
+      await h.client.toolRead(
+        sessionId: 's1',
+        cwd: h.workDir.path,
+        filePath: 'crlf.txt',
+      );
       await h.client.toolEdit(
         sessionId: 's1',
         cwd: h.workDir.path,
@@ -606,7 +644,12 @@ void main() {
         oldString: 'b',
         newString: 'B',
       );
-      expect(crlf.readAsBytesSync(), [0xEF, 0xBB, 0xBF, ...utf8.encode('a\r\nB\r\n')]);
+      expect(crlf.readAsBytesSync(), [
+        0xEF,
+        0xBB,
+        0xBF,
+        ...utf8.encode('a\r\nB\r\n'),
+      ]);
 
       // Create new file with nested parent dirs when old_string == ''.
       final created = (await h.client.toolEdit(
@@ -634,7 +677,8 @@ void main() {
       ))!;
       expect(nonEmpty.isError, isTrue);
 
-      final ws = File(p.join(h.workDir.path, 'ws.txt'))..writeAsStringSync('   \n  ');
+      final ws = File(p.join(h.workDir.path, 'ws.txt'))
+        ..writeAsStringSync('   \n  ');
       final rWs = (await h.client.toolEdit(
         sessionId: 's1',
         cwd: h.workDir.path,
@@ -648,8 +692,14 @@ void main() {
 
       // .ipynb NOT blocked.
       final nb = File(p.join(h.workDir.path, 'book.ipynb'))
-        ..writeAsStringSync('{"cells":[{"id":"1","cell_type":"code","source":["x=1"]}]}');
-      await h.client.toolRead(sessionId: 's1', cwd: h.workDir.path, filePath: 'book.ipynb');
+        ..writeAsStringSync(
+          '{"cells":[{"id":"1","cell_type":"code","source":["x=1"]}]}',
+        );
+      await h.client.toolRead(
+        sessionId: 's1',
+        cwd: h.workDir.path,
+        filePath: 'book.ipynb',
+      );
       final rNb = (await h.client.toolEdit(
         sessionId: 's1',
         cwd: h.workDir.path,
@@ -661,34 +711,41 @@ void main() {
       expect(nb.readAsStringSync(), contains('x=2'));
     });
 
-    test('is isolated from RemoteServer IDE file cache and other sessions', () async {
-      final shared = File(p.join(h.workDir.path, 'shared.txt'))
-        ..writeAsStringSync('v1');
-      // Read via IDE RPC (fs/read) — must NOT satisfy tool/edit's read check!
-      await h.client.peer.request(RemoteProtocol.fsRead, {
-        'root': h.workDir.path,
-        'path': shared.path,
-      });
-      final rejected = (await h.client.toolEdit(
-        sessionId: 's1',
-        cwd: h.workDir.path,
-        filePath: 'shared.txt',
-        oldString: 'v1',
-        newString: 'v2',
-      ))!;
-      expect(rejected.isError, isTrue);
+    test(
+      'is isolated from RemoteServer IDE file cache and other sessions',
+      () async {
+        final shared = File(p.join(h.workDir.path, 'shared.txt'))
+          ..writeAsStringSync('v1');
+        // Read via IDE RPC (fs/read) — must NOT satisfy tool/edit's read check!
+        await h.client.peer.request(RemoteProtocol.fsRead, {
+          'root': h.workDir.path,
+          'path': shared.path,
+        });
+        final rejected = (await h.client.toolEdit(
+          sessionId: 's1',
+          cwd: h.workDir.path,
+          filePath: 'shared.txt',
+          oldString: 'v1',
+          newString: 'v2',
+        ))!;
+        expect(rejected.isError, isTrue);
 
-      // Reading in s1 must NOT satisfy s2.
-      await h.client.toolRead(sessionId: 's1', cwd: h.workDir.path, filePath: 'shared.txt');
-      final rejectedS2 = (await h.client.toolEdit(
-        sessionId: 's2',
-        cwd: h.workDir.path,
-        filePath: 'shared.txt',
-        oldString: 'v1',
-        newString: 'v2',
-      ))!;
-      expect(rejectedS2.isError, isTrue);
-    });
+        // Reading in s1 must NOT satisfy s2.
+        await h.client.toolRead(
+          sessionId: 's1',
+          cwd: h.workDir.path,
+          filePath: 'shared.txt',
+        );
+        final rejectedS2 = (await h.client.toolEdit(
+          sessionId: 's2',
+          cwd: h.workDir.path,
+          filePath: 'shared.txt',
+          oldString: 'v1',
+          newString: 'v2',
+        ))!;
+        expect(rejectedS2.isError, isTrue);
+      },
+    );
   });
 
   group('tool/bash and tool/closeSession', () {
@@ -820,31 +877,36 @@ void main() {
       expect(rAfter.stdout, realOther);
     });
 
-    test('middle-truncates stdout > 30000 chars (including overflow mode)', () async {
-      // ~50KB (below 120KB spill threshold).
-      final mid = (await h.client.toolBash(
-        sessionId: 's1',
-        cwd: h.workDir.path,
-        command: 'echo START_MARK; i=0; while [ \$i -lt 5000 ]; do echo "line-0123456789"; i=\$((i+1)); done; echo END_MARK',
-      ))!;
-      expect(mid.isError, isFalse);
-      expect(mid.stdout, startsWith('START_MARK'));
-      expect(mid.stdout, endsWith('END_MARK'));
-      expect(mid.stdout, contains('lines truncated'));
+    test(
+      'middle-truncates stdout > 30000 chars (including overflow mode)',
+      () async {
+        // ~50KB (below 120KB spill threshold).
+        final mid = (await h.client.toolBash(
+          sessionId: 's1',
+          cwd: h.workDir.path,
+          command: 'echo START_MARK; i=0; while [ \$i -lt 5000 ]; do echo "line-0123456789"; i=\$((i+1)); done; echo END_MARK',
+        ))!;
+        expect(mid.isError, isFalse);
+        expect(mid.stdout, startsWith('START_MARK'));
+        expect(mid.stdout, endsWith('END_MARK'));
+        expect(mid.stdout, contains('lines truncated'));
 
-      // ~200KB (above 120KB spill threshold).
-      final bigFile = File(p.join(h.workDir.path, 'huge.log'))
-        ..writeAsStringSync('BEGIN\n${'0123456789abcdef012\n' * 10000}FINISH\n');
-      final huge = (await h.client.toolBash(
-        sessionId: 's1',
-        cwd: h.workDir.path,
-        command: 'cat "${bigFile.path}"',
-      ))!;
-      expect(huge.isError, isFalse);
-      expect(huge.stdout, startsWith('BEGIN'));
-      expect(huge.stdout, endsWith('FINISH'));
-      expect(huge.stdout, contains('lines truncated'));
-    });
+        // ~200KB (above 120KB spill threshold).
+        final bigFile = File(p.join(h.workDir.path, 'huge.log'))
+          ..writeAsStringSync(
+            'BEGIN\n${'0123456789abcdef012\n' * 10000}FINISH\n',
+          );
+        final huge = (await h.client.toolBash(
+          sessionId: 's1',
+          cwd: h.workDir.path,
+          command: 'cat "${bigFile.path}"',
+        ))!;
+        expect(huge.isError, isFalse);
+        expect(huge.stdout, startsWith('BEGIN'));
+        expect(huge.stdout, endsWith('FINISH'));
+        expect(huge.stdout, contains('lines truncated'));
+      },
+    );
 
     test('timeout kills child process tree via killTree', () async {
       final pidFile = p.join(h.workDir.path, 'child.pid');
@@ -861,27 +923,31 @@ void main() {
       await _waitForPidGone(childPid);
     });
 
-    test(r'$/cancel aborts running command and kills child process tree', () async {
-      final pidFile = p.join(h.workDir.path, 'cancel.pid');
-      final cancel = Completer<void>();
-      final future = h.client.toolBash(
-        sessionId: 's1',
-        cwd: h.workDir.path,
-        timeout: 30000,
-        command: 'sleep 60 & echo \$! > "$pidFile"; wait',
-        cancel: cancel.future,
-      );
-      final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (!File(pidFile).existsSync() ||
-          File(pidFile).readAsStringSync().trim().isEmpty) {
-        if (DateTime.now().isAfter(deadline)) fail('child pid file never written');
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-      }
-      final childPid = int.parse(File(pidFile).readAsStringSync().trim());
-      cancel.complete();
-      await expectLater(future, throwsA(isA<RpcCancelled>()));
-      await _waitForPidGone(childPid);
-    });
+    test(
+      r'$/cancel aborts running command and kills child process tree',
+      () async {
+        final pidFile = p.join(h.workDir.path, 'cancel.pid');
+        final cancel = Completer<void>();
+        final future = h.client.toolBash(
+          sessionId: 's1',
+          cwd: h.workDir.path,
+          timeout: 30000,
+          command: 'sleep 60 & echo \$! > "$pidFile"; wait',
+          cancel: cancel.future,
+        );
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (!File(pidFile).existsSync() ||
+            File(pidFile).readAsStringSync().trim().isEmpty) {
+          if (DateTime.now().isAfter(deadline))
+            fail('child pid file never written');
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        final childPid = int.parse(File(pidFile).readAsStringSync().trim());
+        cancel.complete();
+        await expectLater(future, throwsA(isA<RpcCancelled>()));
+        await _waitForPidGone(childPid);
+      },
+    );
 
     test('closeSession kills running commands, deletes cwdFiles, and clears FileState', () async {
       final toServer = StreamController<String>();
@@ -900,8 +966,13 @@ void main() {
         client.peer.close();
       });
 
-      final file = File(p.join(h.workDir.path, 'f.txt'))..writeAsStringSync('hi');
-      await client.toolRead(sessionId: 's-close', cwd: h.workDir.path, filePath: file.path);
+      final file = File(p.join(h.workDir.path, 'f.txt'))
+        ..writeAsStringSync('hi');
+      await client.toolRead(
+        sessionId: 's-close',
+        cwd: h.workDir.path,
+        filePath: file.path,
+      );
 
       final pidFile = p.join(h.workDir.path, 'close.pid');
       final running = client.toolBash(
@@ -913,7 +984,8 @@ void main() {
       final deadline = DateTime.now().add(const Duration(seconds: 5));
       while (!File(pidFile).existsSync() ||
           File(pidFile).readAsStringSync().trim().isEmpty) {
-        if (DateTime.now().isAfter(deadline)) fail('child pid file never written');
+        if (DateTime.now().isAfter(deadline))
+          fail('child pid file never written');
         await Future<void>.delayed(const Duration(milliseconds: 25));
       }
       final childPid = int.parse(File(pidFile).readAsStringSync().trim());
@@ -935,63 +1007,71 @@ void main() {
       expect(edit.isError, isTrue);
     });
 
-    test('peer.done / RemoteServer.shutdown kills active tool/bash children', () async {
-      final pidFile = p.join(h.workDir.path, 'shutdown.pid');
-      final running = h.client.toolBash(
-        sessionId: 's-down',
-        cwd: h.workDir.path,
-        timeout: 30000,
-        command: 'sleep 60 & echo \$! > "$pidFile"; wait',
-      )..ignore();
-      final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (!File(pidFile).existsSync() ||
-          File(pidFile).readAsStringSync().trim().isEmpty) {
-        if (DateTime.now().isAfter(deadline)) fail('child pid file never written');
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-      }
-      final childPid = int.parse(File(pidFile).readAsStringSync().trim());
-      await h.server.shutdown();
-      await _waitForPidGone(childPid);
-      final ended = (await running)!;
-      expect(ended.interrupted, isTrue);
-      expect(h.server.peer.isClosed, isTrue);
-    });
+    test(
+      'peer.done / RemoteServer.shutdown kills active tool/bash children',
+      () async {
+        final pidFile = p.join(h.workDir.path, 'shutdown.pid');
+        final running = h.client.toolBash(
+          sessionId: 's-down',
+          cwd: h.workDir.path,
+          timeout: 30000,
+          command: 'sleep 60 & echo \$! > "$pidFile"; wait',
+        )..ignore();
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (!File(pidFile).existsSync() ||
+            File(pidFile).readAsStringSync().trim().isEmpty) {
+          if (DateTime.now().isAfter(deadline))
+            fail('child pid file never written');
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        final childPid = int.parse(File(pidFile).readAsStringSync().trim());
+        await h.server.shutdown();
+        await _waitForPidGone(childPid);
+        final ended = (await running)!;
+        expect(ended.interrupted, isTrue);
+        expect(h.server.peer.isClosed, isTrue);
+      },
+    );
 
-    test('closeSession/dispose during awaited environment does not spawn process', () async {
-      final envGate = Completer<Map<String, String>>();
-      final toServer = StreamController<String>();
-      final toClient = StreamController<String>();
-      final peer = RpcPeer(toServer.stream, toClient.add);
-      final tools = ServerTools(
-        peer,
-        dataDir: h.dataDir.path,
-        environment: () => envGate.future,
-      );
-      final client = RemoteClient(RpcPeer(toClient.stream, toServer.add));
-      addTearDown(() async {
+    test(
+      'closeSession/dispose during awaited environment does not spawn process',
+      () async {
+        final envGate = Completer<Map<String, String>>();
+        final toServer = StreamController<String>();
+        final toClient = StreamController<String>();
+        final peer = RpcPeer(toServer.stream, toClient.add);
+        final tools = ServerTools(
+          peer,
+          dataDir: h.dataDir.path,
+          environment: () => envGate.future,
+        );
+        final client = RemoteClient(RpcPeer(toClient.stream, toServer.add));
+        addTearDown(() async {
+          await tools.dispose();
+          peer.close();
+          client.peer.close();
+        });
+
+        final marker = File(p.join(h.workDir.path, 'must-not-exist'));
+        final callFuture = client.toolBash(
+          sessionId: 's-race',
+          cwd: h.workDir.path,
+          command: 'touch "${marker.path}"',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tools.closeSession('s-race');
         await tools.dispose();
-        peer.close();
-        client.peer.close();
-      });
+        envGate.complete(await ClaudeEnvironment.of());
 
-      final marker = File(p.join(h.workDir.path, 'must-not-exist'));
-      final callFuture = client.toolBash(
-        sessionId: 's-race',
-        cwd: h.workDir.path,
-        command: 'touch "${marker.path}"',
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      await tools.closeSession('s-race');
-      await tools.dispose();
-      envGate.complete(await ClaudeEnvironment.of());
-
-      final res = (await callFuture)!;
-      expect(res.interrupted, isTrue);
-      expect(marker.existsSync(), isFalse);
-    });
+        final res = (await callFuture)!;
+        expect(res.interrupted, isTrue);
+        expect(marker.existsSync(), isFalse);
+      },
+    );
 
     test('overrideCwd on fresh session does not seed persistent cwd', () async {
-      final other = Directory(p.join(h.workDir.path, 'fresh-other'))..createSync();
+      final other = Directory(p.join(h.workDir.path, 'fresh-other'))
+        ..createSync();
       final r1 = (await h.client.toolBash(
         sessionId: 's-fresh-override',
         cwd: other.path,
@@ -1110,8 +1190,9 @@ void main() {
       expect(updated.structuredPatch.first['lines'], contains('+planet'));
 
       // Unread existing file rejected.
-      final existing = File(p.join(h.workDir.path, 'crlf_bom.txt'))
-        ..writeAsBytesSync([0xEF, 0xBB, 0xBF, ...utf8.encode('one\r\ntwo\r\n')]);
+      final existing = File(
+        p.join(h.workDir.path, 'crlf_bom.txt'),
+      )..writeAsBytesSync([0xEF, 0xBB, 0xBF, ...utf8.encode('one\r\ntwo\r\n')]);
       final unread = (await h.client.toolWrite(
         sessionId: 's1',
         cwd: h.workDir.path,
@@ -1127,8 +1208,15 @@ void main() {
         cwd: h.workDir.path,
         filePath: 'crlf_bom.txt',
       );
-      existing.writeAsBytesSync([0xEF, 0xBB, 0xBF, ...utf8.encode('one\r\nthree\r\n')]);
-      existing.setLastModifiedSync(DateTime.now().add(const Duration(seconds: 5)));
+      existing.writeAsBytesSync([
+        0xEF,
+        0xBB,
+        0xBF,
+        ...utf8.encode('one\r\nthree\r\n'),
+      ]);
+      existing.setLastModifiedSync(
+        DateTime.now().add(const Duration(seconds: 5)),
+      );
       final stale = (await h.client.toolWrite(
         sessionId: 's1',
         cwd: h.workDir.path,
@@ -1153,10 +1241,12 @@ void main() {
       expect(ok.isError, isFalse);
       expect(ok.created, isFalse);
       expect(ok.originalFile, 'one\nthree\n');
-      expect(
-        existing.readAsBytesSync(),
-        [0xEF, 0xBB, 0xBF, ...utf8.encode('one\r\nFOUR\r\n')],
-      );
+      expect(existing.readAsBytesSync(), [
+        0xEF,
+        0xBB,
+        0xBF,
+        ...utf8.encode('one\r\nFOUR\r\n'),
+      ]);
     });
   });
 
@@ -1184,7 +1274,8 @@ void main() {
         cwd: h.workDir.path,
         runInBackground: true,
         description: 'emit server url and exit',
-        command: 'cd "${sub.path}"; echo "listening on http://127.0.0.1:4321"; echo "err-line" >&2; sleep 0.35; echo "done"',
+        command:
+            'cd "${sub.path}"; echo "listening on http://127.0.0.1:4321"; echo "err-line" >&2; sleep 0.35; echo "done"',
       ))!;
       expect(started.isError, isFalse);
       expect(started.status, 'running');
@@ -1223,9 +1314,7 @@ void main() {
       expect(forTask.first.status, 'running');
       expect(forTask.last.status, 'completed');
       expect(forTask.last.exitCode, 0);
-      final combinedChunks = forTask
-          .map((u) => u.outputChunk ?? '')
-          .join();
+      final combinedChunks = forTask.map((u) => u.outputChunk ?? '').join();
       expect(combinedChunks, contains('http://127.0.0.1:4321'));
 
       // Output file remains readable after completion during the session.
@@ -1263,7 +1352,10 @@ void main() {
         taskId: 'no-such-task',
       ))!;
       expect(stopUnknown.isError, isTrue);
-      expect(stopUnknown.message, contains('No task found with ID: no-such-task'));
+      expect(
+        stopUnknown.message,
+        contains('No task found with ID: no-such-task'),
+      );
 
       // closeSession cleans up output_file of finished task.
       await h.client.toolCloseSession('bg1');
@@ -1337,27 +1429,33 @@ void main() {
       expect(File(timed.outputFile!).existsSync(), isFalse);
     });
 
-    test('enforces maxBackgroundTasksPerSession cap even concurrently', () async {
-      final results = await Future.wait([
-        for (var i = 0; i < ServerTools.maxBackgroundTasksPerSession + 2; i++)
-          h.client.toolBash(
-            sessionId: 'bg-cap',
-            cwd: h.workDir.path,
-            runInBackground: true,
-            command: 'sleep 30',
-          ),
-      ]);
-      final started = results.where((r) => !r!.isError).toList();
-      final rejected = results.where((r) => r!.isError).toList();
-      expect(started.length, ServerTools.maxBackgroundTasksPerSession);
-      expect(rejected.length, 2);
-      expect(rejected.first!.output, contains('Too many concurrent background'));
+    test(
+      'enforces maxBackgroundTasksPerSession cap even concurrently',
+      () async {
+        final results = await Future.wait([
+          for (var i = 0; i < ServerTools.maxBackgroundTasksPerSession + 2; i++)
+            h.client.toolBash(
+              sessionId: 'bg-cap',
+              cwd: h.workDir.path,
+              runInBackground: true,
+              command: 'sleep 30',
+            ),
+        ]);
+        final started = results.where((r) => !r!.isError).toList();
+        final rejected = results.where((r) => r!.isError).toList();
+        expect(started.length, ServerTools.maxBackgroundTasksPerSession);
+        expect(rejected.length, 2);
+        expect(
+          rejected.first!.output,
+          contains('Too many concurrent background'),
+        );
 
-      await h.client.toolCloseSession('bg-cap');
-      for (final r in started) {
-        expect(File(r!.outputFile!).existsSync(), isFalse);
-      }
-    });
+        await h.client.toolCloseSession('bg-cap');
+        for (final r in started) {
+          expect(File(r!.outputFile!).existsSync(), isFalse);
+        }
+      },
+    );
 
     test('interleaved split multi-byte UTF-8 across stdout and stderr does not corrupt outputChunk', () async {
       final updates = <RemoteTaskUpdate>[];
@@ -1372,8 +1470,11 @@ void main() {
         command: r"printf '\360\237'; sleep 0.05; printf 'E' >&2; sleep 0.05; printf '\230\200'",
       ))!;
       final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (!updates.any((u) => u.taskId == started.taskId && u.status == 'completed')) {
-        if (DateTime.now().isAfter(deadline)) fail('Timed out waiting for bg-utf8');
+      while (!updates.any(
+        (u) => u.taskId == started.taskId && u.status == 'completed',
+      )) {
+        if (DateTime.now().isAfter(deadline))
+          fail('Timed out waiting for bg-utf8');
         await Future<void>.delayed(const Duration(milliseconds: 25));
       }
       final combined = updates
@@ -1397,7 +1498,10 @@ void main() {
       expect(missing, isNull);
 
       expect(
-        await h.client.claudeAppend(h.workDir.path, 'sess-1', ['{"a":1}', '{"b":2}\n']),
+        await h.client.claudeAppend(h.workDir.path, 'sess-1', [
+          '{"a":1}',
+          '{"b":2}\n',
+        ]),
         isTrue,
       );
       final raw = (await h.client.claudeReadRaw(h.workDir.path, 'sess-1'))!;
@@ -1410,12 +1514,9 @@ void main() {
       expect(raw2.text, '{"a":1}\n{"b":2}\n{"c":3}\n');
 
       // Replace atomically.
-      await h.client.claudeAppend(
-        h.workDir.path,
-        'sess-1',
-        ['{"only":true}'],
-        replace: true,
-      );
+      await h.client.claudeAppend(h.workDir.path, 'sess-1', [
+        '{"only":true}',
+      ], replace: true);
       final raw3 = (await h.client.claudeReadRaw(h.workDir.path, 'sess-1'))!;
       expect(raw3.text, '{"only":true}\n');
 
@@ -1447,56 +1548,46 @@ void main() {
     });
   });
 
-  test('RemoteClient returns graceful null/false on methodNotFound (-32601)', () async {
-    final toServer = StreamController<String>();
-    final toClient = StreamController<String>();
-    final bareServer = RpcPeer(toServer.stream, toClient.add);
-    final client = RemoteClient(RpcPeer(toClient.stream, toServer.add));
-    addTearDown(() {
-      bareServer.close();
-      client.peer.close();
-    });
+  test(
+    'RemoteClient returns graceful null/false on methodNotFound (-32601)',
+    () async {
+      final toServer = StreamController<String>();
+      final toClient = StreamController<String>();
+      final bareServer = RpcPeer(toServer.stream, toClient.add);
+      final client = RemoteClient(RpcPeer(toClient.stream, toServer.add));
+      addTearDown(() {
+        bareServer.close();
+        client.peer.close();
+      });
 
-    expect(
-      await client.toolRead(sessionId: 's', filePath: '/x'),
-      isNull,
-    );
-    expect(
-      await client.toolEdit(
-        sessionId: 's',
-        filePath: '/x',
-        oldString: 'a',
-        newString: 'b',
-      ),
-      isNull,
-    );
-    expect(
-      await client.toolWrite(
-        sessionId: 's',
-        filePath: '/x',
-        content: 'a',
-      ),
-      isNull,
-    );
-    expect(
-      await client.toolBash(sessionId: 's', command: 'echo 1'),
-      isNull,
-    );
-    expect(
-      await client.toolTaskStop(sessionId: 's', taskId: 't1'),
-      isNull,
-    );
-    expect(await client.toolEnsureBash(), isNull);
-    expect(
-      await client.toolInstallBash(
-        version: '0.1.0',
-        sha256: '00' * 32,
-        gzippedBytes: const [1, 2],
-      ),
-      isNull,
-    );
-    await client.toolCloseSession('s');
-    expect(await client.claudeReadRaw('/p', 's1'), isNull);
-    expect(await client.claudeAppend('/p', 's1', const ['{}']), isFalse);
-  });
+      expect(await client.toolRead(sessionId: 's', filePath: '/x'), isNull);
+      expect(
+        await client.toolEdit(
+          sessionId: 's',
+          filePath: '/x',
+          oldString: 'a',
+          newString: 'b',
+        ),
+        isNull,
+      );
+      expect(
+        await client.toolWrite(sessionId: 's', filePath: '/x', content: 'a'),
+        isNull,
+      );
+      expect(await client.toolBash(sessionId: 's', command: 'echo 1'), isNull);
+      expect(await client.toolTaskStop(sessionId: 's', taskId: 't1'), isNull);
+      expect(await client.toolEnsureBash(), isNull);
+      expect(
+        await client.toolInstallBash(
+          version: '0.1.0',
+          sha256: '00' * 32,
+          gzippedBytes: const [1, 2],
+        ),
+        isNull,
+      );
+      await client.toolCloseSession('s');
+      expect(await client.claudeReadRaw('/p', 's1'), isNull);
+      expect(await client.claudeAppend('/p', 's1', const ['{}']), isFalse);
+    },
+  );
 }

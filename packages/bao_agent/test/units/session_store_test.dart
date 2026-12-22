@@ -135,7 +135,11 @@ void main() {
       'uuid': 'a1',
       'message': {'role': 'assistant', 'content': 'Hello'},
     });
-    store.note({'type': 'kernel-session', 'kernelId': 'pi', 'remoteSessionId': 'x'});
+    store.note({
+      'type': 'kernel-session',
+      'kernelId': 'pi',
+      'remoteSessionId': 'x',
+    });
     expect(recorded, hasLength(2));
     expect(recorded[0].endsWith('\n'), isFalse);
     expect((jsonDecode(recorded[0]) as Map)['parentUuid'], 'u1');

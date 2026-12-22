@@ -331,15 +331,13 @@ void main() {
       expect(posix('cat ../sibling').allowed, isFalse);
       expect(posix('cat a/../..').allowed, isFalse);
       expect(
-        posix('cat ../extra/f.txt', dirs: const ['/work/app', '/work/extra'])
-            .allowed,
+        posix(
+          'cat ../extra/f.txt',
+          dirs: const ['/work/app', '/work/extra'],
+        ).allowed,
         isTrue,
       );
-      final outsideCwd = posix(
-        'ls',
-        cwd: '/etc',
-        dirs: const ['/work/app'],
-      );
+      final outsideCwd = posix('ls', cwd: '/etc', dirs: const ['/work/app']);
       expect(outsideCwd.allowed, isFalse);
       expect(outsideCwd.reason, 'workingDir');
       expect(outsideCwd.outsidePath, '/etc');
@@ -350,10 +348,7 @@ void main() {
       expect(fsOk.allowed, isTrue);
       expect(fsOk.reason, 'acceptEdits');
       expect(posix('mkdir ../escape', mode: 'acceptEdits').allowed, isFalse);
-      expect(
-        posix('mv a b > /tmp/x', mode: 'acceptEdits').allowed,
-        isFalse,
-      );
+      expect(posix('mv a b > /tmp/x', mode: 'acceptEdits').allowed, isFalse);
       expect(posix('rm -rf .', mode: 'acceptEdits').dangerous, isTrue);
 
       // Windows paths evaluated from a POSIX or Windows host.
@@ -383,8 +378,10 @@ void main() {
       expect(win('ls C:relative').allowed, isFalse);
       expect(win('rm -rf C:/Users/me').dangerous, isTrue);
       expect(
-        win(r'ls "D:\shared\a"', dirs: const [r'C:\work\app', r'D:\shared'])
-            .allowed,
+        win(
+          r'ls "D:\shared\a"',
+          dirs: const [r'C:\work\app', r'D:\shared'],
+        ).allowed,
         isTrue,
       );
     });

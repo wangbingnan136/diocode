@@ -81,12 +81,18 @@ _Harness _start({
 
 void main() {
   group('BaoBashRelease', () {
-    Map<String, Object?> manifest(String version, {String? sha256, String? url}) => {
+    Map<String, Object?> manifest(
+      String version, {
+      String? sha256,
+      String? url,
+    }) => {
       'version': version,
       'commit': 'deadbeef',
       'files': {
         'x64': {
-          'url': url ?? 'https://dl.baocode.dev/tools/bash-exe/$version/x64.exe.gz',
+          'url':
+              url ??
+              'https://dl.baocode.dev/tools/bash-exe/$version/x64.exe.gz',
           'size': 12345,
           'sha256': sha256 ?? 'AB' * 32,
           'unpacked': 54321,
@@ -113,18 +119,32 @@ void main() {
     });
 
     test('rejects unsafe versions, malformed urls, and bad shapes', () {
-      for (final bad in const ['', '.', '..', '../x', 'a/b', r'a\b', '-0.1', '1.0+meta']) {
+      for (final bad in const [
+        '',
+        '.',
+        '..',
+        '../x',
+        'a/b',
+        r'a\b',
+        '-0.1',
+        '1.0+meta',
+      ]) {
         expect(BaoBashRelease.parse(manifest(bad), 'x64'), isNull, reason: bad);
         expect(ServerBashExe.isSafeInstallVersion(bad), isFalse, reason: bad);
       }
-      expect(BaoBashRelease.parse(manifest('0.1.0', url: 'not-a-url'), 'x64'), isNull);
+      expect(
+        BaoBashRelease.parse(manifest('0.1.0', url: 'not-a-url'), 'x64'),
+        isNull,
+      );
       expect(BaoBashRelease.parse('invalid', 'x64'), isNull);
       expect(BaoBashRelease.parse(const {'version': '0.1.0'}, 'x64'), isNull);
     });
   });
 
   group('verifyAndUnpackBashGz', () {
-    final payload = Uint8List.fromList(utf8.encode('MZ-fake-bash-exe-payload' * 100));
+    final payload = Uint8List.fromList(
+      utf8.encode('MZ-fake-bash-exe-payload' * 100),
+    );
     final gz = Uint8List.fromList(gzip.encode(payload));
     final sha = '${crypto.sha256.convert(gz)}';
 
@@ -138,38 +158,45 @@ void main() {
       expect(unpacked, payload);
     });
 
-    test('rejects checksum, size, unpacked mismatch, corrupt gzip, and bomb', () {
-      expect(
-        () => verifyAndUnpackBashGz(gz, expectedSha256: '00' * 32),
-        throwsStateError,
-      );
-      expect(
-        () => verifyAndUnpackBashGz(gz, expectedSha256: sha, expectedSize: gz.length + 1),
-        throwsStateError,
-      );
-      expect(
-        () => verifyAndUnpackBashGz(
-          gz,
-          expectedSha256: sha,
-          expectedUnpacked: payload.length + 1,
-        ),
-        throwsStateError,
-      );
-      final corrupt = Uint8List.fromList(const [1, 2, 3, 4, 5]);
-      final corruptSha = '${crypto.sha256.convert(corrupt)}';
-      expect(
-        () => verifyAndUnpackBashGz(corrupt, expectedSha256: corruptSha),
-        throwsStateError,
-      );
-      expect(
-        () => verifyAndUnpackBashGz(
-          gz,
-          expectedSha256: sha,
-          maxUnpackedBytes: 128,
-        ),
-        throwsStateError,
-      );
-    });
+    test(
+      'rejects checksum, size, unpacked mismatch, corrupt gzip, and bomb',
+      () {
+        expect(
+          () => verifyAndUnpackBashGz(gz, expectedSha256: '00' * 32),
+          throwsStateError,
+        );
+        expect(
+          () => verifyAndUnpackBashGz(
+            gz,
+            expectedSha256: sha,
+            expectedSize: gz.length + 1,
+          ),
+          throwsStateError,
+        );
+        expect(
+          () => verifyAndUnpackBashGz(
+            gz,
+            expectedSha256: sha,
+            expectedUnpacked: payload.length + 1,
+          ),
+          throwsStateError,
+        );
+        final corrupt = Uint8List.fromList(const [1, 2, 3, 4, 5]);
+        final corruptSha = '${crypto.sha256.convert(corrupt)}';
+        expect(
+          () => verifyAndUnpackBashGz(corrupt, expectedSha256: corruptSha),
+          throwsStateError,
+        );
+        expect(
+          () => verifyAndUnpackBashGz(
+            gz,
+            expectedSha256: sha,
+            maxUnpackedBytes: 128,
+          ),
+          throwsStateError,
+        );
+      },
+    );
   });
 
   group('ServerBashExe lookup and fallback', () {
@@ -194,11 +221,22 @@ void main() {
       addTearDown(() => temp.deleteSync(recursive: true));
 
       final appData = Directory(p.join(temp.path, 'appdata'))..createSync();
-      final appDataExe = File(p.join(appData.path, 'BaoCode', 'tools', 'bash-exe', '0.1.0', 'bash.exe'))
-        ..parent.createSync(recursive: true)
-        ..writeAsBytesSync(const [1]);
-      File(p.join(appData.path, 'BaoCode', 'tools', 'bash-exe', 'installed.json'))
-          .writeAsStringSync(jsonEncode({'version': '0.1.0'}));
+      final appDataExe =
+          File(
+              p.join(
+                appData.path,
+                'BaoCode',
+                'tools',
+                'bash-exe',
+                '0.1.0',
+                'bash.exe',
+              ),
+            )
+            ..parent.createSync(recursive: true)
+            ..writeAsBytesSync(const [1]);
+      File(
+        p.join(appData.path, 'BaoCode', 'tools', 'bash-exe', 'installed.json'),
+      ).writeAsStringSync(jsonEncode({'version': '0.1.0'}));
 
       // 4. APPDATA
       final h4 = _start(
@@ -214,9 +252,12 @@ void main() {
       expect(r4.note, Shell.baoBashNote);
 
       // 3. dataDir beats APPDATA
-      final dataExe = File(p.join(h4.dataDir.path, 'tools', 'bash-exe', '0.2.0', 'bash.exe'))
-        ..parent.createSync(recursive: true)
-        ..writeAsBytesSync(const [2]);
+      final dataExe =
+          File(
+              p.join(h4.dataDir.path, 'tools', 'bash-exe', '0.2.0', 'bash.exe'),
+            )
+            ..parent.createSync(recursive: true)
+            ..writeAsBytesSync(const [2]);
       File(p.join(h4.dataDir.path, 'tools', 'bash-exe', 'installed.json'))
           .writeAsStringSync(jsonEncode({'version': '0.2.0'}));
       final r3 = (await h4.client.toolEnsureBash(allowDownload: false))!;
@@ -226,24 +267,21 @@ void main() {
       // 2. BAOCODE_BASH beats dataDir
       final envBash = File(p.join(temp.path, 'custom-bao-bash.exe'))
         ..writeAsBytesSync(const [3]);
-      final r2 = await h4.bashExe.ensure(
-        {'APPDATA': appData.path, 'BAOCODE_BASH': envBash.path},
-        allowDownload: false,
-      );
+      final r2 = await h4.bashExe.ensure({
+        'APPDATA': appData.path,
+        'BAOCODE_BASH': envBash.path,
+      }, allowDownload: false);
       expect(r2['executable'], envBash.path);
       expect(r2['source'], 'bao-bash');
 
       // 1. BAOCODE_SHELL beats BAOCODE_BASH
       final envShell = File(p.join(temp.path, 'pwsh.exe'))
         ..writeAsBytesSync(const [4]);
-      final r1 = await h4.bashExe.ensure(
-        {
-          'APPDATA': appData.path,
-          'BAOCODE_BASH': envBash.path,
-          'BAOCODE_SHELL': envShell.path,
-        },
-        allowDownload: false,
-      );
+      final r1 = await h4.bashExe.ensure({
+        'APPDATA': appData.path,
+        'BAOCODE_BASH': envBash.path,
+        'BAOCODE_SHELL': envShell.path,
+      }, allowDownload: false);
       expect(r1['executable'], envShell.path);
       expect(r1['kind'], 'powershell');
       expect(r1['source'], 'env');
@@ -254,7 +292,8 @@ void main() {
       const gitEnv = r'D:\Git\bin\bash.exe';
       const gitStd = r'C:\Program Files\Git\bin\bash.exe';
       const pwsh = r'C:\Tools\pwsh.exe';
-      const winPs = r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';
+      const winPs =
+          r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';
 
       Future<Map<String, Object?>> check(
         Map<String, String> env,
@@ -282,10 +321,7 @@ void main() {
       expect(f1['source'], 'git-bash');
       expect(f1['executable'], gitEnv);
 
-      final f2 = await check(
-        {'Path': r'C:\Tools'},
-        {gitStd, pwsh, winPs},
-      );
+      final f2 = await check({'Path': r'C:\Tools'}, {gitStd, pwsh, winPs});
       expect(f2['source'], 'git-bash');
       expect(f2['executable'], gitStd);
 
@@ -299,7 +335,9 @@ void main() {
       expect(f4['source'], 'powershell');
       expect(f4['executable'], winPs);
 
-      final f5 = await check(const {'ComSpec': r'C:\Windows\System32\cmd.exe'}, const {});
+      final f5 = await check(const {
+        'ComSpec': r'C:\Windows\System32\cmd.exe',
+      }, const {});
       expect(f5['source'], 'cmd');
       expect(f5['kind'], 'cmd');
       expect(f5['executable'], r'C:\Windows\System32\cmd.exe');
@@ -316,7 +354,9 @@ void main() {
 
     test('sanitizeError strips credentials and query parameters', () {
       final msg = ServerBashExe.sanitizeError(
-        StateError('Failed fetching https://user:secret@example.com/a.gz?token=xyz\nstack'),
+        StateError(
+          'Failed fetching https://user:secret@example.com/a.gz?token=xyz\nstack',
+        ),
       );
       expect(msg, isNot(contains('secret')));
       expect(msg, isNot(contains('token=xyz')));
@@ -371,7 +411,10 @@ void main() {
         } else if (req.uri.path == '/bash-x64.exe.gz') {
           archiveHits++;
           final body = tamperArchive
-              ? Uint8List.fromList([...gz.sublist(0, gz.length - 1), gz.last ^ 1])
+              ? Uint8List.fromList([
+                  ...gz.sublist(0, gz.length - 1),
+                  gz.last ^ 1,
+                ])
               : gz;
           req.response
             ..contentLength = body.length
@@ -451,7 +494,15 @@ void main() {
       addTearDown(h.close);
 
       // Reject version traversal.
-      for (final bad in const ['../evil', '..', '.', 'a/b', r'a\b', '-v1', '1.0+meta']) {
+      for (final bad in const [
+        '../evil',
+        '..',
+        '.',
+        'a/b',
+        r'a\b',
+        '-v1',
+        '1.0+meta',
+      ]) {
         await expectLater(
           () => h.client.toolInstallBash(
             version: bad,
@@ -505,7 +556,10 @@ void main() {
       expect(progress.last, gz.length);
       expect(chunked.version, '1.1.0-rc.1');
       expect(File(chunked.executable).readAsBytesSync(), exe);
-      expect(Directory(p.join(h.bashExe.installRoot, '1.0.0')).existsSync(), isFalse);
+      expect(
+        Directory(p.join(h.bashExe.installRoot, '1.0.0')).existsSync(),
+        isFalse,
+      );
       final uploadsDir = Directory(p.join(h.bashExe.installRoot, '.uploads'));
       if (uploadsDir.existsSync()) {
         expect(uploadsDir.listSync(), isEmpty);
@@ -528,7 +582,10 @@ void main() {
         }),
         throwsA(isA<RemoteException>()),
       );
-      expect(File(p.join(uploadsDir.path, 'bad-order-1.part')).existsSync(), isFalse);
+      expect(
+        File(p.join(uploadsDir.path, 'bad-order-1.part')).existsSync(),
+        isFalse,
+      );
 
       // Chunked SHA mismatch rejected and cleaned up.
       await expectLater(
@@ -544,7 +601,10 @@ void main() {
         expect(uploadsDir.listSync(), isEmpty);
       }
       // Previous valid version remains active.
-      expect(h.bashExe.installedIn(h.bashExe.installRoot)?.version, '1.1.0-rc.1');
+      expect(
+        h.bashExe.installedIn(h.bashExe.installRoot)?.version,
+        '1.1.0-rc.1',
+      );
     });
 
     test('rejects plain http:// by default and non-https redirects', () async {
@@ -558,7 +618,10 @@ void main() {
       expect(manifestHits, 0);
 
       // Even with allowInsecureHttp, redirecting to file:// is rejected.
-      final redirServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final redirServer = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
       addTearDown(() => redirServer.close(force: true));
       redirServer.listen((req) async {
         req.response
@@ -580,26 +643,29 @@ void main() {
       expect(redirRes.error, contains('https'));
     });
 
-    test('failed concurrent download does not overwrite installed bao-bash cache', () async {
-      final h = _start(windows: true, arch: 'x64', allowInsecureHttp: true);
-      addTearDown(h.close);
+    test(
+      'failed concurrent download does not overwrite installed bao-bash cache',
+      () async {
+        final h = _start(windows: true, arch: 'x64', allowInsecureHttp: true);
+        addTearDown(h.close);
 
-      statusCode = HttpStatus.internalServerError;
-      final url = 'http://127.0.0.1:${server.port}/latest.json';
-      // Starts download (server delays 50ms on /latest.json before returning 500).
-      final ensureFuture = h.client.toolEnsureBash(manifestUrl: url);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      // Meanwhile install succeeds via upload.
-      final installed = (await h.client.toolInstallBash(
-        version: '2.0.0',
-        sha256: sha,
-        gzippedBytes: gz,
-      ))!;
-      final ensureRes = (await ensureFuture)!;
-      expect(ensureRes.needsUpload, isTrue);
-      expect(h.bashExe.cachedShell?.baoBash, isTrue);
-      expect(h.bashExe.cachedShell?.executable, installed.executable);
-    });
+        statusCode = HttpStatus.internalServerError;
+        final url = 'http://127.0.0.1:${server.port}/latest.json';
+        // Starts download (server delays 50ms on /latest.json before returning 500).
+        final ensureFuture = h.client.toolEnsureBash(manifestUrl: url);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        // Meanwhile install succeeds via upload.
+        final installed = (await h.client.toolInstallBash(
+          version: '2.0.0',
+          sha256: sha,
+          gzippedBytes: gz,
+        ))!;
+        final ensureRes = (await ensureFuture)!;
+        expect(ensureRes.needsUpload, isTrue);
+        expect(h.bashExe.cachedShell?.baoBash, isTrue);
+        expect(h.bashExe.cachedShell?.executable, installed.executable);
+      },
+    );
 
     test('abandoned chunked uploads expire after TTL, bad base64 discards slot, abort frees slot, and concurrent chunks serialize', () async {
       final h = _start(
@@ -626,10 +692,17 @@ void main() {
           'dataBase64': '!!!not-base64!!!',
         }),
         throwsA(
-          isA<RemoteException>().having((e) => e.code, 'code', RpcError.invalidParams),
+          isA<RemoteException>().having(
+            (e) => e.code,
+            'code',
+            RpcError.invalidParams,
+          ),
         ),
       );
-      expect(File(p.join(uploadsDir.path, 'bad-b64.part')).existsSync(), isFalse);
+      expect(
+        File(p.join(uploadsDir.path, 'bad-b64.part')).existsSync(),
+        isFalse,
+      );
 
       // Fill all 8 slots, confirm 9th is rejected, then wait for TTL expiry.
       for (var i = 0; i < 8; i++) {
@@ -690,7 +763,10 @@ void main() {
         'uploadId': 'abort-me',
         'abort': true,
       });
-      expect(File(p.join(uploadsDir.path, 'abort-me.part')).existsSync(), isFalse);
+      expect(
+        File(p.join(uploadsDir.path, 'abort-me.part')).existsSync(),
+        isFalse,
+      );
 
       // RemoteClient.toolInstallBash sends abort on mid-upload cancellation.
       final cancel = Completer<void>();

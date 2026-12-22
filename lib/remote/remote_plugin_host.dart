@@ -137,8 +137,7 @@ class RemotePluginHost implements RemotePluginBridge {
     loopbackStarter,
     @visibleForTesting
     Future<List<InternetAddress>> Function(String host)? lookupHost,
-    @visibleForTesting
-    this._sessionFactory,
+    @visibleForTesting this._sessionFactory,
     @visibleForTesting this._allowInsecureHttp = false,
   }) : _hostsOverride = hosts,
        _manager = manager ?? _defaultManager,
@@ -848,8 +847,9 @@ class RemotePluginHost implements RemotePluginBridge {
       ...remoteLaunch.switches.disabledServers,
     };
     var disabledTools = <String, Set<String>>{
-      for (final entry
-          in McpBridge.disabledToolsFromSettings(currentFlagSettings).entries)
+      for (final entry in McpBridge.disabledToolsFromSettings(
+        currentFlagSettings,
+      ).entries)
         entry.key: Set<String>.of(entry.value),
     };
     for (final entry in remoteLaunch.switches.disabledTools.entries) {
@@ -920,8 +920,8 @@ class RemotePluginHost implements RemotePluginBridge {
           if (existing != null && _loopbacks.containsKey(existing.id)) {
             forward = existing;
           } else {
-            forward =
-                await (openingForwards[remotePort] ??= () async {
+            forward = await (openingForwards[remotePort] ??=
+                () async {
                   final created = await forwardLoopbackForHost(
                     sshHost,
                     remotePort,
@@ -971,9 +971,7 @@ class RemotePluginHost implements RemotePluginBridge {
       mcpSessionId = null;
       await Future.wait([
         closeMcpForwards(),
-        if (client != null &&
-            activeSessionId != null &&
-            !client.peer.isClosed)
+        if (client != null && activeSessionId != null && !client.peer.isClosed)
           client.pluginMcpClose(activeSessionId).catchError((Object _) {}),
       ]);
     }

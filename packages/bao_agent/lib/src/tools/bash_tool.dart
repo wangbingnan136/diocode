@@ -278,8 +278,14 @@ ${_shellNote(session)}- ${_search(session)} Keep a search narrow (a folder, a fi
     final maxOutput =
         asInt(session.environment['BASH_MAX_OUTPUT_LENGTH']) ??
         defaultMaxOutput;
-    final stdout = truncateOutput(_trimEnd(running.stdout.toString()), maxOutput);
-    final stderr = truncateOutput(_trimEnd(running.stderr.toString()), maxOutput);
+    final stdout = truncateOutput(
+      _trimEnd(running.stdout.toString()),
+      maxOutput,
+    );
+    final stderr = truncateOutput(
+      _trimEnd(running.stderr.toString()),
+      maxOutput,
+    );
     final parts = <String>[
       if (stdout.isNotEmpty) stdout,
       if (stderr.isNotEmpty) stderr,

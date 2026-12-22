@@ -304,7 +304,9 @@ class ShellCommand {
     return words;
   }
 
-  static const _doubleQuoteEscapes = r'$`"\' '\n';
+  static const _doubleQuoteEscapes =
+      r'$`"\'
+      '\n';
 
   /// [words] without the `NAME=value` assignments before the command.
   static List<String> withoutAssignments(List<String> words) {

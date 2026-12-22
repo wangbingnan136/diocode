@@ -300,10 +300,7 @@ void main() {
                     'method': 'session/event',
                     'params': {
                       'instanceId': params['instanceId'],
-                      'event': {
-                        'type': 'turnEnded',
-                        'turnId': turn['id'],
-                      },
+                      'event': {'type': 'turnEnded', 'turnId': turn['id']},
                     },
                   }),
                 );
@@ -463,8 +460,7 @@ void main() {
       'method': 'tools/list',
     });
     expect(
-      (((userListed['result']! as Map)['tools']! as List).first
-          as Map)['name'],
+      (((userListed['result']! as Map)['tools']! as List).first as Map)['name'],
       'ping__a',
     );
 
@@ -472,13 +468,11 @@ void main() {
     // flushes remote session JSONL.
     transport.close();
     await transport.exited.timeout(const Duration(seconds: 5));
-    await until(
-      () {
-        final m = sentRpc().map((r) => r['method']).toSet();
-        return m.contains(RemoteProtocol.toolCloseSession) &&
-            m.contains(RemoteProtocol.pluginMcpClose);
-      },
-    );
+    await until(() {
+      final m = sentRpc().map((r) => r['method']).toSet();
+      return m.contains(RemoteProtocol.toolCloseSession) &&
+          m.contains(RemoteProtocol.pluginMcpClose);
+    });
     await expectLater(
       () => _postMcp(servers['rmcp']!, {
         'jsonrpc': '2.0',
@@ -510,17 +504,22 @@ void main() {
     await reopened.exited.timeout(const Duration(seconds: 5));
   });
 
-  test('cleans up remote tool session when startPluginTransport fails', () async {
-    final location = RemoteLocation.of('dev', remoteProj.path);
-    await expectLater(
-      startClaude(ClaudeLaunch(cwd: location, pluginId: 'missing-plugin')),
-      throwsA(isA<ClaudeUnavailable>()),
-    );
-    expect(localChannelStarts, 0);
-    await until(
-      () => sentRpc().any((r) => r['method'] == RemoteProtocol.toolCloseSession),
-    );
-  });
+  test(
+    'cleans up remote tool session when startPluginTransport fails',
+    () async {
+      final location = RemoteLocation.of('dev', remoteProj.path);
+      await expectLater(
+        startClaude(ClaudeLaunch(cwd: location, pluginId: 'missing-plugin')),
+        throwsA(isA<ClaudeUnavailable>()),
+      );
+      expect(localChannelStarts, 0);
+      await until(
+        () => sentRpc().any(
+          (r) => r['method'] == RemoteProtocol.toolCloseSession,
+        ),
+      );
+    },
+  );
 
   test('RemotePluginHost.createSessionBridge writeHandoff writes incrementing files under remote dataDir', () async {
     final bridge = pluginHost.createSessionBridge(
@@ -540,23 +539,27 @@ void main() {
     expect(File(second!).readAsStringSync(), '# Handoff 2');
   });
 
-  test('leaves pluginId == null routed to RemoteClaudeTransport unchanged', () async {
-    final location = RemoteLocation.of('dev', remoteProj.path);
-    var claudeStartCalled = false;
-    harness.server.peer.handlers[RemoteProtocol.claudeStart] = (params, call) {
-      claudeStartCalled = true;
-      throw const RpcError(RpcError.internalError, 'stop');
-    };
-    await expectLater(
-      startClaude(ClaudeLaunch(cwd: location)),
-      throwsA(isA<Object>()),
-    );
-    expect(claudeStartCalled, isTrue);
-    expect(localChannelStarts, 0);
-    final methods = sentRpc().map((r) => r['method']).toSet();
-    expect(methods, isNot(contains(RemoteProtocol.toolRead)));
-    expect(methods, isNot(contains(RemoteProtocol.pluginMcpOpen)));
-  });
+  test(
+    'leaves pluginId == null routed to RemoteClaudeTransport unchanged',
+    () async {
+      final location = RemoteLocation.of('dev', remoteProj.path);
+      var claudeStartCalled = false;
+      harness.server.peer.handlers[RemoteProtocol.claudeStart] =
+          (params, call) {
+            claudeStartCalled = true;
+            throw const RpcError(RpcError.internalError, 'stop');
+          };
+      await expectLater(
+        startClaude(ClaudeLaunch(cwd: location)),
+        throwsA(isA<Object>()),
+      );
+      expect(claudeStartCalled, isTrue);
+      expect(localChannelStarts, 0);
+      final methods = sentRpc().map((r) => r['method']).toSet();
+      expect(methods, isNot(contains(RemoteProtocol.toolRead)));
+      expect(methods, isNot(contains(RemoteProtocol.pluginMcpOpen)));
+    },
+  );
 
   test('preserves strict mode when original launch restricts tools without userServers', () async {
     final location = RemoteLocation.of('dev', remoteProj.path);
@@ -582,7 +585,8 @@ void main() {
       (r) => r['method'] == RemoteProtocol.pluginMcpOpen,
     );
     expect((openReq['params']! as Map)['strict'], isTrue);
-    final brief = (capturedCreates.last['brief']! as Map).cast<String, Object?>();
+    final brief = (capturedCreates.last['brief']! as Map)
+        .cast<String, Object?>();
     expect(brief['ownPrompt'], isTrue);
     expect(brief['instructions'], contains('BOT_PROMPT'));
     expect(brief['instructions'], contains(remoteProj.path));

@@ -176,11 +176,7 @@ class SessionStore {
     if (path != null) {
       final out = File(path);
       out.parent.createSync(recursive: true);
-      out.writeAsStringSync(
-        '$line\n',
-        mode: FileMode.append,
-        flush: true,
-      );
+      out.writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
     }
     writeLine(line);
   }

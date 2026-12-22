@@ -38,6 +38,7 @@ class _FakePluginManager extends KernelPluginManager {
     modelLookups.add((pluginId: pluginId, host: host));
     return host == null ? (_models[pluginId] ?? const []) : const [];
   }
+
   @override
   Future<void> initialize() async {}
   @override

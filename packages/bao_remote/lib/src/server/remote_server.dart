@@ -522,10 +522,7 @@ class RemoteServer {
       final file = File(path);
       if (!await file.exists()) return null;
       final bytes = await file.readAsBytes();
-      return {
-        'file': path,
-        'text': utf8.decode(bytes, allowMalformed: true),
-      };
+      return {'file': path, 'text': utf8.decode(bytes, allowMalformed: true)};
     };
     handlers[RemoteProtocol.claudeAppend] = (params, _) async {
       final args = paramsOf(params);

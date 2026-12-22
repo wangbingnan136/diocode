@@ -681,10 +681,7 @@ class ServerTools {
     }
     final env = await _environment();
     if (_disposed || session.closed || call.isCancelled) {
-      return _bashInterrupted(
-        session.cwd ?? '',
-        bashExe.resolvedShell(env),
-      );
+      return _bashInterrupted(session.cwd ?? '', bashExe.resolvedShell(env));
     }
     final cwdParam = _asNonEmptyString(args['cwd']);
     final workdirParam = _asNonEmptyString(args['workdir']);
@@ -708,8 +705,7 @@ class ServerTools {
       }
     }
 
-    final String? explicitRaw =
-        workdirParam ?? (overrideCwd ? cwdParam : null);
+    final String? explicitRaw = workdirParam ?? (overrideCwd ? cwdParam : null);
     final bool isExplicit = explicitRaw != null;
     final String runCwd;
     if (explicitRaw != null) {
@@ -746,14 +742,14 @@ class ServerTools {
     }
 
     final runInBackground = args['run_in_background'] == true;
-    final maxMs = (runInBackground
-            ? BashTool.maxBackgroundTimeout
-            : BashTool.maxTimeout)
-        .inMilliseconds;
-    final defaultMs = (runInBackground
-            ? BashTool.defaultBackgroundTimeout
-            : BashTool.defaultTimeout)
-        .inMilliseconds;
+    final maxMs =
+        (runInBackground ? BashTool.maxBackgroundTimeout : BashTool.maxTimeout)
+            .inMilliseconds;
+    final defaultMs =
+        (runInBackground
+                ? BashTool.defaultBackgroundTimeout
+                : BashTool.defaultTimeout)
+            .inMilliseconds;
     final askedTimeout = _asInt(args['timeout']);
     final timeoutMs = (askedTimeout ?? defaultMs).clamp(minTimeoutMs, maxMs);
     final timeout = Duration(milliseconds: timeoutMs);
@@ -815,7 +811,11 @@ class ServerTools {
             .clamp(1000, 1024 * 1024);
     final stdoutBuf = _BoundedStreamBuffer(maxOutput);
     final stderrBuf = _BoundedStreamBuffer(maxOutput);
-    final output = ProcessOutput(process, stdoutBuf.addBytes, stderrBuf.addBytes);
+    final output = ProcessOutput(
+      process,
+      stdoutBuf.addBytes,
+      stderrBuf.addBytes,
+    );
 
     final ended = Completer<String>();
     final commandDone = Completer<void>();
@@ -1363,12 +1363,10 @@ class _BackgroundTask {
     required this._maxChunkChars,
     required this._onUpdate,
   }) {
-    _stdoutDecoder = const Utf8Decoder(
-      allowMalformed: true,
-    ).startChunkedConversion(_StringCallbackSink(_onDecoded));
-    _stderrDecoder = const Utf8Decoder(
-      allowMalformed: true,
-    ).startChunkedConversion(_StringCallbackSink(_onDecoded));
+    _stdoutDecoder = const Utf8Decoder(allowMalformed: true)
+        .startChunkedConversion(_StringCallbackSink(_onDecoded));
+    _stderrDecoder = const Utf8Decoder(allowMalformed: true)
+        .startChunkedConversion(_StringCallbackSink(_onDecoded));
     _output = ProcessOutput(
       process,
       (bytes) => _onBytes(bytes, _stdoutDecoder),
@@ -1427,7 +1425,10 @@ class _BackgroundTask {
     _pendingChunk = '$_pendingChunk$chunk';
     final cap = _maxChunkChars * 2;
     if (_pendingChunk.length > cap) {
-      final cut = _safeSuffixStart(_pendingChunk, _pendingChunk.length - _maxChunkChars);
+      final cut = _safeSuffixStart(
+        _pendingChunk,
+        _pendingChunk.length - _maxChunkChars,
+      );
       _pendingChunk = _pendingChunk.substring(cut);
     }
     _throttleTimer ??= Timer(_throttle, _flushChunk);
@@ -1543,9 +1544,8 @@ class _RunningCommand {
 /// producing middle-truncated output matching [BashTool.truncateOutput].
 class _BoundedStreamBuffer {
   _BoundedStreamBuffer(this.maxChars) : _spillThreshold = maxChars * 4 {
-    _decoder = const Utf8Decoder(allowMalformed: true).startChunkedConversion(
-      _StringCallbackSink(_append),
-    );
+    _decoder = const Utf8Decoder(allowMalformed: true)
+        .startChunkedConversion(_StringCallbackSink(_append));
   }
 
   final int maxChars;

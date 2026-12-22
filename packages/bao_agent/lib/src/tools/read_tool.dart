@@ -179,7 +179,11 @@ class ReadTool extends Tool {
       );
     }
     if (extension == '.ipynb') {
-      return readNotebook(file, context.run.readFiles, shownBy: context.toolUseId);
+      return readNotebook(
+        file,
+        context.run.readFiles,
+        shownBy: context.toolUseId,
+      );
     }
     final length = file.lengthSync();
     if (length > maxBytes && offset == null && limit == null) {

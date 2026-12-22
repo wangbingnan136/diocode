@@ -724,7 +724,10 @@ class ServerBashExe {
     try {
       var current = uri;
       for (var redirects = 0; ; redirects++) {
-        _checkUrlScheme(current, label: redirects == 0 ? 'URL' : 'Redirect URL');
+        _checkUrlScheme(
+          current,
+          label: redirects == 0 ? 'URL' : 'Redirect URL',
+        );
         final request = await client.getUrl(current).timeout(timeout);
         request.followRedirects = false;
         final response = await request.close().timeout(timeout);
@@ -732,7 +735,10 @@ class ServerBashExe {
           final location = response.headers.value(HttpHeaders.locationHeader);
           await response.drain<void>().catchError((Object _) {});
           if (location == null || location.isEmpty) {
-            throw HttpException('Redirect without Location header', uri: current);
+            throw HttpException(
+              'Redirect without Location header',
+              uri: current,
+            );
           }
           if (redirects >= _maxRedirects) {
             throw HttpException('Too many redirects', uri: current);
