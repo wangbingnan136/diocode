@@ -338,10 +338,11 @@ void main() {
   test(
     'one not done in time: another has it; its words still said after',
     () async {
-      groups.stuck = const Duration(milliseconds: 30);
+      groups.stuck = const Duration(milliseconds: 400);
       final group = groups.save(name: 'g', members: [mia.id, leo.id]);
       groups.send(group.id, text: '@Mia 在吗');
-      await wait(60);
+      // Halfway through Leo's turn, before that one is stuck too.
+      await wait(600);
       expect(holder(group), leo.id);
       expect(
         told.last.$2,
