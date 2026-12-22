@@ -1876,6 +1876,20 @@ void main() {
       expect(store.read('provider.gw'), throwsA(isA<SecretStoreException>()));
     });
 
+    test('Linux without secret-tool: the key stays in the file', () async {
+      final file = MemorySecretStore();
+      final store = FallbackSecretStore(
+        SecretServiceStore(
+          fallback: file,
+          run: (executable, arguments, {input}) async =>
+              ProcessResult(0, 1, '', ''),
+        ),
+        fallback: file,
+      );
+      await store.write('provider.gw', 'sk');
+      expect(await store.read('provider.gw'), 'sk');
+    });
+
     test('a keychain that takes the key again leaves no file', () async {
       final keychain = MemorySecretStore();
       final file = MemorySecretStore({'provider.gw': 'old'});
