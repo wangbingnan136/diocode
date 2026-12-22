@@ -397,7 +397,11 @@ List<PromptCommand> _skills(String folder, String source, Plugin? plugin) {
   final dir = Directory(folder);
   if (!dir.existsSync()) return const [];
   final out = <PromptCommand>[];
-  final entries = _childDirs(dir);
+  // A plugin can point at one skill. Its references aren't sibling skills.
+  final entries =
+      source == 'plugin' && File(p.join(folder, 'SKILL.md')).existsSync()
+      ? [dir]
+      : _childDirs(dir);
   for (final skillDir in entries) {
     final file = File(p.join(skillDir.path, 'SKILL.md'));
     if (!file.existsSync()) continue;

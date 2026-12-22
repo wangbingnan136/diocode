@@ -10,6 +10,8 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../tool/bundle_kernel_host.dart' show expectedBunVersion;
+
 class _FakeRunner implements CommandRunner {
   _FakeRunner(this.onRun);
 
@@ -105,6 +107,15 @@ void main() {
   tearDownAll(() => HttpOverrides.global = previousOverrides);
 
   group('BunRuntime', () {
+    test('the bundler, CI and managed runtime use the same Bun', () {
+      expect(expectedBunVersion, BunRuntime.pinnedVersion);
+      final checks = File('.github/workflows/checks.yml').readAsLinesSync();
+      expect(
+        checks.map((line) => line.trim()),
+        contains('bun-version: $expectedBunVersion'),
+      );
+    });
+
     test('maps OS/arch/libc/avx2 to release zip asset names', () {
       expect(
         BunRuntime.assetNameFor(os: 'darwin', arch: 'arm64'),

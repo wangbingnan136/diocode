@@ -291,6 +291,10 @@ class CustomizationStore {
         if (child.directory && !_paths.basename(child.path).startsWith('.'))
           child.path,
     ];
+    if (scope == CustomizationScope.plugin) {
+      final direct = await _skill(scope, root);
+      if (direct != null) return [direct];
+    }
     final skills = <Customization>[];
     for (final folder in await folders(root)) {
       if (scope == CustomizationScope.user &&

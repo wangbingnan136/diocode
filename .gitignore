@@ -70,3 +70,7 @@ tool/exthost_codegen/node_modules/
 .dev.vars*
 .env
 .env.*
+
+# Local notes and design drafts, not for the repository.
+baocode_update/
+docs/design/cordis-plugin-workbench.html
