@@ -222,6 +222,45 @@ void main() {
     expect(afterLast.last['type'], 'message_stop');
   });
 
+  test('an answer with its stop reason but no message_stop is whole; one '
+      'without either is started over', () async {
+    var asked = 0;
+    final gateway = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => gateway.close(force: true));
+    gateway.listen((http) async {
+      await http.drain<void>();
+      asked++;
+      http.response.headers.contentType = ContentType('text', 'event-stream');
+      for (final event in [
+        {
+          'type': 'message_start',
+          'message': {'id': 'm$asked', 'usage': <String, Object?>{}},
+        },
+        {
+          'type': 'content_block_start',
+          'index': 0,
+          'content_block': {'type': 'tool_use', 'id': 't', 'name': 'Bash'},
+        },
+        {'type': 'content_block_stop', 'index': 0},
+        if (asked > 1)
+          {
+            'type': 'message_delta',
+            'delta': {'stop_reason': 'tool_use'},
+          },
+      ]) {
+        http.response.write('data: ${jsonEncode(event)}\n\n');
+      }
+      await http.response.close();
+    });
+    final events = await client(
+      base: 'http://127.0.0.1:${gateway.port}',
+      maxRetries: 1,
+    ).stream(request).toList();
+    expect(asked, 2);
+    expect(events.where((e) => e['type'] == 'stream_restart'), hasLength(1));
+    expect(events.last['type'], 'message_stop');
+  });
+
   test('gives up after its retries', () async {
     api.troubles.addAll([
       for (var i = 0; i < 3; i++)
