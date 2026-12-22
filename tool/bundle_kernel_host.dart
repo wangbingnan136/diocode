@@ -7,6 +7,9 @@ import 'package:baocode/kernel/plugins/plugin_registry.dart'
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
 
+// This plain Dart tool cannot import the Flutter runtime's BunRuntime.
+const expectedBunVersion = '1.4.2';
+
 /// Builds `assets/kernel_host/` from `kernels/`:
 /// - `runner.js` (`kernels/host/src/runner.ts`)
 /// - `sdk.js` (`kernels/sdk/src/index.ts`)
@@ -77,6 +80,17 @@ Future<void> main(List<String> args) async {
   if (bun == null) {
     stderr.writeln(
       'Could not find bun executable. Pass --bun /path/to/bun or install Bun.',
+    );
+    exitCode = 1;
+    return;
+  }
+
+  final version = await Process.run(bun, const ['--version']);
+  final found = version.stdout.toString().trim();
+  if (version.exitCode != 0 || found != expectedBunVersion) {
+    stderr.writeln(
+      'Expected Bun $expectedBunVersion, got ${found.isEmpty ? version.stderr : found} at $bun. '
+      'Pass --bun /path/to/bun-$expectedBunVersion to match CI.',
     );
     exitCode = 1;
     return;

@@ -7,6 +7,18 @@ import 'package:path/path.dart' as p;
 
 import 'package:baocode/customize/customization_store.dart';
 import 'package:baocode/customize/customizations.dart';
+import 'package:baocode/kernel/plugins/kernel_plugin_manager.dart';
+
+class _SkillManager extends Fake implements KernelPluginManager {
+  _SkillManager(this.root);
+  final String root;
+
+  @override
+  List<({String pluginId, String pluginLabel, String skillsDir})>
+  get enabledPluginSkillDirs => [
+    (pluginId: 'demo', pluginLabel: 'Demo', skillsDir: root),
+  ];
+}
 
 void main() {
   late Directory temp;
@@ -31,6 +43,20 @@ void main() {
   });
 
   tearDown(() => temp.deleteSync(recursive: true));
+
+  test('a direct plugin skill is read-only and hides its references', () async {
+    final previous = KernelPluginManager.current;
+    addTearDown(() => KernelPluginManager.current = previous);
+    KernelPluginManager.current = _SkillManager(project);
+    final skill = p.join(project, 'SKILL.md');
+    write(skill, '---\nname: build\n---\nBuild');
+    write(p.join(project, 'references', 'SKILL.md'), 'Not a skill');
+    final items = await store.list(CustomizationKind.skills);
+    expect(items.single.name, 'build');
+    expect(items.single.editable, isFalse);
+    expect(items.single.removePath, isNull);
+    expect(await store.commandFile('build'), skill);
+  });
 
   test('reads front matter, block scalars and quotes included', () {
     const text =
