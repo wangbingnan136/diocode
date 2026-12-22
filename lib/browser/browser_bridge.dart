@@ -659,7 +659,12 @@ class BrowserBridge extends ChangeNotifier {
 
   /// The host's executable: beside the app's.
   static String get hostExecutable =>
+      hostExecutableOverride ??
       p.join(p.dirname(Platform.resolvedExecutable), 'baocode-browser-host');
+
+  /// A test's own host executable, so that [installHost] writes manifests.
+  @visibleForTesting
+  static String? hostExecutableOverride;
 
   /// Writes the host's manifest for each browser installed: the browsers
   /// then start it for the extension.
@@ -684,10 +689,17 @@ class BrowserBridge extends ChangeNotifier {
       final file = _hostManifest(folder);
       try {
         // DioCode shares the extension protocol. Leave an existing host
-        // installed by another app alone.
+        // installed by another app alone, unless its executable is gone
+        // (a deleted build's): then it is no one's, and the browsers fail.
         if (file.existsSync()) {
           final existing = file.readAsStringSync();
-          if (existing == manifest || !_ourHost(existing)) continue;
+          if (existing == manifest) continue;
+          final path = _hostPath(existing);
+          if (path != null &&
+              path != hostExecutable &&
+              File(path).existsSync()) {
+            continue;
+          }
         }
         file.parent.createSync(recursive: true);
         file.writeAsStringSync(manifest);
@@ -697,12 +709,18 @@ class BrowserBridge extends ChangeNotifier {
     }
   }
 
-  static bool _ourHost(String contents) {
+  static bool _ourHost(String contents) =>
+      _hostPath(contents) == hostExecutable;
+
+  /// The executable a host manifest names; null for one unreadable.
+  static String? _hostPath(String contents) {
     try {
       final decoded = jsonDecode(contents);
-      return decoded is Map && decoded['path'] == hostExecutable;
+      return decoded is Map && decoded['path'] is String
+          ? decoded['path'] as String
+          : null;
     } on FormatException {
-      return false;
+      return null;
     }
   }
 
