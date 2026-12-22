@@ -121,6 +121,74 @@ void main() {
     expect(listed.map((e) => e.version), ['1.1.0']);
   });
 
+  test('reinstalling the same version replaces only its own files', () async {
+    final installed = await extensions.install(
+      vsix('night', files: {'old': 'a'}),
+    );
+    await extensions.install(vsix('night', files: {'new': 'b'}));
+    expect(File(p.join(installed.location, 'old')).existsSync(), isFalse);
+    expect(File(p.join(installed.location, 'new')).readAsStringSync(), 'b');
+    expect(list(), hasLength(1));
+    expect(Directory(extensions.directory).listSync(), hasLength(2));
+  });
+
+  test('rejects a manifest whose version is not a folder component', () async {
+    final package = File(p.join(dir.path, 'bad.vsix'));
+    package.writeAsBytesSync(
+      buildVsix({
+        'package.json': {
+          'name': 'night',
+          'publisher': 'acme',
+          'version': '1.0.0/invalid',
+          'contributes': {
+            'themes': [
+              {'label': 'Night', 'path': './theme.json'},
+            ],
+          },
+        },
+      }),
+    );
+    await expectLater(
+      extensions.install(package.path),
+      throwsA(isA<ThemeExtensionException>()),
+    );
+    expect(Directory(extensions.directory).existsSync(), isFalse);
+  });
+
+  test('replacement and uninstall leave unrelated folders alone', () async {
+    final index = File(p.join(extensions.directory, 'extensions.json'));
+    final notes = File(p.join(dir.path, 'notes', 'keep.txt'))
+      ..parent.createSync()
+      ..writeAsStringSync('keep');
+    await extensions.install(vsix('night'));
+    final entry = list().single! as Map;
+    entry.remove('relativeLocation');
+    entry['location'] = {'path': notes.parent.path};
+    index.writeAsStringSync(jsonEncode([entry]));
+    await extensions.install(vsix('night', version: '1.1.0'));
+    expect(notes.readAsStringSync(), 'keep');
+
+    final other = await extensions.install(vsix('other'));
+    final entries = list();
+    (entries.first! as Map)['relativeLocation'] = p.basename(other.location);
+    index.writeAsStringSync(jsonEncode(entries));
+    await extensions.uninstall('acme.night');
+    expect((await extensions.getInstalled()).single.id, 'acme.other');
+  });
+
+  test('a broken index is not replaced with a partial list', () async {
+    final installed = await extensions.install(vsix('night'));
+    final index = File(p.join(extensions.directory, 'extensions.json'));
+    index.writeAsStringSync('[{');
+    await expectLater(
+      extensions.install(vsix('night', version: '1.1.0')),
+      throwsA(isA<FormatException>()),
+    );
+    expect(index.readAsStringSync(), '[{');
+    expect(Directory(installed.location).existsSync(), isTrue);
+    expect(Directory(extensions.directory).listSync(), hasLength(2));
+  });
+
   test('nothing is written out of its folder', () async {
     await extensions.install(vsix('night', files: {'../../escaped.txt': 'no'}));
     expect(File(p.join(dir.path, 'escaped.txt')).existsSync(), isFalse);

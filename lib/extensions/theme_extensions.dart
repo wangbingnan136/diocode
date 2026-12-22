@@ -6,9 +6,6 @@
 // workbench ([apply]).
 
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
 
@@ -17,24 +14,13 @@ import '../theme/file_icon_theme.dart';
 import '../theme/icon_registry.dart';
 import '../theme/workbench_theme.dart';
 import 'adapters/theme_extension_adapter.dart';
-import 'capabilities/capability_analysis.dart';
 import 'gallery/extension_management_backend.dart';
 import 'gallery/open_vsx_client.dart';
+import 'theme_extension_store.dart';
 import 'ui/extensions_model.dart';
-import 'vsix/extension_files.dart';
-import 'vsix/vsix_reader.dart';
-import 'vsix/zip_reader.dart';
 import 'window/json_state_store.dart';
 
-/// Why an extension was not installed.
-class ThemeExtensionException implements Exception {
-  const ThemeExtensionException(this.message);
-
-  final String message;
-
-  @override
-  String toString() => message;
-}
+export 'theme_extension_store.dart' show ThemeExtensionException;
 
 /// Installs, lists and applies the theme extensions.
 class ThemeExtensions
@@ -108,40 +94,7 @@ class ThemeExtensions
     return result;
   }
 
-  String get _listPath => p.join(directory, 'extensions.json');
-
-  Future<List<Map<String, Object?>>> _readList() async {
-    try {
-      return switch (jsonDecode(await File(_listPath).readAsString())) {
-        final List<Object?> list => [
-          for (final entry in list)
-            if (entry is Map) entry.cast<String, Object?>(),
-        ],
-        _ => [],
-      };
-    } on Object {
-      return [];
-    }
-  }
-
-  Future<void> _writeList(List<Map<String, Object?>> list) async {
-    await Directory(directory).create(recursive: true);
-    final temp = File('$_listPath.${_random()}.tmp');
-    await temp.writeAsString(jsonEncode(list));
-    await temp.rename(_listPath);
-  }
-
-  static String? _idOf(Map<String, Object?> entry) =>
-      switch (entry['identifier']) {
-        {'id': final String id} => id,
-        _ => null,
-      };
-
-  String? _folderOf(Map<String, Object?> entry) => switch (entry) {
-    {'relativeLocation': final String relative} => p.join(directory, relative),
-    {'location': {'path': final String path}} => path,
-    _ => null,
-  };
+  late final _store = ThemeExtensionStore(directory, locale: locale);
 
   Set<String> get _disabled => {
     for (final id in switch (enablement.getJson(_disabledKey)) {
@@ -154,39 +107,7 @@ class ThemeExtensions
   @override
   Future<List<InstalledExtension>> getInstalled() async {
     await enablement.load();
-    final disabled = _disabled;
-    final installed = <InstalledExtension>[];
-    for (final entry in await _readList()) {
-      final id = _idOf(entry);
-      final folder = _folderOf(entry);
-      if (id == null || folder == null) continue;
-      final ExtensionPackage package;
-      try {
-        package = await ExtensionPackage.openFolder(folder, locale: locale);
-      } on Object {
-        // Its folder gone or unreadable: not installed as far as this goes.
-        continue;
-      }
-      await package.close();
-      final metadata = switch (entry['metadata']) {
-        final Map<Object?, Object?> map => map,
-        _ => const <Object?, Object?>{},
-      };
-      installed.add(
-        InstalledExtension(
-          manifest: package.manifest,
-          location: folder,
-          enabled: !disabled.contains(id.toLowerCase()),
-          preRelease: metadata['preRelease'] == true,
-          fromGallery: metadata['source'] == 'gallery',
-          installedAt: switch (metadata['installedTimestamp']) {
-            final int ms => DateTime.fromMillisecondsSinceEpoch(ms),
-            _ => null,
-          },
-        ),
-      );
-    }
-    return installed;
+    return _store.getInstalled(_disabled);
   }
 
   @override
@@ -194,93 +115,20 @@ class ThemeExtensions
     String vsixPath, {
     ExtensionInstallOptions options = const ExtensionInstallOptions(),
   }) => _locked(() async {
-    final package = await ExtensionPackage.openVsix(vsixPath, locale: locale);
-    final manifest = package.manifest;
-    final String folder;
-    try {
-      if (!hasThemes(manifest)) {
-        throw ThemeExtensionException(
-          '${manifest.id} has no color theme or file icon theme',
-        );
-      }
-      folder = p.join(directory, manifest.installFolderName);
-      final temp = '$folder.${_random()}.tmp';
-      try {
-        await _extract((package.files as VsixExtensionFiles).zip, temp);
-        await _delete(folder);
-        await Directory(temp).rename(folder);
-      } catch (_) {
-        await _delete(temp);
-        rethrow;
-      }
-    } finally {
-      await package.close();
-    }
-    final list = await _readList();
-    for (final entry in list.where((e) => _sameId(e, manifest.id)).toList()) {
-      list.remove(entry);
-      final old = _folderOf(entry);
-      if (old != null && !p.equals(old, folder)) await _delete(old);
-    }
-    final now = DateTime.now();
-    list.add({
-      'identifier': {'id': manifest.id},
-      'version': manifest.version,
-      'location': {r'$mid': 1, 'path': folder, 'scheme': 'file'},
-      'relativeLocation': manifest.installFolderName,
-      'metadata': {
-        'installedTimestamp': now.millisecondsSinceEpoch,
-        'source': options.fromGallery ? 'gallery' : 'vsix',
-        'isPreReleaseVersion': manifest.preRelease,
-        'preRelease': options.preRelease,
-        if (manifest.targetPlatform.isSpecific)
-          'targetPlatform': manifest.targetPlatform.id,
-      },
-    });
-    await _writeList(list);
+    final installed = await _store.install(vsixPath, options: options);
     _changes.add(
       ExtensionManagementEvent(
         ExtensionManagementEventKind.installed,
-        manifest.id,
+        installed.id,
       ),
     );
     unawaited(apply());
-    return InstalledExtension(
-      manifest: manifest,
-      location: folder,
-      enabled: !_disabled.contains(manifest.key),
-      preRelease: options.preRelease,
-      fromGallery: options.fromGallery,
-      installedAt: now,
-    );
+    return installed.copyWith(enabled: !_disabled.contains(installed.key));
   });
-
-  /// Writes the .vsix's `extension/` entries under [target].
-  static Future<void> _extract(ZipReader zip, String target) async {
-    const root = VsixExtensionFiles.root;
-    final base = p.normalize(p.absolute(target));
-    for (final entry in zip.entries) {
-      final name = entry.name.replaceAll(r'\', '/');
-      if (entry.isDirectory || !name.startsWith(root)) continue;
-      final path = p.normalize(p.join(base, name.substring(root.length)));
-      // Not out of the folder (`../`).
-      if (!p.isWithin(base, path)) continue;
-      final file = File(path);
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(await zip.read(entry));
-    }
-  }
 
   @override
   Future<void> uninstall(String id) => _locked(() async {
-    final list = await _readList();
-    final removed = list.where((e) => _sameId(e, id)).toList();
-    if (removed.isEmpty) return;
-    list.removeWhere(removed.contains);
-    await _writeList(list);
-    for (final entry in removed) {
-      if (_folderOf(entry) case final folder?) await _delete(folder);
-    }
+    if (!await _store.uninstall(id)) return;
     _changes.add(
       ExtensionManagementEvent(ExtensionManagementEventKind.uninstalled, id),
     );
@@ -421,17 +269,4 @@ class ThemeExtensions
     await _changes.close();
     await enablement.dispose();
   }
-
-  static bool _sameId(Map<String, Object?> entry, String id) =>
-      _idOf(entry)?.toLowerCase() == id.toLowerCase();
-
-  static Future<void> _delete(String path) async {
-    try {
-      await Directory(path).delete(recursive: true);
-    } on FileSystemException {
-      // Not there.
-    }
-  }
-
-  static String _random() => math.Random().nextInt(1 << 32).toRadixString(36);
 }
