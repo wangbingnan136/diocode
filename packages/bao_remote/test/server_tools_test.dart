@@ -938,8 +938,9 @@ void main() {
         final deadline = DateTime.now().add(const Duration(seconds: 5));
         while (!File(pidFile).existsSync() ||
             File(pidFile).readAsStringSync().trim().isEmpty) {
-          if (DateTime.now().isAfter(deadline))
+          if (DateTime.now().isAfter(deadline)) {
             fail('child pid file never written');
+          }
           await Future<void>.delayed(const Duration(milliseconds: 25));
         }
         final childPid = int.parse(File(pidFile).readAsStringSync().trim());
@@ -984,8 +985,9 @@ void main() {
       final deadline = DateTime.now().add(const Duration(seconds: 5));
       while (!File(pidFile).existsSync() ||
           File(pidFile).readAsStringSync().trim().isEmpty) {
-        if (DateTime.now().isAfter(deadline))
+        if (DateTime.now().isAfter(deadline)) {
           fail('child pid file never written');
+        }
         await Future<void>.delayed(const Duration(milliseconds: 25));
       }
       final childPid = int.parse(File(pidFile).readAsStringSync().trim());
@@ -1020,8 +1022,9 @@ void main() {
         final deadline = DateTime.now().add(const Duration(seconds: 5));
         while (!File(pidFile).existsSync() ||
             File(pidFile).readAsStringSync().trim().isEmpty) {
-          if (DateTime.now().isAfter(deadline))
+          if (DateTime.now().isAfter(deadline)) {
             fail('child pid file never written');
+          }
           await Future<void>.delayed(const Duration(milliseconds: 25));
         }
         final childPid = int.parse(File(pidFile).readAsStringSync().trim());
@@ -1473,8 +1476,9 @@ void main() {
       while (!updates.any(
         (u) => u.taskId == started.taskId && u.status == 'completed',
       )) {
-        if (DateTime.now().isAfter(deadline))
+        if (DateTime.now().isAfter(deadline)) {
           fail('Timed out waiting for bg-utf8');
+        }
         await Future<void>.delayed(const Duration(milliseconds: 25));
       }
       final combined = updates
