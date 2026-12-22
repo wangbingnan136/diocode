@@ -2,7 +2,7 @@
 
 DioCode is a desktop fork of [BaoCode](https://github.com/baocode-dev/baocode) with scheduled prompts, a sidebar inbox and custom conversation groups.
 
-[Download DioCode](https://github.com/wangbingnan136/diocode/releases/latest) · [Release notes](release-notes/diocode/0.5.0.en.md)
+[Download DioCode](https://github.com/wangbingnan136/diocode/releases/latest) · [Release notes](release-notes/diocode/0.6.0.en.md)
 
 ## Original BaoCode documentation
 
