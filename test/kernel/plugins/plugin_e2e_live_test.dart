@@ -1465,66 +1465,6 @@ export default defineKernel({
             ? null
             : '/usr/local/bin/codex absent',
       );
-
-      test(
-        'auggie: checkHealth ready',
-        () async {
-          await manager.install(const BundledPluginSource('auggie'));
-          final health = await manager.checkHealth('auggie');
-          expect(
-            health.isReady,
-            isTrue,
-            reason:
-                'auggie health failed: status=${health.status} '
-                'message=${health.message} detail=${health.detail}',
-          );
-          // ignore: avoid_print
-          print('[auggie smoke] version=${health.version}');
-        },
-        skip: _isExecutable('/usr/local/bin/auggie')
-            ? null
-            : '/usr/local/bin/auggie absent',
-      );
-
-      test(
-        'amp: checkHealth ready',
-        () async {
-          await manager.install(const BundledPluginSource('amp'));
-          final health = await manager.checkHealth('amp');
-          expect(
-            health.isReady,
-            isTrue,
-            reason:
-                'amp health failed: status=${health.status} '
-                'message=${health.message} detail=${health.detail}',
-          );
-          // ignore: avoid_print
-          print('[amp smoke] version=${health.version}');
-        },
-        skip: _isExecutable('/usr/local/bin/amp')
-            ? null
-            : '/usr/local/bin/amp absent',
-      );
-
-      test(
-        'droid: checkHealth ready',
-        () async {
-          await manager.install(const BundledPluginSource('droid'));
-          final health = await manager.checkHealth('droid');
-          expect(
-            health.isReady,
-            isTrue,
-            reason:
-                'droid health failed: status=${health.status} '
-                'message=${health.message} detail=${health.detail}',
-          );
-          // ignore: avoid_print
-          print('[droid smoke] version=${health.version}');
-        },
-        skip: _isExecutable('/Users/leokun/.local/bin/droid')
-            ? null
-            : '/Users/leokun/.local/bin/droid absent',
-      );
     });
   });
 }

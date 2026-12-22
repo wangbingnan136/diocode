@@ -1,8 +1,5 @@
-import 'package:baocode/settings/user_settings.dart' show GlobalStorage;
-import 'package:baocode/workspace/pane_widths.dart';
-import 'package:baocode/workspace/workspace_page_header.dart'
-    show WorkspaceSearchField, WorkspaceSearchHeader;
 import 'package:baocode/chat/chat_screen.dart';
+import 'package:baocode/chat/chat_width.dart';
 import 'package:baocode/customize/agent_plugins_pane.dart';
 import 'package:baocode/customize/customization_store.dart';
 import 'package:baocode/customize/customizations.dart';
@@ -18,7 +15,9 @@ import 'package:baocode/kernel/plugins/kernel_plugin_manager.dart';
 import 'package:baocode/keybindings/keybinding_service.dart';
 import 'package:baocode/main.dart';
 import 'package:baocode/sidebar/sidebar.dart';
+import 'package:baocode/theme/app_theme.dart';
 import 'package:baocode/theme/codicons.dart';
+import 'package:baocode/theme/workbench_theme.dart';
 import 'package:baocode/workspace/workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -256,26 +255,35 @@ void main() {
     addTearDown(() => KernelPluginManager.current = previous);
   });
 
-  testWidgets('the list width dragged to is kept for the next time', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1280, 820);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final kept = <String, double>{};
-    PaneWidths.storage = _KeptWidths(kept);
-    addTearDown(() => PaneWidths.storage = null);
+  testWidgets(
+    'local PluginsView switches All / Enabled / Available filter tabs in a SliverGrid',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 820);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final prevWidth = ChatWidth.current.value;
+      ChatWidth.current.value = ChatWidth.fallback;
+      addTearDown(() => ChatWidth.current.value = prevWidth);
 
-    Future<void> mount() async {
+      final manager = _FakePluginManager(
+        installed: [_record('codex', 'Codex'), _record('gemini', 'Gemini CLI')],
+        catalog: const [
+          CatalogEntry(
+            id: 'pi',
+            name: '@baocode/kernel-pi',
+            label: 'Pi',
+            description: 'Pi agent',
+            source: 'bundled:pi',
+            bundled: true,
+          ),
+        ],
+      );
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: PluginsView(
               store: _FakeStore(plugins: [_extension('context7')]),
-              manager: _FakePluginManager(
-                installed: [_record('codex', 'Codex')],
-                catalog: const [],
-              ),
+              manager: manager,
               showTitleBar: false,
               onClose: () {},
             ),
@@ -283,19 +291,35 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-    }
 
-    await mount();
-    final sash = find.byKey(const ValueKey('customize-sash'));
-    expect(tester.getTopLeft(sash).dx, closeTo(360, 1));
-    await tester.drag(sash, const Offset(70, 0));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(kept[PaneWidths.pluginsList], closeTo(430, 1));
+      expect(find.byType(SliverGrid), findsWidgets);
+      expect(
+        tester.getRect(find.byType(PluginGridCard).first).left,
+        (1280 - ChatWidth.fallback) / 2,
+      );
+      ChatWidth.current.value = double.infinity;
+      await tester.pump();
+      expect(tester.getRect(find.byType(PluginGridCard).first).left, 24);
+      ChatWidth.current.value = ChatWidth.fallback;
+      await tester.pump();
+      expect(find.text('Codex'), findsOneWidget);
+      expect(find.text('Pi'), findsOneWidget);
 
-    await tester.pumpWidget(const SizedBox());
-    await mount();
-    expect(tester.getTopLeft(sash).dx, closeTo(430, 1));
-  });
+      await tester.tap(find.text('Available').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Pi'), findsOneWidget);
+      expect(find.text('Codex'), findsNothing);
+
+      await tester.tap(find.text('Enabled').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Codex'), findsOneWidget);
+      expect(find.text('Pi'), findsNothing);
+
+      await tester.tap(find.text('All').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Codex'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'local PluginsView renders header actions, searches with debounce & clear, opens install modal, and invokes Build with Chat',
@@ -303,6 +327,9 @@ void main() {
       tester.view.physicalSize = const Size(1280, 820);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
+      final prevWidth = ChatWidth.current.value;
+      ChatWidth.current.value = ChatWidth.fallback;
+      addTearDown(() => ChatWidth.current.value = prevWidth);
 
       var createCalls = 0;
       final manager = _FakePluginManager(
@@ -336,15 +363,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(AgentPluginsPane), findsOneWidget);
-      // The page has no title of its own (the sidebar and the title bar
-      // name it), and on this machine no header across it either: its
-      // search heads the list, and its actions the detail.
-      expect(find.text('Plugins'), findsNothing);
-      expect(find.byType(WorkspaceSearchHeader), findsNothing);
-      expect(find.byType(WorkspaceSearchField), findsOneWidget);
+      expect(find.text('Plugins'), findsOneWidget);
+      expect(find.byType(SliverGrid), findsWidgets);
       expect(find.text('Build with Chat'), findsOneWidget);
-      // Only the single header Install plugin chip is shown when a plugin is
-      // installed (no duplicate inside the Installed section header).
       expect(find.text('Install plugin'), findsOneWidget);
       expect(find.text('context7'), findsOneWidget);
       _expectNoForbiddenTerms(tester);
@@ -355,23 +376,20 @@ void main() {
       expect(createCalls, 1);
 
       // Search filters after debounce and clear button restores immediately.
-      Finder inList(String text) =>
-          find.descendant(of: find.byType(ListView), matching: find.text(text));
+      Finder inGrid(String text) => find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.text(text),
+      );
       await tester.enterText(find.byType(TextField), 'gemini');
       await tester.pump();
-      expect(inList('Codex'), findsOneWidget);
+      expect(inGrid('Codex'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 220));
-      expect(inList('Codex'), findsNothing);
-      // What there is to install is on the list's other tab.
-      await tester.tap(find.byKey(const ValueKey('plugins-tab:discover')));
-      await tester.pump();
-      expect(inList('Gemini CLI'), findsOneWidget);
+      expect(inGrid('Codex'), findsNothing);
+      expect(inGrid('Gemini CLI'), findsOneWidget);
 
       await tester.tap(find.byIcon(Codicons.close));
       await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('plugins-tab:mine')));
-      await tester.pump();
-      expect(inList('Codex'), findsOneWidget);
+      expect(inGrid('Codex'), findsOneWidget);
 
       // Install plugin chip opens AgentPluginsPane's install modal.
       await tester.tap(find.text('Install plugin'));
@@ -389,6 +407,9 @@ void main() {
       tester.view.physicalSize = const Size(1280, 820);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
+      final prevWidth = ChatWidth.current.value;
+      ChatWidth.current.value = ChatWidth.fallback;
+      addTearDown(() => ChatWidth.current.value = prevWidth);
 
       final key = GlobalKey<PluginsViewState>();
       final manager = _FakePluginManager(
@@ -410,10 +431,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      // Starts on the browse grid when no pluginId is requested.
       expect(
         find.byKey(const ValueKey('installed-detail:codex')),
-        findsOneWidget,
+        findsNothing,
       );
+      expect(find.byKey(const ValueKey('installed-row:codex')), findsOneWidget);
 
       key.currentState!.selectPlugin('gemini');
       await tester.pumpAndSettle();
@@ -425,8 +448,12 @@ void main() {
       store.plugins = [_extension('fresh-ext')];
       await key.currentState!.refresh();
       await tester.pumpAndSettle();
-      expect(find.text('fresh-ext'), findsOneWidget);
       expect(manager.probeCalls, greaterThanOrEqualTo(2));
+
+      // Returning to the browse grid shows the refreshed extension.
+      await tester.tap(find.bySemanticsLabel('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('fresh-ext'), findsOneWidget);
     },
   );
 
@@ -436,6 +463,9 @@ void main() {
       tester.view.physicalSize = const Size(1280, 820);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
+      final prevWidth = ChatWidth.current.value;
+      ChatWidth.current.value = ChatWidth.fallback;
+      addTearDown(() => ChatWidth.current.value = prevWidth);
 
       final toggled = <(String, bool)>[];
       final store = _FakeStore(
@@ -515,9 +545,18 @@ void main() {
         find.textContaining('Agent plugins are managed on this computer.'),
         findsOneWidget,
       );
-      expect(find.text('remote-ext'), findsNWidgets(2));
+      expect(find.text('remote-ext'), findsOneWidget);
+      expect(find.byType(SliverGrid), findsOneWidget);
       expect(tester.takeException(), isNull);
       _expectNoForbiddenTerms(tester);
+
+      // Opening the extension shows its detail; Back returns to the grid.
+      await tester.tap(find.text('remote-ext'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('"name":"remote-ext"'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SliverGrid), findsOneWidget);
 
       // Narrow remote layout renders without overflow.
       tester.view.physicalSize = const Size(640, 700);
@@ -561,7 +600,7 @@ void main() {
         'Commands',
         'Hooks',
       ]) {
-        expect(find.text(label), findsOneWidget);
+        expect(find.text(label), findsAtLeastNWidgets(1));
       }
 
       key.currentState!.show(CustomizationKind.mcps);
@@ -649,7 +688,7 @@ void main() {
       expect(find.byType(ChatScreen), findsNothing);
       expect(find.byType(CustomizeView), findsNothing);
 
-      // Switching to Skills closes PluginsView.
+      // Switching to Customize closes PluginsView.
       await tester.tap(inSidebar(find.text('Customize')));
       await tester.pumpAndSettle();
       expect(find.byType(CustomizeView), findsOneWidget);
@@ -670,7 +709,10 @@ void main() {
         findsOneWidget,
       );
 
-      // Build with Chat closes PluginsView and pre-fills the composer draft.
+      // Return to browse grid, then Build with Chat closes PluginsView and
+      // pre-fills the composer draft.
+      await tester.tap(find.bySemanticsLabel('Back'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Build with Chat'));
       await tester.pumpAndSettle();
       expect(find.byType(PluginsView), findsNothing);
@@ -733,26 +775,79 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-}
 
-/// Global storage in memory.
-class _KeptWidths extends GlobalStorage {
-  _KeptWidths(this.widths) : super('');
+  testWidgets(
+    'CompactSearchField keeps fixed geometry across focus and typing in dark and optical themes',
+    (tester) async {
+      final themes = WorkbenchThemeService.instance;
+      final prevTheme = themes.colorTheme.settingsId;
+      addTearDown(() => tester.runAsync(() => themes.setColorTheme(prevTheme)));
 
-  final Map<String, double> widths;
+      for (final themeId in [
+        ThemeSettingDefaults.colorThemeDark,
+        ThemeSettingDefaults.colorThemeObsidianIndigo,
+      ]) {
+        await tester.runAsync(() => themes.setColorTheme(themeId));
+        for (final expand in [false, true]) {
+          final controller = TextEditingController();
+          final focusNode = FocusNode();
+          addTearDown(controller.dispose);
+          addTearDown(focusNode.dispose);
 
-  @override
-  T? get<T extends Object>(String key) => switch (widths[key]) {
-    final T value => value,
-    _ => null,
-  };
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(),
+              home: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: expand ? 400 : null,
+                    child: CompactSearchField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      placeholder: 'Search',
+                      expand: expand,
+                      onSubmit: () {},
+                      onClear: controller.clear,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
 
-  @override
-  Future<void> set(String key, Object? value) async {
-    if (value is num) {
-      widths[key] = value.toDouble();
-    } else {
-      widths.remove(key);
-    }
-  }
+          final fieldFinder = find.byType(CompactSearchField);
+          final editableFinder = find.byType(EditableText);
+          final iconFinder = find.byIcon(Codicons.search);
+
+          final idleRect = tester.getRect(fieldFinder);
+          final idleEditable = tester.getRect(editableFinder);
+          final idleIcon = tester.getRect(iconFinder);
+          expect(idleRect.size, Size(expand ? 400 : 228, 32));
+
+          await tester.tap(fieldFinder);
+          await tester.pump();
+          expect(focusNode.hasFocus, isTrue);
+          expect(tester.getRect(fieldFinder), idleRect);
+          expect(tester.getRect(iconFinder), idleIcon);
+          expect(tester.getRect(editableFinder).top, idleEditable.top);
+          expect(tester.getRect(editableFinder).height, idleEditable.height);
+          expect(tester.getRect(editableFinder).left, idleEditable.left);
+
+          await tester.enterText(find.byType(TextField), 'codex');
+          await tester.pump();
+          expect(tester.getRect(fieldFinder), idleRect);
+          expect(tester.getRect(iconFinder), idleIcon);
+          expect(tester.getRect(editableFinder).top, idleEditable.top);
+
+          focusNode.unfocus();
+          await tester.pump();
+          controller.clear();
+          await tester.pump();
+          expect(tester.getRect(fieldFinder), idleRect);
+          expect(tester.getRect(iconFinder), idleIcon);
+          expect(tester.getRect(editableFinder).top, idleEditable.top);
+        }
+      }
+    },
+  );
 }

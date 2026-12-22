@@ -286,7 +286,11 @@ class SecretServiceStore implements SecretStore {
 
   @override
   Future<void> write(String id, String value) async {
-    if (!await _hasTool) return fallback.write(id, value);
+    // Thrown, not kept here: [FallbackSecretStore] keeps it then, and would
+    // delete the copy after a write that returned.
+    if (!await _hasTool) {
+      throw const SecretStoreException('secret-tool is not installed');
+    }
     final result = await _command('secret-tool', [
       'store',
       '--label=BaoCode: $id',

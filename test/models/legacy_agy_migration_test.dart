@@ -15,7 +15,6 @@ import 'package:baocode/kernel/transcript.dart';
 import 'package:baocode/models/model_provider.dart';
 import 'package:baocode/models/model_providers.dart';
 import 'package:baocode/models/secret_store.dart';
-import 'package:baocode/remote/remote_plugin_host.dart' show RemotePluginSetups;
 import 'package:baocode/usage/usage_ledger.dart';
 import 'package:baocode/usage/usage_record.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
@@ -412,238 +411,111 @@ void main() {
   });
 
   group('Antigravity plugin cutover integration', () {
-    test(
-      'ClaudeCodeKernel remaps legacy @agy/<model>, records AgyUsageMeter '
-      'turns & subagent usage, and exposes host-scoped plugin quota',
-      () async {
-        final previousPlugins = KernelPluginManager.current;
-        final previousLedger = UsageLedger.current;
-        final recorded = <UsageCall>[];
-        final tempUsage = Directory.systemTemp.createTempSync(
-          'agy-usage-test-',
-        );
-        addTearDown(() => tempUsage.deleteSync(recursive: true));
-        final ledger = _RecordingUsageLedger(recorded);
-        UsageLedger.current = ledger;
-        addTearDown(() => UsageLedger.current = previousLedger);
-
-        final quotaRequests = <(String id, bool force, String? host)>[];
-        final plugins = FakeAntigravityPluginManager(
-          onRefreshQuota: (id, {required force, host}) async {
-            quotaRequests.add((id, force, host));
-            return PluginQuotaSnapshot(
-              account: 'alice.smith@example.com',
-              groups: [
-                PluginQuotaGroup(
-                  name: const LocalizedText.plain('Gemini Models'),
-                  buckets: [
-                    const PluginQuotaBucket(
-                      id: 'g5h',
-                      window: '5h',
-                      name: LocalizedText.plain('5-hour'),
-                      remainingFraction: 0.25,
-                    ),
-                  ],
-                ),
-              ],
-            );
-          },
-        );
-        KernelPluginManager.current = plugins;
-        addTearDown(() {
-          KernelPluginManager.current = previousPlugins;
-          plugins.dispose();
-        });
-
-        final raw = <String, Object?>{
-          ModelProviders.providersKey: [
-            {'id': 'agy', 'name': 'Antigravity', 'protocol': 'antigravity-cli'},
-          ],
-        };
-        final providers = ModelProviders(
-          read: (k) => raw[k],
-          write: (k, v) async => raw[k] = v,
-        );
-        addTearDown(providers.dispose);
-
-        final launches = <ClaudeLaunch>[];
-        final cli = FakeCli();
-        final kernel = ClaudeCodeKernel(
-          MockKernels.claudeCode,
-          const KernelContext(
-            cwd: 'ssh://dev/home/me/app',
-            settings: {'model': '@agy/gemini-3-pro'},
-          ),
-          providers: providers,
-          start: (launch) async {
-            launches.add(launch);
-            return cli;
-          },
-        );
-        addTearDown(kernel.dispose);
-        final transcript = Transcript();
-        kernel.events.listen(transcript.apply);
-
-        expect(kernel.model.selected, '@plugin:antigravity/gemini-3-pro');
-
-        await kernel.refreshUsage(force: true);
-        await pumpEventQueue();
-        expect(quotaRequests, [('antigravity', true, 'dev')]);
-        expect(kernel.usageAccount, 'al***th@example.com');
-        expect(kernel.accountLimits, hasLength(1));
-        expect(kernel.accountLimits.single.utilization, closeTo(0.75, 0.001));
-
-        // Sending a turn records subagent + turn usage via AgyUsageMeter.
-        kernel.send(const KernelTurn(id: 'u1', text: 'hello'));
-        await pumpEventQueue();
-        expect(launches.single.pluginId, 'antigravity');
-        cli.push({
-          'type': 'system',
-          'subtype': 'agy_subagent_usage',
-          'conv_id': 'c1',
-          'step_index': 1,
-          'model': 'gemini-3-pro',
-          'input_tokens': 100,
-          'output_tokens': 25,
-        });
-        cli.push({
-          'type': 'result',
-          'subtype': 'success',
-          'is_error': false,
-          'usage': {'input_tokens': 500, 'output_tokens': 120},
-        });
-        await pumpEventQueue();
-
-        expect(recorded.map((c) => c.protocol).toList(), ['agy', 'agy']);
-        expect(recorded.first.requestClass, UsageClass.subagent);
-        expect(recorded.first.input, 100);
-        expect(recorded.last.provider, 'antigravity');
-        expect(recorded.last.input, 500);
-        expect(recorded.last.output, 120);
-      },
-    );
-
-    test('remote plugin failures mark RemotePluginSetups on ControlError, '
-        'ClaudeUnavailable detail, result error, and process exit', () async {
+    test('ClaudeCodeKernel remaps legacy @agy/<model>, records AgyUsageMeter '
+        'turns & subagent usage, and exposes plugin quota', () async {
       final previousPlugins = KernelPluginManager.current;
-      KernelPluginManager.current = FakeAntigravityPluginManager();
-      addTearDown(() => KernelPluginManager.current = previousPlugins);
+      final previousLedger = UsageLedger.current;
+      final recorded = <UsageCall>[];
+      final tempUsage = Directory.systemTemp.createTempSync('agy-usage-test-');
+      addTearDown(() => tempUsage.deleteSync(recursive: true));
+      final ledger = _RecordingUsageLedger(recorded);
+      UsageLedger.current = ledger;
+      addTearDown(() => UsageLedger.current = previousLedger);
 
-      Future<PluginSetupStage> runCase(
-        String host, {
-        required Future<ClaudeCodeTransport> Function(ClaudeLaunch launch)
-        start,
-        Future<void> Function(ClaudeCodeKernel kernel)? afterSend,
-      }) async {
-        addTearDown(() => RemotePluginSetups.instance.disposeHost(host));
-        final kernel = ClaudeCodeKernel(
-          MockKernels.claudeCode,
-          KernelContext(
-            cwd: 'ssh://$host/home/me/app',
-            settings: const {'model': '@plugin:antigravity/gemini-3-pro'},
-          ),
-          providers: ModelProviders.memory(),
-          start: start,
-        );
-        addTearDown(kernel.dispose);
-        kernel.send(const KernelTurn(id: 't1', text: 'hi'));
-        await pumpEventQueue();
-        if (afterSend != null) {
-          await afterSend(kernel);
-          await pumpEventQueue();
-        }
-        return RemotePluginSetups.instance.of(host, 'antigravity').stage;
-      }
+      final quotaRequests = <(String id, bool force, String? host)>[];
+      final plugins = FakeAntigravityPluginManager(
+        onRefreshQuota: (id, {required force, host}) async {
+          quotaRequests.add((id, force, host));
+          return PluginQuotaSnapshot(
+            account: 'alice.smith@example.com',
+            groups: [
+              PluginQuotaGroup(
+                name: const LocalizedText.plain('Gemini Models'),
+                buckets: [
+                  const PluginQuotaBucket(
+                    id: 'g5h',
+                    window: '5h',
+                    name: LocalizedText.plain('5-hour'),
+                    remainingFraction: 0.25,
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      );
+      KernelPluginManager.current = plugins;
+      addTearDown(() {
+        KernelPluginManager.current = previousPlugins;
+        plugins.dispose();
+      });
 
-      // ControlError on initialize refusal (lazy claude-stream launch).
-      expect(
-        await runCase(
-          'ctrl-missing',
-          start: (_) async => _ErrorInitCli(
-            'Antigravity is not installed. Install it in Plugins.',
-          ),
-        ),
-        PluginSetupStage.needsInstall,
+      final raw = <String, Object?>{
+        ModelProviders.providersKey: [
+          {'id': 'agy', 'name': 'Antigravity', 'protocol': 'antigravity-cli'},
+        ],
+      };
+      final providers = ModelProviders(
+        read: (k) => raw[k],
+        write: (k, v) async => raw[k] = v,
       );
-      expect(
-        await runCase(
-          'ctrl-auth',
-          start: (_) async => _ErrorInitCli('Authentication required'),
-        ),
-        PluginSetupStage.needsSignIn,
-      );
+      addTearDown(providers.dispose);
 
-      // ClaudeUnavailable carrying "not installed" in detail.
-      expect(
-        await runCase(
-          'unavail-detail',
-          start: (_) => Future.error(
-            const ClaudeUnavailable(
-              'Antigravity did not start',
-              detail: 'Binary is not installed on remote host',
-            ),
-          ),
+      final launches = <ClaudeLaunch>[];
+      final cli = FakeCli();
+      final kernel = ClaudeCodeKernel(
+        MockKernels.claudeCode,
+        const KernelContext(
+          cwd: 'ssh://dev/home/me/app',
+          settings: {'model': '@agy/gemini-3-pro'},
         ),
-        PluginSetupStage.needsInstall,
+        providers: providers,
+        start: (launch) async {
+          launches.add(launch);
+          return cli;
+        },
       );
+      addTearDown(kernel.dispose);
+      final transcript = Transcript();
+      kernel.events.listen(transcript.apply);
 
-      // Error result during a turn.
-      final resInstallCli = FakeCli();
-      expect(
-        await runCase(
-          'res-missing',
-          start: (_) async => resInstallCli,
-          afterSend: (_) async => resInstallCli.push({
-            'type': 'result',
-            'subtype': 'error_during_execution',
-            'is_error': true,
-            'result': 'Antigravity is not installed.',
-          }),
-        ),
-        PluginSetupStage.needsInstall,
-      );
-      final resAuthCli = FakeCli();
-      expect(
-        await runCase(
-          'res-auth',
-          start: (_) async => resAuthCli,
-          afterSend: (_) async => resAuthCli.push({
-            'type': 'result',
-            'subtype': 'error_during_execution',
-            'is_error': true,
-            'result': 'Please sign in to continue.',
-          }),
-        ),
-        PluginSetupStage.needsSignIn,
-      );
+      expect(kernel.model.selected, '@plugin:antigravity/gemini-3-pro');
 
-      // Unexpected process exit.
-      final exitInstallCli = FakeCli();
-      expect(
-        await runCase(
-          'exit-missing',
-          start: (_) async => exitInstallCli,
-          afterSend: (_) async => exitInstallCli.push({
-            'type': ClaudeExit.type,
-            'code': 1,
-            'stderr': 'Antigravity is not installed',
-          }),
-        ),
-        PluginSetupStage.needsInstall,
-      );
-      final exitAuthCli = FakeCli();
-      expect(
-        await runCase(
-          'exit-auth',
-          start: (_) async => exitAuthCli,
-          afterSend: (_) async => exitAuthCli.push({
-            'type': ClaudeExit.type,
-            'code': 1,
-            'stderr': 'Error: not logged in',
-          }),
-        ),
-        PluginSetupStage.needsSignIn,
-      );
+      await kernel.refreshUsage(force: true);
+      await pumpEventQueue();
+      // The plugin runs on this machine, for an SSH project too.
+      expect(quotaRequests, [('antigravity', true, null)]);
+      expect(kernel.usageAccount, 'al***th@example.com');
+      expect(kernel.accountLimits, hasLength(1));
+      expect(kernel.accountLimits.single.utilization, closeTo(0.75, 0.001));
+
+      // Sending a turn records subagent + turn usage via AgyUsageMeter.
+      kernel.send(const KernelTurn(id: 'u1', text: 'hello'));
+      await pumpEventQueue();
+      expect(launches.single.pluginId, 'antigravity');
+      cli.push({
+        'type': 'system',
+        'subtype': 'agy_subagent_usage',
+        'conv_id': 'c1',
+        'step_index': 1,
+        'model': 'gemini-3-pro',
+        'input_tokens': 100,
+        'output_tokens': 25,
+      });
+      cli.push({
+        'type': 'result',
+        'subtype': 'success',
+        'is_error': false,
+        'usage': {'input_tokens': 500, 'output_tokens': 120},
+      });
+      await pumpEventQueue();
+
+      expect(recorded.map((c) => c.protocol).toList(), ['agy', 'agy']);
+      expect(recorded.first.requestClass, UsageClass.subagent);
+      expect(recorded.first.input, 100);
+      expect(recorded.last.provider, 'antigravity');
+      expect(recorded.last.input, 500);
+      expect(recorded.last.output, 120);
     });
 
     test('ClaudeStorage.delete calls forgetSession for antigravity-session and '
@@ -702,8 +574,8 @@ void main() {
       expect(File(p.join(proj.path, 's-linked.jsonl')).existsSync(), isFalse);
     });
 
-    test('IoKernelPluginManager routes remote cwd RPCs through remoteBridge '
-        'with host prefix stripped', () async {
+    test('IoKernelPluginManager opens no remote channel for a remote cwd: '
+        'its plugins run on this machine', () async {
       final temp = Directory.systemTemp.createTempSync('kpm-remote-route-');
       addTearDown(() => temp.deleteSync(recursive: true));
       final kernelsDir = p.join(temp.path, 'kernels');
@@ -760,84 +632,26 @@ void main() {
       await manager.initialize();
 
       const remoteCwd = 'ssh://dev/home/me/app';
-      final snap = await manager.restoreSwarm(
+      await manager.restoreSwarm(
         'antigravity',
         sessionId: 's1',
         remoteSessionId: 'agy-1',
         cwd: remoteCwd,
       );
-      expect(snap?['title'], 'Remote');
-
-      final steps = await manager.readSwarmTranscript(
+      await manager.readSwarmTranscript(
         'antigravity',
         conversationId: 'c1',
         cwd: remoteCwd,
       );
-      expect(steps, hasLength(1));
-
-      await manager.forgetSession(
-        'antigravity',
-        sessionId: 's1',
-        remoteSessionId: 'agy-1',
-        cwd: remoteCwd,
-      );
-
-      final aux = await manager.auxiliaryPrompt(
+      await manager.auxiliaryPrompt(
         'antigravity',
         prompt: 'hi',
         cwd: remoteCwd,
       );
-      expect(aux, 'Remote answer');
-
-      await manager.warmPlugin('antigravity', cwd: remoteCwd);
-      await manager.refreshPluginModels('antigravity', cwd: remoteCwd);
-
-      expect(bridge.opened, [('dev', 'antigravity')]);
-      expect(bridge.rpcCalls.map((c) => c.$1).toList(), [
-        'plugin/restoreSwarm',
-        'plugin/readSwarmTranscript',
-        'plugin/forgetSession',
-        'plugin/auxiliaryPrompt',
-        'plugin/warm',
-        'plugin/models',
-      ]);
-      for (final call in bridge.rpcCalls.take(5)) {
-        expect(call.$2['cwd'], '/home/me/app', reason: call.$1);
-      }
-      expect(
-        manager
-            .cachedModelsOf('antigravity', host: 'dev')
-            .map((m) => m.id)
-            .toList(),
-        ['gemini-3-pro'],
-      );
-      expect(manager.cachedModelsOf('antigravity'), isEmpty);
+      expect(bridge.opened, isEmpty);
+      expect(bridge.rpcCalls, isEmpty);
     });
   });
-}
-
-class _ErrorInitCli extends FakeCli {
-  _ErrorInitCli(this.initializeError);
-
-  final String initializeError;
-
-  @override
-  void write(Map<String, Object?> message) {
-    if (message['type'] == 'control_request' &&
-        (message['request'] as Map)['subtype'] == 'initialize') {
-      written.add(message);
-      push({
-        'type': 'control_response',
-        'response': {
-          'subtype': 'error',
-          'request_id': message['request_id'],
-          'error': initializeError,
-        },
-      });
-      return;
-    }
-    super.write(message);
-  }
 }
 
 class _RecordingUsageLedger extends UsageLedger {

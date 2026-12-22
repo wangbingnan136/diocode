@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:baocode/kernel/plugins/plugin_registry.dart'
+    show computePluginContentRev;
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
 
@@ -61,7 +63,7 @@ Future<void> main(List<String> args) async {
 
   final root = rootOverride != null
       ? p.normalize(p.absolute(rootOverride))
-      : _findRepoRoot();
+      : findRepoRoot();
   final kernelsDir = p.join(root, 'kernels');
   final outDir = p.join(root, 'assets', 'kernel_host');
 
@@ -71,7 +73,7 @@ Future<void> main(List<String> args) async {
     return;
   }
 
-  final bun = _findBun(bunOverride);
+  final bun = findBun(bunOverride);
   if (bun == null) {
     stderr.writeln(
       'Could not find bun executable. Pass --bun /path/to/bun or install Bun.',
@@ -181,6 +183,336 @@ Future<void> _bunBuild(
   }
 }
 
+const _hostProvidedPackages = {'@baocode/kernel-sdk', '@baocode/kernel-acp'};
+
+/// One self-contained official plugin produced by [buildOfficialPlugins].
+class BuiltOfficialPlugin {
+  const BuiltOfficialPlugin({
+    required this.id,
+    required this.version,
+    required this.rev,
+    required this.dir,
+    this.minAppVersion,
+  });
+
+  final String id;
+  final String version;
+  final String rev;
+  final String dir;
+  final String? minAppVersion;
+}
+
+/// Compiles every official plugin under `<kernelsDir>/plugins/*` into a
+/// self-contained directory `<stagingDir>/<id>/` whose `index.js` inlines
+/// `@baocode/kernel-sdk`, `@baocode/kernel-acp`, and local TypeScript sources.
+///
+/// The original `kernels/plugins/*` TypeScript sources remain untouched so
+/// local development stays zero-compile. Any third-party npm packages declared
+/// in `dependencies` / `optionalDependencies` remain external.
+Future<List<BuiltOfficialPlugin>> buildOfficialPlugins(
+  String bun, {
+  required String kernelsDir,
+  required String stagingDir,
+}) async {
+  final pluginsRoot = Directory(p.join(kernelsDir, 'plugins'));
+  final stagingRoot = Directory(stagingDir);
+  if (stagingRoot.existsSync()) stagingRoot.deleteSync(recursive: true);
+  stagingRoot.createSync(recursive: true);
+  if (!pluginsRoot.existsSync()) return const [];
+
+  final pluginDirs = [
+    for (final entity in pluginsRoot.listSync(followLinks: false))
+      if (entity is Directory &&
+          File(p.join(entity.path, 'package.json')).existsSync())
+        entity,
+  ]..sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
+
+  final built = <BuiltOfficialPlugin>[];
+  for (final pluginDir in pluginDirs) {
+    final folderId = p.basename(pluginDir.path);
+    final pkgFile = File(p.join(pluginDir.path, 'package.json'));
+    final rawPkg = jsonDecode(pkgFile.readAsStringSync());
+    if (rawPkg is! Map) {
+      throw StateError('Invalid package.json in ${pluginDir.path}');
+    }
+    final pkg = Map<String, Object?>.from(rawPkg.cast<String, Object?>());
+    final baocode = pkg['baocode'] is Map
+        ? (pkg['baocode']! as Map).cast<String, Object?>()
+        : const <String, Object?>{};
+    final id =
+        (baocode['id'] is String && (baocode['id']! as String).isNotEmpty)
+        ? (baocode['id']! as String).trim()
+        : folderId;
+    final version =
+        (pkg['version'] is String && (pkg['version']! as String).isNotEmpty)
+        ? (pkg['version']! as String).trim()
+        : '0.0.0';
+    final minAppVersion =
+        (baocode['minAppVersion'] is String &&
+            (baocode['minAppVersion']! as String).trim().isNotEmpty)
+        ? (baocode['minAppVersion']! as String).trim()
+        : null;
+    final entryRel =
+        (baocode['entry'] is String &&
+            (baocode['entry']! as String).trim().isNotEmpty)
+        ? (baocode['entry']! as String).trim()
+        : (pkg['main'] is String && (pkg['main']! as String).trim().isNotEmpty)
+        ? (pkg['main']! as String).trim()
+        : './src/index.ts';
+    final entryPath = p.normalize(p.join(pluginDir.path, entryRel));
+
+    final runtimeDeps = <String>{
+      for (final section in const ['dependencies', 'optionalDependencies'])
+        if (pkg[section] is Map)
+          for (final key in (pkg[section]! as Map).keys)
+            if (key is String && !_hostProvidedPackages.contains(key)) key,
+    }.toList()..sort();
+
+    final outPluginDir = Directory(p.join(stagingDir, folderId))
+      ..createSync(recursive: true);
+    await _bunBuild(
+      bun,
+      entry: entryPath,
+      outfile: p.join(outPluginDir.path, 'index.js'),
+      externals: runtimeDeps,
+      workingDirectory: kernelsDir,
+    );
+
+    _copyPluginAssets(pluginDir, outPluginDir);
+
+    pkg['main'] = './index.js';
+    if (pkg['baocode'] is Map) {
+      final baocodeMap = Map<String, Object?>.from(
+        (pkg['baocode']! as Map).cast<String, Object?>(),
+      );
+      if (baocodeMap.containsKey('entry')) {
+        baocodeMap['entry'] = './index.js';
+      }
+      pkg['baocode'] = baocodeMap;
+    }
+    final rawExports = pkg['exports'];
+    if (rawExports is String) {
+      pkg['exports'] = './index.js';
+    } else if (rawExports is Map) {
+      final exportsMap = Map<String, Object?>.from(
+        rawExports.cast<String, Object?>(),
+      );
+      if (exportsMap.containsKey('.')) {
+        exportsMap['.'] = './index.js';
+      }
+      pkg['exports'] = exportsMap;
+    }
+    final rawFiles = pkg['files'];
+    if (rawFiles is List) {
+      final nextFiles = <Object?>[];
+      var addedIndex = false;
+      for (final item in rawFiles) {
+        if (item == 'src' || item == './src' || item == 'src/') {
+          if (!addedIndex) {
+            nextFiles.add('index.js');
+            addedIndex = true;
+          }
+        } else {
+          if (item == 'index.js' || item == './index.js') addedIndex = true;
+          nextFiles.add(item);
+        }
+      }
+      if (!addedIndex) nextFiles.insert(0, 'index.js');
+      pkg['files'] = nextFiles;
+    }
+    File(
+      p.join(outPluginDir.path, 'package.json'),
+    ).writeAsStringSync('${const JsonEncoder.withIndent('  ').convert(pkg)}\n');
+
+    final rev = computePluginContentRev(outPluginDir.path);
+    built.add(
+      BuiltOfficialPlugin(
+        id: id,
+        version: version,
+        minAppVersion: minAppVersion,
+        rev: rev,
+        dir: outPluginDir.path,
+      ),
+    );
+  }
+  return built;
+}
+
+void _copyPluginAssets(Directory srcDir, Directory destDir) {
+  final children = srcDir.listSync(followLinks: false)
+    ..sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
+  for (final entity in children) {
+    final name = p.basename(entity.path);
+    if (name == 'src' || name == 'package.json' || _shouldExclude(name)) {
+      continue;
+    }
+    final targetPath = p.join(destDir.path, name);
+    if (entity is Directory) {
+      final sub = Directory(targetPath)..createSync(recursive: true);
+      _copyPluginAssetsRecursive(entity, sub);
+    } else if (entity is File) {
+      entity.copySync(targetPath);
+    }
+  }
+}
+
+void _copyPluginAssetsRecursive(Directory srcDir, Directory destDir) {
+  final children = srcDir.listSync(followLinks: false)
+    ..sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
+  for (final entity in children) {
+    final name = p.basename(entity.path);
+    if (_shouldExclude(name)) continue;
+    final targetPath = p.join(destDir.path, name);
+    if (entity is Directory) {
+      final sub = Directory(targetPath)..createSync(recursive: true);
+      _copyPluginAssetsRecursive(entity, sub);
+    } else if (entity is File) {
+      entity.copySync(targetPath);
+    }
+  }
+}
+
+/// Packs all files under [rootDir] into a deterministic gzipped POSIX ustar
+/// tar archive (sorted entries, mtime 0, mode 0644, Unix gzip OS header byte).
+///
+/// When [topLevelPrefix] is provided, every entry is placed beneath
+/// `<topLevelPrefix>/`.
+Uint8List buildDeterministicTarGz(Directory rootDir, {String? topLevelPrefix}) {
+  final entries = <({String tarPath, File file})>[];
+  if (rootDir.existsSync()) {
+    _collectFiles(rootDir, topLevelPrefix ?? '', entries);
+  }
+  entries.sort((a, b) => a.tarPath.compareTo(b.tarPath));
+
+  final tar = BytesBuilder(copy: false);
+  for (final entry in entries) {
+    final bytes = entry.file.readAsBytesSync();
+    _writeTarEntry(tar, entry.tarPath, bytes);
+  }
+  // End-of-archive marker: two 512-byte zero blocks.
+  tar.add(Uint8List(1024));
+
+  final compressed = Uint8List.fromList(gzip.encode(tar.takeBytes()));
+  // Normalize gzip header mtime (bytes 4..7) to 0 and OS (byte 9) to Unix (3)
+  // so builds match across operating systems and timestamps.
+  if (compressed.length >= 10 &&
+      compressed[0] == 0x1f &&
+      compressed[1] == 0x8b) {
+    compressed[4] = 0;
+    compressed[5] = 0;
+    compressed[6] = 0;
+    compressed[7] = 0;
+    compressed[9] = 3;
+  }
+  return compressed;
+}
+
+void _collectFiles(
+  Directory dir,
+  String posixPrefix,
+  List<({String tarPath, File file})> out,
+) {
+  final children = dir.listSync(followLinks: false)
+    ..sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
+  for (final entity in children) {
+    final name = p.basename(entity.path);
+    if (_shouldExclude(name)) continue;
+    final nextPath = posixPrefix.isEmpty ? name : '$posixPrefix/$name';
+    if (entity is Directory) {
+      _collectFiles(entity, nextPath, out);
+    } else if (entity is File) {
+      out.add((tarPath: nextPath, file: entity));
+    }
+  }
+}
+
+bool _shouldExclude(String name) =>
+    name == 'node_modules' ||
+    name == 'test' ||
+    name == 'dist' ||
+    name == '.DS_Store' ||
+    name.contains('.test.');
+
+void _writeTarEntry(BytesBuilder out, String path, Uint8List data) {
+  final nameBytes = utf8.encode(path);
+  String nameField = path;
+  String prefixField = '';
+  if (nameBytes.length > 100) {
+    // Emit a GNU LongLink ('L') header when the path does not fit in ustar.
+    final split = _splitUstar(path);
+    if (split != null) {
+      prefixField = split.$1;
+      nameField = split.$2;
+    } else {
+      final longBytes = Uint8List.fromList([...nameBytes, 0]);
+      out.add(_tarHeader('././@LongLink', '', longBytes.length, 0x4c));
+      out.add(longBytes);
+      _padBlock(out, longBytes.length);
+      nameField = utf8.decode(nameBytes.sublist(0, 100), allowMalformed: true);
+    }
+  }
+
+  out.add(_tarHeader(nameField, prefixField, data.length, 0x30));
+  out.add(data);
+  _padBlock(out, data.length);
+}
+
+(String, String)? _splitUstar(String path) {
+  for (var i = path.lastIndexOf('/'); i > 0; i = path.lastIndexOf('/', i - 1)) {
+    final prefix = path.substring(0, i);
+    final name = path.substring(i + 1);
+    if (utf8.encode(prefix).length <= 155 && utf8.encode(name).length <= 100) {
+      return (prefix, name);
+    }
+  }
+  return null;
+}
+
+Uint8List _tarHeader(String name, String prefix, int size, int typeFlag) {
+  final header = Uint8List(512);
+  void writeString(int offset, int length, String value) {
+    final bytes = utf8.encode(value);
+    final count = bytes.length < length ? bytes.length : length;
+    header.setRange(offset, offset + count, bytes);
+  }
+
+  void writeOctal(int offset, int length, int value) {
+    final digits = value.toRadixString(8).padLeft(length - 1, '0');
+    writeString(offset, length - 1, digits);
+    header[offset + length - 1] = 0;
+  }
+
+  writeString(0, 100, name);
+  writeOctal(100, 8, 0x1a4); // 0644
+  writeOctal(108, 8, 0); // uid
+  writeOctal(116, 8, 0); // gid
+  writeOctal(124, 12, size);
+  writeOctal(136, 12, 0); // mtime
+  // Checksum field filled with spaces while computing checksum.
+  for (var i = 148; i < 156; i++) {
+    header[i] = 0x20;
+  }
+  header[156] = typeFlag;
+  writeString(257, 6, 'ustar\x00');
+  writeString(263, 2, '00');
+  writeString(345, 155, prefix);
+
+  var checksum = 0;
+  for (final byte in header) {
+    checksum += byte;
+  }
+  final chk = checksum.toRadixString(8).padLeft(6, '0');
+  writeString(148, 6, chk);
+  header[154] = 0;
+  header[155] = 0x20;
+  return header;
+}
+
+void _padBlock(BytesBuilder out, int length) {
+  final rem = length % 512;
+  if (rem != 0) out.add(Uint8List(512 - rem));
+}
+
 List<String> _diffOutputs(String outDir, Map<String, Uint8List> expected) {
   final diffs = <String>[];
   final dir = Directory(outDir);
@@ -238,7 +570,7 @@ bool _bytesEqual(Uint8List a, Uint8List b) {
   return true;
 }
 
-String _findRepoRoot() {
+String findRepoRoot() {
   for (var dir = Directory.current.path, i = 0; i < 8; i++) {
     if (File(p.join(dir, 'pubspec.yaml')).existsSync() &&
         Directory(p.join(dir, 'lib', 'kernel')).existsSync()) {
@@ -251,7 +583,7 @@ String _findRepoRoot() {
   return Directory.current.path;
 }
 
-String? _findBun(String? override) {
+String? findBun(String? override) {
   final isWindows = Platform.isWindows;
   final name = isWindows ? 'bun.exe' : 'bun';
   final env = Platform.environment;

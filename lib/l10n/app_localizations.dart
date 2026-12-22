@@ -26076,6 +26076,192 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sessions'**
   String get pluginsCapCatalog;
+
+  /// No description provided for @pluginsFilterAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get pluginsFilterAll;
+
+  /// No description provided for @pluginsFilterEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enabled'**
+  String get pluginsFilterEnabled;
+
+  /// No description provided for @pluginsFilterAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Available'**
+  String get pluginsFilterAvailable;
+
+  /// No description provided for @pluginsSectionEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enabled'**
+  String get pluginsSectionEnabled;
+
+  /// No description provided for @pluginsEmptyEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'No plugins enabled yet.'**
+  String get pluginsEmptyEnabled;
+
+  /// No description provided for @pluginsClearSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear search'**
+  String get pluginsClearSearch;
+
+  /// No description provided for @pluginsCliPrerequisites.
+  ///
+  /// In en, this message translates to:
+  /// **'Prerequisites'**
+  String get pluginsCliPrerequisites;
+
+  /// No description provided for @pluginsCliToolHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Command-line tool'**
+  String get pluginsCliToolHeading;
+
+  /// No description provided for @pluginsCliMissingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{binary} not found'**
+  String pluginsCliMissingTitle(String binary);
+
+  /// No description provided for @pluginsCliRecheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Recheck'**
+  String get pluginsCliRecheck;
+
+  /// No description provided for @pluginsCliSetupGuide.
+  ///
+  /// In en, this message translates to:
+  /// **'Install & sign-in guide'**
+  String get pluginsCliSetupGuide;
+
+  /// No description provided for @pluginsAdvancedHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Advanced options'**
+  String get pluginsAdvancedHeading;
+
+  /// No description provided for @pluginsAdvancedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 option} other{{count} options}}'**
+  String pluginsAdvancedCount(int count);
+
+  /// No description provided for @pluginsMoreInfoHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'More info'**
+  String get pluginsMoreInfoHeading;
+
+  /// No description provided for @pluginsInfoVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Version'**
+  String get pluginsInfoVersion;
+
+  /// No description provided for @pluginsInfoSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Source'**
+  String get pluginsInfoSource;
+
+  /// No description provided for @pluginsInfoHomepage.
+  ///
+  /// In en, this message translates to:
+  /// **'Homepage'**
+  String get pluginsInfoHomepage;
+
+  /// No description provided for @pluginsDefaultPathHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Defaults to searching PATH'**
+  String get pluginsDefaultPathHint;
+
+  /// No description provided for @pluginsInstallSemantic.
+  ///
+  /// In en, this message translates to:
+  /// **'Install {name}'**
+  String pluginsInstallSemantic(String name);
+
+  /// No description provided for @pluginsEnabledMissingCliToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Enabled {name}, {binary} not found'**
+  String pluginsEnabledMissingCliToast(String name, String binary);
+
+  /// No description provided for @pluginsToastConfigure.
+  ///
+  /// In en, this message translates to:
+  /// **'Configure'**
+  String get pluginsToastConfigure;
+
+  /// No description provided for @pluginsToastInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed {name}'**
+  String pluginsToastInstalled(String name);
+
+  /// No description provided for @pluginsToastUninstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Uninstalled {name}'**
+  String pluginsToastUninstalled(String name);
+
+  /// No description provided for @pluginsSandboxDangerHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Allows reading or writing outside the workspace and running commands without restrictions.'**
+  String get pluginsSandboxDangerHint;
+
+  /// No description provided for @customizeSearchKind.
+  ///
+  /// In en, this message translates to:
+  /// **'Search {kind}…'**
+  String customizeSearchKind(String kind);
+
+  /// No description provided for @customizeSaveIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Save in'**
+  String get customizeSaveIn;
+
+  /// No description provided for @customizeReadOnlyShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Read only'**
+  String get customizeReadOnlyShort;
+
+  /// No description provided for @mcpConnectionHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection'**
+  String get mcpConnectionHeading;
+
+  /// No description provided for @mcpToolsHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Tools'**
+  String get mcpToolsHeading;
+
+  /// No description provided for @stashResetFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
+  String get stashResetFilters;
+
+  /// No description provided for @stashListHint.
+  ///
+  /// In en, this message translates to:
+  /// **'{modifier}-click to select multiple · Click status to mark done · Drag to reference'**
+  String stashListHint(String modifier);
 }
 
 class _AppLocalizationsDelegate

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../../channel/channel_setup.dart' show ChannelSetup;
@@ -27,6 +28,45 @@ import '../resume_after_reset.dart';
 import '../widgets/hover_builder.dart';
 import '../widgets/kernel_switch_block.dart' show KernelSwitchEndpoint;
 import 'composer_picker.dart';
+
+/// User-defined order of the model picker's left source rail
+/// (`chat.modelPickerRailOrder` in settings.json): `_builtin` for the session's
+/// primary kernel, plus enabled plugin IDs. Any rail not listed stays after the
+/// saved ones in its default order.
+abstract final class ModelPickerRailOrderSetting {
+  static const settingKey = 'chat.modelPickerRailOrder';
+
+  static List<String> parse(Object? value) {
+    if (value is! List) return const [];
+    final seen = <String>{};
+    return [
+      for (final entry in value)
+        if (entry is String && entry.isNotEmpty && seen.add(entry)) entry,
+    ];
+  }
+
+  /// Merges a newly ordered subset of [visibleIds] into [saved], keeping any
+  /// temporarily hidden or disabled rails in their existing slots.
+  static List<String> merge(List<String> saved, List<String> visibleIds) {
+    final visibleSeen = <String>{};
+    final visible = [
+      for (final id in visibleIds)
+        if (id.isNotEmpty && visibleSeen.add(id)) id,
+    ];
+    final savedSeen = <String>{};
+    var cursor = 0;
+    return [
+      for (final id in saved)
+        if (id.isNotEmpty && savedSeen.add(id))
+          if (visibleSeen.contains(id)) visible[cursor++] else id,
+      ...visible.sublist(cursor),
+    ];
+  }
+
+  static List<String> Function() current = () => const [];
+  static Listenable? changes;
+  static void Function(List<String> order)? write;
+}
 
 /// The pill that picks [session]'s model, each model's settings (its
 /// effort, its context) beside it: the composer's, and the one a plan is
@@ -66,6 +106,117 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
   bool _menuOpen = false;
   String? _viewedRailId;
   String _searchQuery = '';
+  List<String>? _optimisticRailOrder;
+  List<String>? _savedOrderAtReorder;
+
+  // Memoized partition of model options and rail items so streaming rebuilds
+  // do not re-scan hundreds of plugin models or rebuild icon closures.
+  List<KernelOption>? _cachedOptions;
+  List<InstalledPluginRecord>? _cachedEnabledPlugins;
+  List<String>? _cachedRailOrder;
+  String? _cachedLocale;
+  Object? _cachedKernel;
+  KernelPluginManager? _cachedManager;
+  _PickerPartition? _cachedPartition;
+
+  static bool _samePluginRecords(
+    List<InstalledPluginRecord>? a,
+    List<InstalledPluginRecord> b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  _PickerPartition _partition(
+    List<KernelOption> options,
+    List<InstalledPluginRecord> enabledPlugins,
+    List<String> railOrder,
+    String locale,
+    KernelPluginManager? manager,
+  ) {
+    final kernel = _session.kernel;
+    final cached = _cachedPartition;
+    if (cached != null &&
+        identical(options, _cachedOptions) &&
+        locale == _cachedLocale &&
+        identical(kernel, _cachedKernel) &&
+        identical(manager, _cachedManager) &&
+        _samePluginRecords(_cachedEnabledPlugins, enabledPlugins) &&
+        listEquals(_cachedRailOrder, railOrder)) {
+      return cached;
+    }
+    final builtinOptions = <KernelOption>[];
+    final pluginOptions = <String, List<KernelOption>>{};
+    for (final option in options) {
+      final pluginId =
+          parsePluginGroupId(option.group?.id) ??
+          parsePluginModelRef(option.id)?.pluginId;
+      if (pluginId == null) {
+        builtinOptions.add(option);
+      } else {
+        (pluginOptions[pluginId] ??= []).add(option);
+      }
+    }
+    final primaryEndpoint = KernelSwitchEndpoint.resolve(
+      kernel.id,
+      name: kernel.label,
+    );
+    var railItems = <ComposerPickerRailItem>[
+      if (builtinOptions.isNotEmpty)
+        ComposerPickerRailItem(
+          id: _builtinRailId,
+          label: primaryEndpoint.name,
+          icon: kernel.icon,
+          iconBuilder: (size, _) => kernel.id == 'claude-code'
+              ? ClaudeColorLogo(size: size)
+              : primaryEndpoint.buildIcon(
+                  context,
+                  size: size,
+                  color: AppColors.textPrimary,
+                ),
+        ),
+      for (final plugin in enabledPlugins)
+        if (pluginOptions[plugin.id]?.isNotEmpty ?? false)
+          ComposerPickerRailItem(
+            id: plugin.id,
+            label: plugin.manifest.labelFor(locale),
+            icon: Icons.hub_outlined,
+            iconBuilder: _foregroundPluginIcon(
+              buildPluginIcon(
+                plugin.manifest.icon,
+                packageDir: manager?.installDirOf(plugin.id),
+              ),
+            ),
+          ),
+    ];
+    if (railOrder.isNotEmpty && railItems.length >= 2) {
+      final byId = {for (final item in railItems) item.id: item};
+      final seen = <String>{};
+      railItems = [
+        for (final id in railOrder)
+          if (byId[id] case final item? when seen.add(id)) item,
+        for (final item in railItems)
+          if (seen.add(item.id)) item,
+      ];
+    }
+    final partition = _PickerPartition(
+      builtinOptions: builtinOptions,
+      pluginOptions: pluginOptions,
+      railItems: railItems,
+      railIds: {for (final item in railItems) item.id},
+    );
+    _cachedOptions = options;
+    _cachedEnabledPlugins = enabledPlugins;
+    _cachedRailOrder = railOrder;
+    _cachedLocale = locale;
+    _cachedKernel = kernel;
+    _cachedManager = manager;
+    return _cachedPartition = partition;
+  }
 
   ChatSession get _session => widget.session;
 
@@ -165,18 +316,22 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
   }
 
   String? get _cwd => _session.kernelContext.cwd ?? _session.root;
-  String? get _host => _cwd == null ? null : RemoteLocation.hostOf(_cwd!);
 
   void _maybeRefreshPlugin(String railId) {
     if (railId == _builtinRailId) return;
     final manager = KernelPluginManager.current;
-    final host = _host;
     if (manager == null ||
-        manager.hasLoadedModels(railId, host: host) ||
-        manager.isLoadingModels(railId, host: host)) {
+        manager.hasLoadedModels(railId) ||
+        manager.isLoadingModels(railId)) {
       return;
     }
-    unawaited(manager.refreshPluginModels(railId, cwd: _cwd));
+    final cwd = _cwd;
+    unawaited(
+      manager.refreshPluginModels(
+        railId,
+        cwd: cwd != null && RemoteLocation.isRemote(cwd) ? null : cwd,
+      ),
+    );
   }
 
   @override
@@ -189,6 +344,7 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
       // updates while the menu is open.
       listenable: Listenable.merge([
         ?ResumeAfterResetSetting.changes,
+        ?ModelPickerRailOrderSetting.changes,
         ModelProviders.current,
         ?KernelPluginManager.current,
       ]),
@@ -210,60 +366,29 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
     final locale =
         Localizations.maybeLocaleOf(context)?.toLanguageTag() ?? 'en';
     final manager = KernelPluginManager.current;
-    final cwd = _cwd;
-    final isRemote = cwd != null && RemoteLocation.isRemote(cwd);
-    final enabledPlugins = [
-      for (final plugin
-          in manager?.enabledPlugins ?? const <InstalledPluginRecord>[])
-        if (!isRemote || plugin.manifest.supportsRemote) plugin,
-    ];
-    final builtinOptions = <KernelOption>[];
-    final pluginOptions = <String, List<KernelOption>>{};
-    for (final option in model.options) {
-      final pluginId =
-          parsePluginGroupId(option.group?.id) ??
-          parsePluginModelRef(option.id)?.pluginId;
-      if (pluginId == null) {
-        builtinOptions.add(option);
-      } else {
-        (pluginOptions[pluginId] ??= []).add(option);
-      }
+    final enabledPlugins =
+        manager?.enabledPlugins ?? const <InstalledPluginRecord>[];
+    final savedRailOrder = ModelPickerRailOrderSetting.current();
+    if (_optimisticRailOrder != null &&
+        (listEquals(savedRailOrder, _optimisticRailOrder) ||
+            (_savedOrderAtReorder != null &&
+                !listEquals(savedRailOrder, _savedOrderAtReorder)))) {
+      _optimisticRailOrder = null;
+      _savedOrderAtReorder = null;
     }
-
-    final primaryEndpoint = KernelSwitchEndpoint.resolve(
-      _session.kernel.id,
-      name: _session.kernel.label,
+    final railOrder = _optimisticRailOrder ?? savedRailOrder;
+    final partition = _partition(
+      model.options,
+      enabledPlugins,
+      railOrder,
+      locale,
+      manager,
     );
-    final railItems = <ComposerPickerRailItem>[
-      if (builtinOptions.isNotEmpty)
-        ComposerPickerRailItem(
-          id: _builtinRailId,
-          label: primaryEndpoint.name,
-          icon: _session.kernel.icon,
-          iconBuilder: (size, _) => _session.kernel.id == 'claude-code'
-              ? ClaudeColorLogo(size: size)
-              : primaryEndpoint.buildIcon(
-                  context,
-                  size: size,
-                  color: AppColors.textPrimary,
-                ),
-        ),
-      for (final plugin in enabledPlugins)
-        if (pluginOptions[plugin.id]?.isNotEmpty ?? false)
-          ComposerPickerRailItem(
-            id: plugin.id,
-            label: plugin.manifest.labelFor(locale),
-            icon: Icons.hub_outlined,
-            iconBuilder: _foregroundPluginIcon(
-              buildPluginIcon(
-                plugin.manifest.icon,
-                packageDir: manager?.installDirOf(plugin.id),
-              ),
-            ),
-          ),
-    ];
+    final builtinOptions = partition.builtinOptions;
+    final pluginOptions = partition.pluginOptions;
+    final railItems = partition.railItems;
     final hasRail = railItems.length >= 2;
-    final railIds = {for (final item in railItems) item.id};
+    final railIds = partition.railIds;
 
     final selectedRef = parsePluginModelRef(model.selected.id);
     final activeRailId = selectedRef?.pluginId ?? _builtinRailId;
@@ -283,22 +408,21 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
     Widget Function(double size, Color color)? pillIconBuilder;
     if (selectedRef != null) {
       final plugin = manager?.installedById(selectedRef.pluginId);
-      final pluginLabel =
-          plugin?.manifest.labelFor(locale) ??
-          model.selected.group?.label ??
-          selectedRef.pluginId;
       if (selectedRef.modelId == pluginDefaultModelId) {
+        final pluginLabel =
+            plugin?.manifest.labelFor(locale) ??
+            model.selected.group?.label ??
+            selectedRef.pluginId;
         pillLabel = [
           fallback ?? pluginLabel,
           ..._settingLabels(model.selected.id),
         ].join(' · ');
       } else {
-        final inner = _label(
+        pillLabel = _label(
           model.selected,
           pluginOptions[selectedRef.pluginId] ?? const [],
           fallback: fallback,
         );
-        pillLabel = fallback != null ? inner : '$pluginLabel · $inner';
       }
       pillIconBuilder = _foregroundPluginIcon(
         plugin == null
@@ -343,8 +467,11 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
 
     if (searchingAll) {
       paneOptions = [
-        ...builtinOptions,
-        for (final plugin in enabledPlugins) ...?pluginOptions[plugin.id],
+        for (final item in railItems)
+          if (item.id == _builtinRailId)
+            ...builtinOptions
+          else
+            ...?pluginOptions[item.id],
       ];
       alwaysShowGroups = paneOptions.any((option) => option.group != null);
       headerNotice = null;
@@ -455,6 +582,20 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
               _maybeRefreshPlugin(id);
             }
           : null,
+      onRailReordered: hasRail
+          ? (visibleIds) {
+              final saved = ModelPickerRailOrderSetting.current();
+              final merged = ModelPickerRailOrderSetting.merge(
+                _optimisticRailOrder ?? saved,
+                visibleIds,
+              );
+              setState(() {
+                _optimisticRailOrder = merged;
+                _savedOrderAtReorder = saved;
+              });
+              ModelPickerRailOrderSetting.write?.call(merged);
+            }
+          : null,
       railFooters: railFooters,
       onMenuOpenChanged: (open) {
         if (hasRail) {
@@ -482,8 +623,7 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
     String pluginId,
   ) {
     if (manager == null) return null;
-    final host = _host;
-    if (manager.isLoadingModels(pluginId, host: host)) {
+    if (manager.isLoadingModels(pluginId)) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
         child: Row(
@@ -508,7 +648,7 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
         ),
       );
     }
-    if (manager.modelLoadError(pluginId, host: host) case final error?
+    if (manager.modelLoadError(pluginId) case final error?
         when error.isNotEmpty) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
@@ -581,4 +721,18 @@ class _SetUpPill extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PickerPartition {
+  const _PickerPartition({
+    required this.builtinOptions,
+    required this.pluginOptions,
+    required this.railItems,
+    required this.railIds,
+  });
+
+  final List<KernelOption> builtinOptions;
+  final Map<String, List<KernelOption>> pluginOptions;
+  final List<ComposerPickerRailItem> railItems;
+  final Set<String> railIds;
 }

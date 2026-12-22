@@ -541,7 +541,7 @@ _ShotPluginManager _buildPluginsViewManager(
   List<CatalogEntry> catalog,
   String iconDir,
 ) {
-  final installedIds = ['codex', 'gemini', 'auggie'];
+  final installedIds = ['codex', 'antigravity'];
   return _ShotPluginManager(
     installed: [for (final id in installedIds) _loadRealRecord(id)],
     catalog: catalog,
@@ -555,22 +555,6 @@ _ShotPluginManager _buildPluginsViewManager(
         available: true,
         executable: '/usr/local/bin/codex',
       ),
-      'gemini': PluginCliProbe(binary: 'gemini', available: false),
-      'auggie': PluginCliProbe(
-        binary: 'auggie',
-        available: true,
-        executable: '/usr/local/bin/auggie',
-      ),
-      'amp': PluginCliProbe(
-        binary: 'amp',
-        available: true,
-        executable: '/usr/local/bin/amp',
-      ),
-      'droid': PluginCliProbe(
-        binary: 'droid',
-        available: true,
-        executable: '/Users/leokun/.local/bin/droid',
-      ),
     },
     configs: const {
       'codex': {
@@ -581,7 +565,7 @@ _ShotPluginManager _buildPluginsViewManager(
     },
     healthCheck: (id) async => PluginHealthCheck(
       status: KernelHealthStatus.ready,
-      version: id == 'codex' ? 'codex-cli 0.145.0' : '0.12.0',
+      version: id == 'codex' ? 'codex-cli 0.145.0' : '1.5.31',
       message: 'CLI ready',
     ),
   );
@@ -621,7 +605,6 @@ Future<void> _shootPluginsView(
       body: PluginsView(
         store: const _ShotCustomizationStore([extension]),
         manager: manager,
-        pluginId: 'codex',
         showTitleBar: false,
         island: AppColors.conversationSurface,
         onClose: () {},
@@ -632,12 +615,18 @@ Future<void> _shootPluginsView(
   await tester.pumpAndSettle();
 
   expect(find.text('Codex'), findsWidgets);
-  expect(find.text('Gemini CLI'), findsWidgets);
-  expect(find.text('Auggie'), findsWidgets);
+  expect(find.text('Antigravity'), findsWidgets);
   expect(find.text('context7'), findsOneWidget);
   expect(find.text('在对话中创建'), findsOneWidget);
   expect(find.text('安装插件'), findsOneWidget);
-  // Verify Codex config form labels and enum values are localized in Chinese.
+  _expectNoForbiddenTerms(tester);
+  _expectNoErrors(tester, errors);
+  await _capture(tester, key, fileName);
+
+  // Open Codex detail and verify config form labels and enum values are
+  // localized in Chinese.
+  await tester.tap(find.byKey(const ValueKey('installed-row:codex')));
+  await tester.pumpAndSettle();
   expect(find.text('CLI 路径'), findsOneWidget);
   expect(find.text('沙箱模式'), findsOneWidget);
   expect(find.text('仅工作区可写'), findsOneWidget);
@@ -662,7 +651,6 @@ Future<void> _shootPluginsView(
   }
   _expectNoForbiddenTerms(tester);
   _expectNoErrors(tester, errors);
-  await _capture(tester, key, fileName);
 }
 
 Future<void> _shootModelPicker(
@@ -679,15 +667,7 @@ Future<void> _shootModelPicker(
     p.join(_pluginsSourceDir, 'antigravity', 'icon.png'),
   ]);
 
-  const railIds = [
-    'codex',
-    'antigravity',
-    'gemini',
-    'opencode',
-    'copilot',
-    'cursor',
-    'kimi',
-  ];
+  const railIds = ['codex', 'antigravity'];
   final manager = _ShotPluginManager(
     installed: [for (final id in railIds) _loadRealRecord(id)],
     catalog: catalog,
@@ -708,11 +688,6 @@ Future<void> _shootModelPicker(
     'plugin:antigravity',
     'Antigravity',
   );
-  const geminiGroup = KernelOptionGroup('plugin:gemini', 'Gemini CLI');
-  const opencodeGroup = KernelOptionGroup('plugin:opencode', 'OpenCode');
-  const copilotGroup = KernelOptionGroup('plugin:copilot', 'GitHub Copilot');
-  const cursorGroup = KernelOptionGroup('plugin:cursor', 'Cursor Agent');
-  const kimiGroup = KernelOptionGroup('plugin:kimi', 'Kimi CLI');
 
   Widget openaiIcon(double size, Color color) =>
       BrandLogo('openai', size: size, color: color);
@@ -769,41 +744,6 @@ Future<void> _shootModelPicker(
       Icons.hub_outlined,
       '官方 Antigravity ACP 旗舰',
       group: antigravityGroup,
-    ),
-    KernelOption(
-      pluginModelRef('gemini', 'gemini-2.5-pro'),
-      'gemini-2.5-pro',
-      Icons.hub_outlined,
-      '',
-      group: geminiGroup,
-    ),
-    KernelOption(
-      pluginModelRef('opencode', 'default'),
-      'OpenCode',
-      Icons.hub_outlined,
-      '',
-      group: opencodeGroup,
-    ),
-    KernelOption(
-      pluginModelRef('copilot', 'default'),
-      'GitHub Copilot',
-      Icons.hub_outlined,
-      '',
-      group: copilotGroup,
-    ),
-    KernelOption(
-      pluginModelRef('cursor', 'default'),
-      'Cursor Agent',
-      Icons.hub_outlined,
-      '',
-      group: cursorGroup,
-    ),
-    KernelOption(
-      pluginModelRef('kimi', 'kimi-k2.5'),
-      'kimi-k2.5',
-      Icons.hub_outlined,
-      '',
-      group: kimiGroup,
     ),
   ];
 
@@ -879,11 +819,6 @@ Future<void> _shootModelPicker(
   expect(find.text('Claude Code'), findsOneWidget);
   expect(find.text('Codex'), findsWidgets);
   expect(find.text('Antigravity'), findsOneWidget);
-  expect(find.text('Gemini CLI'), findsOneWidget);
-  expect(find.text('OpenCode'), findsOneWidget);
-  expect(find.text('GitHub Copilot'), findsOneWidget);
-  expect(find.text('Cursor Agent'), findsOneWidget);
-  expect(find.text('Kimi CLI'), findsOneWidget);
   expect(find.text('gpt-5.3-codex'), findsOneWidget);
   expect(
     tester.getCenter(find.text('Codex').first).dx,
@@ -990,7 +925,6 @@ void main() {
         body: PluginsView(
           store: const _ShotCustomizationStore([]),
           manager: manager,
-          pluginId: 'codex',
           showTitleBar: false,
           island: AppColors.conversationSurface,
           onClose: () {},
@@ -1047,7 +981,9 @@ void main() {
     );
   });
 
-  testWidgets('07 all 19 icons grid on dark and light halves', (tester) async {
+  testWidgets('07 all official icons grid on dark and light halves', (
+    tester,
+  ) async {
     final errors = _captureFlutterErrors();
     await _setTheme(tester, 'Bao Dark');
     await _primeRasterIconFiles(tester, [
@@ -1152,14 +1088,14 @@ void main() {
         body: Row(
           children: [
             buildHalf(
-              title: 'Dark (#1E1E1E) — 19 Official Icons',
+              title: 'Dark (#1E1E1E) — Official Icons',
               background: const Color(0xFF1E1E1E),
               tileColor: const Color(0xFF2B2B2B),
               tileBorder: const Color(0xFF3E3E42),
               foreground: Colors.white,
             ),
             buildHalf(
-              title: 'Light (#FFFFFF) — 19 Official Icons',
+              title: 'Light (#FFFFFF) — Official Icons',
               background: const Color(0xFFFFFFFF),
               tileColor: const Color(0xFFF4F4F5),
               tileBorder: const Color(0xFFE4E4E7),
@@ -1373,7 +1309,7 @@ void main() {
       ],
     );
 
-    const installedIds = ['antigravity', 'codex', 'gemini', 'auggie'];
+    const installedIds = ['antigravity', 'codex'];
     final manager = _ShotPluginManager(
       installed: [for (final id in installedIds) _loadRealRecord(id)],
       catalog: catalog,

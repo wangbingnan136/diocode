@@ -258,6 +258,7 @@ class AnthropicClient implements ModelClient {
               ),
             ),
           );
+      var whole = false;
       try {
         await for (final event in events) {
           final json = event.json;
@@ -287,6 +288,12 @@ class AnthropicClient implements ModelClient {
           }
           yield json;
           if (type == 'message_stop') return;
+          if (json case {
+            'type': 'message_delta',
+            'delta': {'stop_reason': String _},
+          }) {
+            whole = true;
+          }
         }
       } on ApiError {
         rethrow;
@@ -296,8 +303,13 @@ class AnthropicClient implements ModelClient {
         if (cancel.isCancelled) throw Cancelled(cancel.reason);
         throw ApiError('The connection broke: $error', retryable: true);
       }
-      // Ended without `message_stop`: cut off.
+      // Ended without `message_stop`: cut off, unless its stop reason came
+      // (some gateways leave the last event out).
       if (cancel.isCancelled) throw Cancelled(cancel.reason);
+      if (whole) {
+        yield const {'type': 'message_stop'};
+        return;
+      }
       throw const ApiError('The answer ended early', retryable: true);
     } finally {
       unawaited(aborted);

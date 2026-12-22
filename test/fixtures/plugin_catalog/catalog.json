@@ -11,7 +11,6 @@
       "svg": "./icon.svg"
     },
     "source": "bundled:codex",
-    "remoteSource": "github:baocode-dev/baocode/kernels/plugins/codex",
     "bundled": true,
     "supportsRemote": true,
     "cli": {
@@ -86,7 +85,6 @@
       "image": "./icon.png"
     },
     "source": "bundled:antigravity",
-    "remoteSource": "github:baocode-dev/baocode/kernels/plugins/antigravity",
     "bundled": true,
     "supportsRemote": true,
     "tier": "1",
