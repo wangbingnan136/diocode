@@ -13,14 +13,13 @@ import '../../update/update_settings.dart';
 import '../../update/version.dart';
 import '../user_settings.dart';
 import 'data_dir_page.dart';
-import 'diagnostics_dialog.dart';
 import 'settings_dropdown.dart';
 import 'settings_widgets.dart';
 
 /// Settings → Updates: the version running, when it last looked for
-/// another, what it found (Restart to Update), `update.mode`, uploading
-/// the diagnostic logs, and the new version's notes (this one's, where it
-/// is the newest).
+/// another, what it found (Restart to Update), `update.mode`, the
+/// diagnostic logs, and the new version's notes (this one's, where it is
+/// the newest).
 class UpdatesSettingsPage extends StatefulWidget {
   const UpdatesSettingsPage({
     super.key,
@@ -35,8 +34,8 @@ class UpdatesSettingsPage extends StatefulWidget {
   /// settings.json; none under test, where choices are not kept.
   final UserSettings? settings;
 
-  /// What uploads the diagnostic logs; none under test, where the card is
-  /// not shown.
+  /// Where the diagnostic logs are; none under test, where the card is not
+  /// shown. Upstream uploads them to its developers from here: not DioCode.
   final DiagnosticsUploader? diagnostics;
 
   static String modeName(BuildContext context, UpdateMode mode) {
@@ -175,13 +174,6 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage> {
                           ),
                         ),
                       ),
-                    IdeButton(
-                      label: l10n.diagnosticsUpload,
-                      secondary: true,
-                      onPressed: () => unawaited(
-                        showDiagnosticsDialog(context, diagnostics),
-                      ),
-                    ),
                   ],
                 ),
               ),

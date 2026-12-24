@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:baocode/diagnostics/diagnostics_upload.dart';
 import 'package:baocode/ide/ide_button.dart';
 import 'package:baocode/ide/ide_input.dart';
 import 'package:baocode/l10n/l10n.dart';
+import 'package:baocode/settings/pages/diagnostics_dialog.dart';
 import 'package:baocode/settings/pages/settings_dropdown.dart';
 import 'package:baocode/settings/pages/updates_page.dart';
 import 'package:baocode/settings/user_settings.dart';
@@ -215,6 +217,20 @@ void main() {
     await settle(() => !settings.values.containsKey(UpdateMode.settingKey));
   });
 
+  testWidgets('the diagnostic logs are not sent to upstream from here', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      UpdatesSettingsPage(
+        settings: settings,
+        diagnostics: _FakeDiagnostics(const []),
+      ),
+    );
+    expect(find.text(l10n.diagnosticsTitle), findsOneWidget);
+    expect(find.text(l10n.diagnosticsUpload), findsNothing);
+  });
+
   testWidgets('uploads the diagnostic logs with a note, shows the id', (
     tester,
   ) async {
@@ -223,12 +239,13 @@ void main() {
       DiagnosticsLog('hangs/hang-20261011-090000-2.txt', 1024),
       DiagnosticsLog('hangs/hang-20261011-090000-2.dmp', 1024 * 1024),
     ]);
-    await show(
-      tester,
-      UpdatesSettingsPage(settings: settings, diagnostics: diagnostics),
+    await show(tester, UpdatesSettingsPage(settings: settings));
+    unawaited(
+      showDiagnosticsDialog(
+        tester.element(find.byType(UpdatesSettingsPage)),
+        diagnostics,
+      ),
     );
-    expect(find.text(l10n.diagnosticsTitle), findsOneWidget);
-    await tester.tap(button(l10n.diagnosticsUpload));
     await tester.pumpAndSettle();
     expect(find.text(l10n.diagnosticsDialogTitle), findsOneWidget);
     expect(find.text(l10n.diagnosticsFiles(2, '3.00KB')), findsOneWidget);

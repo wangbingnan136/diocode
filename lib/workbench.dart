@@ -122,7 +122,6 @@ import 'settings/app_settings.dart';
 import 'settings/data_dir_startup.dart';
 import 'settings/jsonc_file.dart';
 import 'settings/pages/claude_settings_guard_dialog.dart';
-import 'settings/pages/diagnostics_dialog.dart';
 import 'settings/pages/models_page.dart';
 import 'settings/pages/upstream_import_dialog.dart';
 import 'settings/settings_dialog.dart';
@@ -1082,15 +1081,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
         await gate.find(language == 'zh' ? 'zh' : 'en');
       }
       if (gate.ready || !mounted) return;
-      final diagnostics = widget.settings?.diagnostics;
-      await showChannelSetupWelcome(
-        context,
-        gate: gate,
-        trouble: diagnostics == null
-            ? null
-            : (context) =>
-                  unawaited(showDiagnosticsDialog(context, diagnostics)),
-      );
+      await showChannelSetupWelcome(context, gate: gate);
     } finally {
       _channelWelcomeShown = false;
     }

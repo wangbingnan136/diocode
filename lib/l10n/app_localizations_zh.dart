@@ -7611,8 +7611,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diagnosticsTitle => '诊断日志';
 
   @override
-  String get diagnosticsDescription =>
-      '把 BaoCode 的错误日志和系统记录的崩溃和卡死报告发给开发者，帮助排查问题。只有点击上传时才会发送。';
+  String get diagnosticsDescription => 'DioCode 的错误和卡死日志，只保存在这台电脑上。';
 
   @override
   String get diagnosticsUpload => '上传…';
