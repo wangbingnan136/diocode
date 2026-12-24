@@ -221,13 +221,7 @@ String chatItemPlainText(
   AppLocalizations? l10n,
 }) {
   final strings = l10n ?? englishLocalizations;
-  String inline(String text) {
-    final parts = text.split('`');
-    return [
-      for (var i = 0; i < parts.length; i++)
-        if (parts[i].isNotEmpty) i.isOdd ? ' ${parts[i]} ' : parts[i],
-    ].join();
-  }
+  String inline(String text) => text.replaceAll('`', '');
 
   return switch (item) {
     UserMessageItem(:final text, fromAgent: final agent?) =>
