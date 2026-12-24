@@ -2835,7 +2835,14 @@ void main() {
         'request': {'subtype': 'initialize'},
       });
       await initDone;
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // The session and the models follow the reply, on a slow machine late.
+      for (
+        var i = 0;
+        i < 250 && (createParams == null || reportedFast.isEmpty);
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
 
       expect((createParams!['settings']! as Map)['fast'], 'fast');
       expect(createParams!['fast'], 'fast');

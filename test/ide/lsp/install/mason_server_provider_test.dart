@@ -964,7 +964,7 @@ void main() {
         expect(
           await mason.which('rust-analyzer', {
             ...environment,
-            'PATHEXT': '.EXE',
+            'PATHEXT': '.exe',
           }),
           isNull,
         );
