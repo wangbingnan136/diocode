@@ -2,24 +2,19 @@ import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-
 import '../update/version.dart';
 import 'telemetry_service.dart';
 
-/// Where to send the reports instead, to try a server: also turns them on
-/// in a debug build.
+/// Where to send the reports: nowhere unless it is set, to try a server.
 const telemetryUrlVariable = 'BAOCODE_TELEMETRY_URL';
 
 /// What the app reports with where it runs; null where it reports nothing:
-/// a debug build (unless [telemetryUrlVariable] is set).
+/// everywhere, unless [telemetryUrlVariable] is set.
 PlatformTelemetry? platformTelemetry() {
   final environment = Platform.environment;
   final override = environment[telemetryUrlVariable]?.trim() ?? '';
-  if (!kReleaseMode && override.isEmpty) return null;
-  final url = Uri.tryParse(
-    override.isEmpty ? TelemetryService.defaultUrl : override,
-  );
+  if (override.isEmpty) return null;
+  final url = Uri.tryParse(override);
   if (url == null) return null;
   final os = Platform.operatingSystem;
   final arch = abiArch(Abi.current());

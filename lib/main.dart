@@ -962,7 +962,7 @@ void _openChannelGate(SettingsFiles files) {
 }
 
 /// The app's usage data (lib/telemetry/): once a UTC day it is in front.
-/// None in a debug build.
+/// None unless a server is named to try it with ([platformTelemetry]).
 void _startTelemetry(SettingsFiles files, LinkHost? link) {
   final platform = platformTelemetry();
   if (platform == null) return;
