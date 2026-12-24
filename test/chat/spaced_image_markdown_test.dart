@@ -36,10 +36,7 @@ void main() {
   test('parses local markdown links whose paths contain spaces', () {
     const planPath =
         '/Users/leokun/Library/Application Support/baocode/antigravity/home/antigravity-cli/brain/80085e63-baed-41a6-87fb-b03622f7d0ad/.system_generated/swarm/plan.json';
-    final links = _elements(
-      '已命名蜂群，写入 [plan.json]($planPath)，并启动成员：',
-      'a',
-    );
+    final links = _elements('已命名蜂群，写入 [plan.json]($planPath)，并启动成员：', 'a');
     expect(links, hasLength(1));
     expect(links.single.textContent, 'plan.json');
     expect(FileLink.parseHref(links.single.attributes['href'])?.path, planPath);
@@ -64,24 +61,14 @@ void main() {
         'C:/Program Files/BaoCode/config.json',
         const FileLineRange(5),
       ),
-      (
-        '[readme](My Folder/readme.md)',
-        'readme',
-        'My Folder/readme.md',
-        null,
-      ),
+      ('[readme](My Folder/readme.md)', 'readme', 'My Folder/readme.md', null),
       (
         '[app.log](ssh://devbox/var/my logs/app.log#L120)',
         'app.log',
         '/var/my logs/app.log',
         const FileLineRange(120),
       ),
-      (
-        '[`plan.json`]($planPath)',
-        'plan.json',
-        planPath,
-        null,
-      ),
+      ('[`plan.json`]($planPath)', 'plan.json', planPath, null),
       (
         '[baocode-hero.webp](</Users/leokun/Library/Application Support/baocode/antigravity/home/antigravity-cli/brain/25f96d45/scratch/baocode-brand-kit/baocode-hero.webp)',
         'baocode-hero.webp',
@@ -114,7 +101,10 @@ void main() {
 
     // Inline code must stay code, not become a link.
     expect(_elements('`[plan.json](/Users/a b/plan.json)`', 'a'), isEmpty);
-    expect(_elements('`[plan.json](/Users/a b/plan.json)`', 'code'), hasLength(1));
+    expect(
+      _elements('`[plan.json](/Users/a b/plan.json)`', 'code'),
+      hasLength(1),
+    );
 
     // Plain parenthetical text with no path separator must not become a link.
     expect(_elements('[foo](bar baz)', 'a'), isEmpty);

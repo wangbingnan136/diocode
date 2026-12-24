@@ -4359,7 +4359,10 @@ void main() {
       expect(resolvedIds, isNot(contains('perm-sub')));
 
       // The preserved background subagent permission can still be answered.
-      kernel.answer('perm-sub', const ApprovalAnswer(ApprovalDecision.allowOnce));
+      kernel.answer(
+        'perm-sub',
+        const ApprovalAnswer(ApprovalDecision.allowOnce),
+      );
       await pumpEventQueue();
       expect(
         cli.written.any(

@@ -504,14 +504,16 @@ void main() {
               (m['request'] as Map)['subtype'] == 'can_use_tool',
         )
         .toList();
-    final subagentReqId = reqs
-        .firstWhere((m) => (m['request'] as Map)['agent_id'] != null)[
-            'request_id']
-        as String;
-    final mainReqId = reqs
-        .firstWhere((m) => (m['request'] as Map)['agent_id'] == null)[
-            'request_id']
-        as String;
+    final subagentReqId =
+        reqs.firstWhere(
+              (m) => (m['request'] as Map)['agent_id'] != null,
+            )['request_id']
+            as String;
+    final mainReqId =
+        reqs.firstWhere(
+              (m) => (m['request'] as Map)['agent_id'] == null,
+            )['request_id']
+            as String;
 
     // Interrupt the main turn.
     await h.request('interrupt');
@@ -531,10 +533,7 @@ void main() {
     );
     subagentGate.complete({
       'behavior': 'allow',
-      'updatedInput': {
-        'command': 'touch sub.txt',
-        'description': 'Touch sub',
-      },
+      'updatedInput': {'command': 'touch sub.txt', 'description': 'Touch sub'},
     });
     final notice = await subagentDone.timeout(const Duration(seconds: 10));
     expect(notice['status'], 'completed');

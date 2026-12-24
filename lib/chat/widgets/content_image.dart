@@ -639,21 +639,11 @@ bool isToolImagePath(String path) {
   return _toolImageExtensions.contains(path.substring(dot).toLowerCase());
 }
 
-const _toolImageExtensions = {
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.webp',
-  '.bmp',
-};
+const _toolImageExtensions = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'};
 
 /// The readable image paths among [paths] on [files], resolved and
 /// deduplicated in order.
-List<String> toolImageFilePaths(
-  Iterable<String> paths,
-  FileOpenScope files,
-) {
+List<String> toolImageFilePaths(Iterable<String> paths, FileOpenScope files) {
   final out = <String>[];
   final seen = <String>{};
   for (final raw in paths) {
@@ -891,10 +881,8 @@ class _StepFileThumbnailsState extends State<StepFileThumbnails> {
         scope?.fileStamp == _scope?.fileStamp;
     final sameVisible =
         visible.length == _entries.length &&
-        [
-          for (var i = 0; i < visible.length; i++)
-            visible[i] == _entries[i].$1,
-        ].every((eq) => eq);
+        [for (var i = 0; i < visible.length; i++) visible[i] == _entries[i].$1]
+            .every((eq) => eq);
     _scope = scope;
     _allPaths = paths;
     if (sameScope && sameVisible) return;

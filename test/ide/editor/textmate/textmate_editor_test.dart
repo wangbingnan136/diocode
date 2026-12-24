@@ -287,7 +287,10 @@ const doubled = count * 2;
 
     String lineText(int line) {
       final snap = controller.document.snapshot;
-      return snap.text.substring(snap.lineStarts[line - 1], snap.contentEnds[line - 1]);
+      return snap.text.substring(
+        snap.lineStarts[line - 1],
+        snap.contentEnds[line - 1],
+      );
     }
 
     int offsetOf(String snippet) {
@@ -305,7 +308,10 @@ const doubled = count * 2;
       '  <!-- <p :class="{ active: count > 0 }">{{ count * 2 }}</p> -->',
     );
     expect(controller.toggleLineComment(), isTrue);
-    expect(lineText(2), '  <p :class="{ active: count > 0 }">{{ count * 2 }}</p>');
+    expect(
+      lineText(2),
+      '  <p :class="{ active: count > 0 }">{{ count * 2 }}</p>',
+    );
 
     // <script setup lang="ts">: multi-line toggle uses `//`.
     final scriptStart = offsetOf('const count = 1;');
@@ -349,7 +355,11 @@ const doubled = count * 2;
     final launcher = textMateWorkerLauncher;
     textMateWorkerLauncher = () async => null;
     addTearDown(() => textMateWorkerLauncher = launcher);
-    await _open(tester, 'Fallback.vue', '<template>\n  <div>hi</div>\n</template>\n');
+    await _open(
+      tester,
+      'Fallback.vue',
+      '<template>\n  <div>hi</div>\n</template>\n',
+    );
     // Allow _loadLanguageConfiguration async load to finish.
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(milliseconds: 20));
@@ -358,7 +368,10 @@ const doubled = count * 2;
     final div = controller.value.text.indexOf('<div>');
     controller.select(div, div);
     expect(controller.toggleLineComment(), isTrue);
-    expect(controller.value.text, '<template>\n  <!-- <div>hi</div> -->\n</template>\n');
+    expect(
+      controller.value.text,
+      '<template>\n  <!-- <div>hi</div> -->\n</template>\n',
+    );
     expect(controller.toggleLineComment(), isTrue);
     expect(controller.value.text, '<template>\n  <div>hi</div>\n</template>\n');
   });

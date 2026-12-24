@@ -834,11 +834,9 @@ class SshHosts extends ChangeNotifier {
         : 'path';
     String version = 'unknown';
     try {
-      final result = await runCommandOnProcessIsolate(
-        ssh,
-        const ['-V'],
-        timeout: const Duration(seconds: 3),
-      );
+      final result = await runCommandOnProcessIsolate(ssh, const [
+        '-V',
+      ], timeout: const Duration(seconds: 3));
       final raw = '${result.stderr}${result.stdout}'.trim();
       if (raw.isNotEmpty) {
         version = raw.split(RegExp(r'[\r\n]+')).first.trim();

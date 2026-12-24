@@ -96,48 +96,45 @@ void main() {
       expect(step.imageFiles, ['/p/fox.png']);
     });
 
-    test(
-      'keeps saved image path when tool_result is plain text with offloaded marker',
-      () {
-        translator.translate({
-          'type': 'assistant',
-          'message': {
-            'id': 'm2',
-            'role': 'assistant',
-            'content': [
-              {
-                'type': 'tool_use',
-                'id': 'g2',
-                'name': 'mcp__baocode__generate_image',
-                'input': {'prompt': 'A golden mascot'},
-              },
-            ],
-          },
-        });
-        translator.translate({
-          'type': 'user',
-          'message': {
-            'role': 'user',
-            'content': [
-              {
-                'type': 'tool_result',
-                'tool_use_id': 'g2',
-                'content':
-                    'Generated an image with Model (@p/m), saved to:\n'
-                    '- /Users/me/Library/Application Support/baocode/images/2026-12-24/mascot.png (1024×1024)\n'
-                    'The user sees it in the conversation already.\n'
-                    '[Resource offloaded to file:///Users/me/brain/media_0.png]',
-              },
-            ],
-          },
-        });
-        final step = transcript.itemAt(0) as ToolCallItem;
-        expect(step.images, isEmpty);
-        expect(step.imageFiles, [
-          '/Users/me/Library/Application Support/baocode/images/2026-12-24/mascot.png',
-        ]);
-      },
-    );
+    test('keeps saved image path when tool_result is plain text with offloaded marker', () {
+      translator.translate({
+        'type': 'assistant',
+        'message': {
+          'id': 'm2',
+          'role': 'assistant',
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'g2',
+              'name': 'mcp__baocode__generate_image',
+              'input': {'prompt': 'A golden mascot'},
+            },
+          ],
+        },
+      });
+      translator.translate({
+        'type': 'user',
+        'message': {
+          'role': 'user',
+          'content': [
+            {
+              'type': 'tool_result',
+              'tool_use_id': 'g2',
+              'content':
+                  'Generated an image with Model (@p/m), saved to:\n'
+                  '- /Users/me/Library/Application Support/baocode/images/2026-12-24/mascot.png (1024×1024)\n'
+                  'The user sees it in the conversation already.\n'
+                  '[Resource offloaded to file:///Users/me/brain/media_0.png]',
+            },
+          ],
+        },
+      });
+      final step = transcript.itemAt(0) as ToolCallItem;
+      expect(step.images, isEmpty);
+      expect(step.imageFiles, [
+        '/Users/me/Library/Application Support/baocode/images/2026-12-24/mascot.png',
+      ]);
+    });
 
     test(
       'extracts offloaded image file URI into imageFiles for other tools',
@@ -238,7 +235,8 @@ void main() {
       'loads saved imageFiles from disk when inline images are absent',
       (tester) async {
         ChatFileImageCache.clear();
-        const imagesDir = '/Users/me/Library/Application Support/baocode/images';
+        const imagesDir =
+            '/Users/me/Library/Application Support/baocode/images';
         const savedPath = '$imagesDir/2026-12-24/fox.png';
         final bytes = base64Decode(_png);
         final existence = FileExistence((_) async => true);

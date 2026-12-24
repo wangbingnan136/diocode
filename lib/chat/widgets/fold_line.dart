@@ -252,7 +252,13 @@ class WorkFoldLine extends StatelessWidget {
         ? null
         : StepsFoldLine._thought(shownTally, l10n);
     final header = StepHeader(
-      verb: text(worked, edits, tally: shownTally, l10n: l10n, stopped: stopped),
+      verb: text(
+        worked,
+        edits,
+        tally: shownTally,
+        l10n: l10n,
+        stopped: stopped,
+      ),
       expanded: expanded,
       onToggle: onToggle,
       trailingGap: 0,
@@ -345,8 +351,11 @@ class FoldSummary {
         if (item.images.isNotEmpty) {
           images.addAll(toolImages(item));
         } else if (item.status != ToolStatus.failed) {
-          for (final file
-              in imageFilesOf(item.kind, item.path, item.imageFiles)) {
+          for (final file in imageFilesOf(
+            item.kind,
+            item.path,
+            item.imageFiles,
+          )) {
             if (isToolImagePath(file)) imageFiles.add(file);
           }
         }

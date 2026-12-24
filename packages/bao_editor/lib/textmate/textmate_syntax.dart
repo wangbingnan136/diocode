@@ -205,7 +205,11 @@ class _Resources {
           sourceExtensionId: 'vscode.${grammar.extension}',
         ),
     ];
-    return _Resources(languages, grammars, manifest.maxTokenizationLineLengthOf);
+    return _Resources(
+      languages,
+      grammars,
+      manifest.maxTokenizationLineLengthOf,
+    );
   }
 
   final TextMateLanguageResources languages;

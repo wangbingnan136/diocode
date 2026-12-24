@@ -6,8 +6,10 @@ import 'package:path/path.dart' as p;
 
 void main() {
   group('parseGitConfigRemotes', () {
-    test('parses sections, quotes, comments, continuations and legacy syntax', () {
-      const config = '''
+    test(
+      'parses sections, quotes, comments, continuations and legacy syntax',
+      () {
+        const config = '''
 # top comment
 [core]
 \trepositoryformatversion = 0
@@ -29,15 +31,16 @@ baocode.git" # trailing comment
 [include]
 \tpath = extra.gitconfig
 ''';
-      final parsed = parseGitConfigRemotes(config);
-      expect(parsed.remotes, [
-        ('upstream', 'https://gitlab.com/team/app.git'),
-        ('origin', 'git@github.com:baocode-dev/baocode.git'),
-        ('mirror', 'https://gitee.com/baocode/mirror.git'),
-        ('quoted "name"', 'https://github.com/o/quoted.git'),
-      ]);
-      expect(parsed.includes, ['extra.gitconfig']);
-    });
+        final parsed = parseGitConfigRemotes(config);
+        expect(parsed.remotes, [
+          ('upstream', 'https://gitlab.com/team/app.git'),
+          ('origin', 'git@github.com:baocode-dev/baocode.git'),
+          ('mirror', 'https://gitee.com/baocode/mirror.git'),
+          ('quoted "name"', 'https://github.com/o/quoted.git'),
+        ]);
+        expect(parsed.includes, ['extra.gitconfig']);
+      },
+    );
   });
 
   group('gitRemoteUrls', () {
@@ -53,28 +56,31 @@ baocode.git" # trailing comment
       }
     });
 
-    test('reads remotes from .git/config with origin first, from root or subdir', () async {
-      final repo = Directory(p.join(temp.path, 'repo'));
-      final gitDir = Directory(p.join(repo.path, '.git'));
-      final nested = Directory(p.join(repo.path, 'lib', 'src'));
-      await gitDir.create(recursive: true);
-      await nested.create(recursive: true);
-      await File(p.join(gitDir.path, 'config')).writeAsString('''
+    test(
+      'reads remotes from .git/config with origin first, from root or subdir',
+      () async {
+        final repo = Directory(p.join(temp.path, 'repo'));
+        final gitDir = Directory(p.join(repo.path, '.git'));
+        final nested = Directory(p.join(repo.path, 'lib', 'src'));
+        await gitDir.create(recursive: true);
+        await nested.create(recursive: true);
+        await File(p.join(gitDir.path, 'config')).writeAsString('''
 [remote "upstream"]
   url = https://github.com/upstream/project.git
 [remote "origin"]
   url = git@github.com:me/project.git
 ''');
 
-      expect(await gitRemoteUrls(repo.path), [
-        'git@github.com:me/project.git',
-        'https://github.com/upstream/project.git',
-      ]);
-      expect(await gitRemoteUrls(nested.path), [
-        'git@github.com:me/project.git',
-        'https://github.com/upstream/project.git',
-      ]);
-    });
+        expect(await gitRemoteUrls(repo.path), [
+          'git@github.com:me/project.git',
+          'https://github.com/upstream/project.git',
+        ]);
+        expect(await gitRemoteUrls(nested.path), [
+          'git@github.com:me/project.git',
+          'https://github.com/upstream/project.git',
+        ]);
+      },
+    );
 
     test('resolves worktree .git file via commondir', () async {
       final mainGit = Directory(p.join(temp.path, 'main', '.git'));
@@ -87,9 +93,9 @@ baocode.git" # trailing comment
   url = https://github.com/baocode-dev/baocode.git
 ''');
       await File(p.join(wtGit.path, 'commondir')).writeAsString('../..\n');
-      await File(p.join(wtDir.path, '.git')).writeAsString(
-        'gitdir: ${p.relative(wtGit.path, from: wtDir.path)}\n',
-      );
+      await File(
+        p.join(wtDir.path, '.git'),
+      ).writeAsString('gitdir: ${p.relative(wtGit.path, from: wtDir.path)}\n');
 
       expect(await gitRemoteUrls(wtDir.path), [
         'https://github.com/baocode-dev/baocode.git',
@@ -97,7 +103,9 @@ baocode.git" # trailing comment
     });
 
     test('resolves submodule .git file directly', () async {
-      final modGit = Directory(p.join(temp.path, 'parent', '.git', 'modules', 'sub'));
+      final modGit = Directory(
+        p.join(temp.path, 'parent', '.git', 'modules', 'sub'),
+      );
       final subDir = Directory(p.join(temp.path, 'parent', 'sub'));
       await modGit.create(recursive: true);
       await subDir.create(recursive: true);
@@ -105,9 +113,8 @@ baocode.git" # trailing comment
 [remote "origin"]
   url = git@gitlab.com:g/sub.git
 ''');
-      await File(p.join(subDir.path, '.git')).writeAsString(
-        'gitdir: ../.git/modules/sub\n',
-      );
+      await File(p.join(subDir.path, '.git'))
+          .writeAsString('gitdir: ../.git/modules/sub\n');
 
       expect(await gitRemoteUrls(subDir.path), ['git@gitlab.com:g/sub.git']);
     });
@@ -135,7 +142,8 @@ baocode.git" # trailing comment
     test('supports bare repositories and returns empty for non-repos or missing paths', () async {
       final bare = Directory(p.join(temp.path, 'bare.git'));
       await bare.create(recursive: true);
-      await File(p.join(bare.path, 'HEAD')).writeAsString('ref: refs/heads/main\n');
+      await File(p.join(bare.path, 'HEAD'))
+          .writeAsString('ref: refs/heads/main\n');
       await File(p.join(bare.path, 'config')).writeAsString('''
 [remote "origin"]
   url = https://github.com/o/bare.git

@@ -234,14 +234,16 @@ Future<bool> _isBareGitDir(String dir) async {
   final head = await _readSmallTextFile(p.join(dir, 'HEAD'));
   if (head == null) return false;
   final line = head.trim();
-  return line.startsWith('ref:') || RegExp(r'^[0-9a-fA-F]{40,64}$').hasMatch(line);
+  return line.startsWith('ref:') ||
+      RegExp(r'^[0-9a-fA-F]{40,64}$').hasMatch(line);
 }
 
 Future<String?> _readSmallTextFile(String path) async {
   final file = File(path);
   try {
     final stat = await file.stat();
-    if (stat.type != FileSystemEntityType.file || stat.size > _maxGitConfigBytes) {
+    if (stat.type != FileSystemEntityType.file ||
+        stat.size > _maxGitConfigBytes) {
       return null;
     }
     final bytes = await file.readAsBytes();

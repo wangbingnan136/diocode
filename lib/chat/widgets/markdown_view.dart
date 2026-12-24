@@ -1440,8 +1440,7 @@ String _unescape(String text) => text
 class _SpacedLocalImageSyntax extends md.InlineSyntax {
   _SpacedLocalImageSyntax()
     : super(
-        r'!\[([^\]]*)\]\(<?((?:/(?!/)|[A-Za-z]:[/\\]|~[/\\]|file://)[^()<>"\n]* [^\n()<>"]*\.(?:png|jpe?g|gif|webp|bmp|svg))>?\)'
-        ,
+        r'!\[([^\]]*)\]\(<?((?:/(?!/)|[A-Za-z]:[/\\]|~[/\\]|file://)[^()<>"\n]* [^\n()<>"]*\.(?:png|jpe?g|gif|webp|bmp|svg))>?\)',
         startCharacter: 0x21, // !
         caseSensitive: false,
       );

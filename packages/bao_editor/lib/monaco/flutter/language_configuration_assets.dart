@@ -61,7 +61,9 @@ Future<LanguageConfiguration?> languageConfigurationForPath(
     firstLine: firstLine,
   );
   if (registration != null) {
-    return languageConfigurationOf(await assets.loadRegistered(registration.id));
+    return languageConfigurationOf(
+      await assets.loadRegistered(registration.id),
+    );
   }
   final textMate = await TextMateLanguageResources.tryLoad(
     assets.bundle ?? rootBundle,
@@ -189,9 +191,7 @@ class TextMateLanguageResources {
         if (!_commentsByLanguage.containsKey(id)) id,
     };
     if (missing.isEmpty) return;
-    await Future.wait([
-      for (final id in missing) configurationForLanguage(id),
-    ]);
+    await Future.wait([for (final id in missing) configurationForLanguage(id)]);
   }
 
   /// Synchronously returns the cached comments configuration of [languageId]
