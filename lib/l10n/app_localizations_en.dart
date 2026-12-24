@@ -7935,7 +7935,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updatesSettingsDescription =>
-      'BaoCode looks for new versions on baocode.dev.';
+      'DioCode looks for new versions in its GitHub releases.';
 
   @override
   String get updateCurrentVersion => 'Current Version';
@@ -7955,31 +7955,31 @@ class AppLocalizationsEn extends AppLocalizations {
   String get updateChecking => 'Checking for updates…';
 
   @override
-  String get updateUpToDate => 'BaoCode is up to date.';
+  String get updateUpToDate => 'DioCode is up to date.';
 
   @override
   String updateAvailable(String version) {
-    return 'BaoCode $version is available.';
+    return 'DioCode $version is available.';
   }
 
   @override
   String updateReady(String version) {
-    return 'BaoCode $version has been downloaded. Restart to update.';
+    return 'DioCode $version has been downloaded. Restart to update.';
   }
 
   @override
   String updateDownloading(String version) {
-    return 'Downloading BaoCode $version…';
+    return 'Downloading DioCode $version…';
   }
 
   @override
   String updateDownloadingProgress(String version, int percent) {
-    return 'Downloading BaoCode $version… $percent%';
+    return 'Downloading DioCode $version… $percent%';
   }
 
   @override
   String updateMandatory(String version) {
-    return 'This version of BaoCode is no longer supported. Update to $version to keep using it.';
+    return 'This version of DioCode is no longer supported. Update to $version to keep using it.';
   }
 
   @override
@@ -7997,7 +7997,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String updateFailed(String error) {
-    return 'Couldn\'t update BaoCode: $error';
+    return 'Couldn\'t update DioCode: $error';
   }
 
   @override
@@ -8011,11 +8011,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updateUnsupported =>
-      'This build of BaoCode doesn\'t update itself.';
+      'This build of DioCode doesn\'t update itself.';
 
   @override
   String updateManual(String reason) {
-    return 'BaoCode can\'t update itself here ($reason). Download the new version from baocode.dev.';
+    return 'DioCode can\'t update itself here ($reason). Download the new version from GitHub.';
   }
 
   @override
@@ -8023,7 +8023,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String updateUnfinished(String version, String current) {
-    return 'BaoCode $version wasn\'t installed: this is still $current. Try again from Settings > Updates, or download it from baocode.dev.';
+    return 'DioCode $version wasn\'t installed: this is still $current. Try again from Settings > Updates, or download it from GitHub.';
   }
 
   @override
@@ -8042,7 +8042,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updateModeDescription =>
-      'Whether BaoCode looks for new versions by itself (update.mode).';
+      'Whether DioCode looks for new versions by itself (update.mode).';
 
   @override
   String updateModeLabel(String name) {

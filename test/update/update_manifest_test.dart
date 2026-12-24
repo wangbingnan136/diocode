@@ -210,10 +210,18 @@ void main() {
         () => at('http://127.0.0.1:9090/x.exe').assetFor('windows-x64'),
         _invalid('https'),
       );
-      expect(
-        UpdateUrlPolicy.forManifest(Uri.parse(defaultManifestUrl)).extraOrigins,
-        isEmpty,
+    });
+
+    test("the app's own manifest links to its GitHub release", () {
+      final manifest = UpdateManifest.parse(
+        _manifest(
+          platforms: {
+            'windows-x64': _asset(url: '$releasesPage/download/v1.2.0/x.exe'),
+          },
+        ),
+        policy: UpdateUrlPolicy.forManifest(Uri.parse(defaultManifestUrl)),
       );
+      expect(manifest.assetFor('windows-x64'), isNotNull);
     });
 
     test('writes itself back as it reads', () {

@@ -1,16 +1,16 @@
 // Signs a release's installers and writes the manifest the app reads to
-// update itself (https://dl.baocode.dev/releases/latest.json; see
-// docs/auto-update.md). Run from anywhere in the repository:
+// update itself: latest.json, attached to the GitHub release beside them (see
+// docs/diocode-updates.md). Run from anywhere in the repository:
 //
 //   dart run tool/release_manifest.dart \
-//     --windows build/installers/BaoCode-1.2.0-setup.exe \
-//     [--windows-arm64 build/installers/BaoCode-1.2.0-setup-arm64.exe] \
-//     --macos-arm64 build/installers/BaoCode-1.2.0-mac-arm64.zip \
-//     --macos-x64 build/installers/BaoCode-1.2.0-mac-x64.zip \
-//     [--dmg-arm64 build/installers/BaoCode-1.2.0-arm64.dmg] \
-//     [--dmg-x64 build/installers/BaoCode-1.2.0-x64.dmg] \
-//     [--linux-x64 build/installers/BaoCode-1.2.0-linux-amd64.deb] \
-//     [--linux-arm64 build/installers/BaoCode-1.2.0-linux-arm64.deb] \
+//     --windows build/installers/DioCode-1.2.0-setup.exe \
+//     [--windows-arm64 build/installers/DioCode-1.2.0-setup-arm64.exe] \
+//     --macos-arm64 build/installers/DioCode-1.2.0-mac-arm64.zip \
+//     --macos-x64 build/installers/DioCode-1.2.0-mac-x64.zip \
+//     [--dmg-arm64 build/installers/DioCode-1.2.0-arm64.dmg] \
+//     [--dmg-x64 build/installers/DioCode-1.2.0-x64.dmg] \
+//     [--linux-x64 build/installers/DioCode-1.2.0-linux-amd64.deb] \
+//     [--linux-arm64 build/installers/DioCode-1.2.0-linux-arm64.deb] \
 //     [--notes-en <text or file>] [--notes-zh <text or file>] \
 //     [--minimum-version 1.0.0] [--version 1.2.0+12] \
 //     [--manifest build/installers/latest.json]
@@ -33,11 +33,6 @@
 // the same version keeps the other platforms' entries, so the Windows and the
 // macOS installers can be signed on their own machines one after the other.
 //
-// Each link ends in `?sha256=<the file's first 16 hex digits>`: a file
-// published again under the same name (a release redone) is another address
-// to the CDN, which keeps downloads for a year, so no one is served the old
-// one. The app names a download by the path alone.
-//
 // Besides what the app reads, `downloads` gives the download page
 // (site/site.js) what it offers: the disk images (--dmg-arm64, --dmg-x64),
 // which the app does not update from, the Windows installers (`windows`,
@@ -51,13 +46,12 @@ import 'package:baocode/update/update_signature.dart';
 import 'package:baocode/update/version.dart';
 import 'package:crypto/crypto.dart' as crypto;
 
-/// Where the downloads go: `<base>/<1.2.0>/<file>`.
-const _releasesBase = 'https://dl.baocode.dev/releases';
+/// [name]'s link in [version]'s release.
+Uri _link(AppVersion version, String name) =>
+    Uri.parse('$releasesPage/download/v${version.marketing}/$name');
 
-/// [name]'s link, for the file whose SHA-256 is [sha256].
-Uri _link(AppVersion version, String name, String sha256) => Uri.parse(
-  '$_releasesBase/${version.marketing}/$name?sha256=${sha256.substring(0, 16)}',
-);
+/// The links the app takes from the manifest it reads.
+final _policy = UpdateUrlPolicy.forManifest(Uri.parse(defaultManifestUrl));
 
 /// The Macs built for, each its own download (tool/build_macos.dart), and
 /// the app takes its processor's (lib/update/installer_io.dart).
@@ -154,7 +148,7 @@ Future<void> main(List<String> arguments) async {
   AppVersion? minimum;
   if (manifestFile.existsSync()) {
     final text = manifestFile.readAsStringSync();
-    final old = UpdateManifest.parse(text);
+    final old = UpdateManifest.parse(text, policy: _policy);
     if (old.version == version) {
       previous = {
         for (final platform in old.platforms) platform: old.assetFor(platform)!,
@@ -193,7 +187,7 @@ Future<void> main(List<String> arguments) async {
     }
     final name = file.uri.pathSegments.last;
     assets[platform] = UpdateAsset(
-      url: _link(version, name, sha256),
+      url: _link(version, name),
       size: size,
       sha256: sha256,
       signature: signature,
@@ -244,7 +238,7 @@ Future<void> main(List<String> arguments) async {
     if (!dmg.existsSync()) _fail('No such file: ${dmg.path}');
     final sha256 = '${await crypto.sha256.bind(dmg.openRead()).first}';
     offer(os, edition, {
-      'url': '${_link(version, dmg.uri.pathSegments.last, sha256)}',
+      'url': '${_link(version, dmg.uri.pathSegments.last)}',
       'size': dmg.lengthSync(),
       'sha256': sha256,
     });
@@ -263,7 +257,10 @@ Future<void> main(List<String> arguments) async {
   };
   final text = '${const JsonEncoder.withIndent('  ').convert(json)}\n';
   // What the app will read: it has to read it back the same.
-  UpdateManifest.parse(text);
+  final read = UpdateManifest.parse(text, policy: _policy);
+  for (final platform in assets.keys) {
+    read.assetFor(platform);
+  }
   manifestFile.parent.createSync(recursive: true);
   manifestFile.writeAsStringSync(text);
 

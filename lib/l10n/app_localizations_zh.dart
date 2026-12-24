@@ -7488,7 +7488,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updatesSettingsTitle => '更新';
 
   @override
-  String get updatesSettingsDescription => 'BaoCode 会在 baocode.dev 上检查新版本。';
+  String get updatesSettingsDescription => 'DioCode 会在自己的 GitHub 发布页检查新版本。';
 
   @override
   String get updateCurrentVersion => '当前版本';
@@ -7508,31 +7508,31 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updateChecking => '正在检查更新…';
 
   @override
-  String get updateUpToDate => 'BaoCode 已是最新版本。';
+  String get updateUpToDate => 'DioCode 已是最新版本。';
 
   @override
   String updateAvailable(String version) {
-    return 'BaoCode $version 已发布。';
+    return 'DioCode $version 已发布。';
   }
 
   @override
   String updateReady(String version) {
-    return 'BaoCode $version 已下载，重启即可完成更新。';
+    return 'DioCode $version 已下载，重启即可完成更新。';
   }
 
   @override
   String updateDownloading(String version) {
-    return '正在下载 BaoCode $version…';
+    return '正在下载 DioCode $version…';
   }
 
   @override
   String updateDownloadingProgress(String version, int percent) {
-    return '正在下载 BaoCode $version… $percent%';
+    return '正在下载 DioCode $version… $percent%';
   }
 
   @override
   String updateMandatory(String version) {
-    return '当前版本的 BaoCode 已停止支持，请更新到 $version。';
+    return '当前版本的 DioCode 已停止支持，请更新到 $version。';
   }
 
   @override
@@ -7549,7 +7549,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String updateFailed(String error) {
-    return 'BaoCode 更新失败：$error';
+    return 'DioCode 更新失败：$error';
   }
 
   @override
@@ -7561,11 +7561,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updateDisabled => '更新已关闭（update.mode 为 \"none\"）。';
 
   @override
-  String get updateUnsupported => '此版本的 BaoCode 不支持自动更新。';
+  String get updateUnsupported => '此版本的 DioCode 不支持自动更新。';
 
   @override
   String updateManual(String reason) {
-    return 'BaoCode 无法在当前位置自动更新（$reason），请从 baocode.dev 下载新版本。';
+    return 'DioCode 无法在当前位置自动更新（$reason），请从 GitHub 下载新版本。';
   }
 
   @override
@@ -7573,7 +7573,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String updateUnfinished(String version, String current) {
-    return 'BaoCode $version 没有装上，当前仍是 $current。可以在“设置 → 更新”里重试，或者从 baocode.dev 下载安装。';
+    return 'DioCode $version 没有装上，当前仍是 $current。可以在“设置 → 更新”里重试，或者从 GitHub 下载安装。';
   }
 
   @override
@@ -7591,7 +7591,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updateMode => '更新方式';
 
   @override
-  String get updateModeDescription => 'BaoCode 是否自动检查新版本（设置项 update.mode）。';
+  String get updateModeDescription => 'DioCode 是否自动检查新版本（设置项 update.mode）。';
 
   @override
   String updateModeLabel(String name) {

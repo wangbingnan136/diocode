@@ -4,13 +4,17 @@ import 'dart:convert';
 
 import 'version.dart';
 
-/// Where the app looks for its next version: the release manifest
-/// dl.baocode.dev serves (docs/auto-update.md has its format).
-const defaultManifestUrl = 'https://dl.baocode.dev/releases/latest.json';
+/// DioCode's releases.
+const releasesPage = 'https://github.com/wangbingnan136/diocode/releases';
+
+/// Where the app looks for its next version: the manifest attached to the
+/// newest release (docs/diocode-updates.md; its format in
+/// docs/auto-update.md).
+const defaultManifestUrl = '$releasesPage/latest/download/latest.json';
 
 /// The environment variable that points the app at another manifest, to
 /// try a release before it is published (a local server's, say).
-const manifestUrlVariable = 'BAOCODE_UPDATE_URL';
+const manifestUrlVariable = 'DIOCODE_UPDATE_URL';
 
 /// A manifest that cannot be used: not JSON, a field missing or wrong, a
 /// download not on baocode.dev.
@@ -24,17 +28,15 @@ class UpdateManifestException implements Exception {
 }
 
 /// Which download links a manifest may give: https on baocode.dev (or a
-/// subdomain of it), and [extraOrigins] besides — the origin of a manifest
-/// [manifestUrlVariable] points at, so a release can be tried from where it
-/// is served before it is published.
+/// subdomain of it), and [extraOrigins] besides — the manifest's own, which
+/// is GitHub, or where [manifestUrlVariable] points to try a release before
+/// it is published.
 class UpdateUrlPolicy {
   const UpdateUrlPolicy({this.extraOrigins = const {}});
 
-  /// For the manifest at [manifest]: its origin allowed too when it is not
-  /// the default one.
+  /// For the manifest at [manifest]: its origin allowed too.
   factory UpdateUrlPolicy.forManifest(Uri manifest) =>
-      manifest.toString() == defaultManifestUrl ||
-          !(manifest.scheme == 'http' || manifest.scheme == 'https')
+      !(manifest.scheme == 'http' || manifest.scheme == 'https')
       ? const UpdateUrlPolicy()
       : UpdateUrlPolicy(extraOrigins: {manifest.origin});
 

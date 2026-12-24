@@ -5584,7 +5584,7 @@
   "modelsAuxiliaryBuiltin": "Claude Code Haiku (this machine's setup)",
   "settingsSectionUpdates": "Updates",
   "updatesSettingsTitle": "Updates",
-  "updatesSettingsDescription": "BaoCode looks for new versions on baocode.dev.",
+  "updatesSettingsDescription": "DioCode looks for new versions in its GitHub releases.",
   "updateCurrentVersion": "Current Version",
   "updateLastChecked": "Last checked {time}",
   "@updateLastChecked": {
@@ -5600,8 +5600,8 @@
     "description": "The settings page's button."
   },
   "updateChecking": "Checking for updates…",
-  "updateUpToDate": "BaoCode is up to date.",
-  "updateAvailable": "BaoCode {version} is available.",
+  "updateUpToDate": "DioCode is up to date.",
+  "updateAvailable": "DioCode {version} is available.",
   "@updateAvailable": {
     "placeholders": {
       "version": {
@@ -5609,7 +5609,7 @@
       }
     }
   },
-  "updateReady": "BaoCode {version} has been downloaded. Restart to update.",
+  "updateReady": "DioCode {version} has been downloaded. Restart to update.",
   "@updateReady": {
     "placeholders": {
       "version": {
@@ -5617,7 +5617,7 @@
       }
     }
   },
-  "updateDownloading": "Downloading BaoCode {version}…",
+  "updateDownloading": "Downloading DioCode {version}…",
   "@updateDownloading": {
     "placeholders": {
       "version": {
@@ -5625,7 +5625,7 @@
       }
     }
   },
-  "updateDownloadingProgress": "Downloading BaoCode {version}… {percent}%",
+  "updateDownloadingProgress": "Downloading DioCode {version}… {percent}%",
   "@updateDownloadingProgress": {
     "placeholders": {
       "version": {
@@ -5636,7 +5636,7 @@
       }
     }
   },
-  "updateMandatory": "This version of BaoCode is no longer supported. Update to {version} to keep using it.",
+  "updateMandatory": "This version of DioCode is no longer supported. Update to {version} to keep using it.",
   "@updateMandatory": {
     "placeholders": {
       "version": {
@@ -5648,7 +5648,7 @@
   "updateLater": "Later",
   "updateSkip": "Skip This Version",
   "updateSkippedNote": "You skipped this version: it is not offered again, but can still be installed here.",
-  "updateFailed": "Couldn't update BaoCode: {error}",
+  "updateFailed": "Couldn't update DioCode: {error}",
   "@updateFailed": {
     "placeholders": {
       "error": {
@@ -5665,8 +5665,8 @@
     }
   },
   "updateDisabled": "Updates are turned off (update.mode is \"none\").",
-  "updateUnsupported": "This build of BaoCode doesn't update itself.",
-  "updateManual": "BaoCode can't update itself here ({reason}). Download the new version from baocode.dev.",
+  "updateUnsupported": "This build of DioCode doesn't update itself.",
+  "updateManual": "DioCode can't update itself here ({reason}). Download the new version from GitHub.",
   "@updateManual": {
     "placeholders": {
       "reason": {
@@ -5675,7 +5675,7 @@
     }
   },
   "updateOpenDownloadPage": "Open Download Page",
-  "updateUnfinished": "BaoCode {version} wasn't installed: this is still {current}. Try again from Settings > Updates, or download it from baocode.dev.",
+  "updateUnfinished": "DioCode {version} wasn't installed: this is still {current}. Try again from Settings > Updates, or download it from GitHub.",
   "@updateUnfinished": {
     "placeholders": {
       "version": {
@@ -5697,7 +5697,7 @@
     }
   },
   "updateMode": "Update Mode",
-  "updateModeDescription": "Whether BaoCode looks for new versions by itself (update.mode).",
+  "updateModeDescription": "Whether DioCode looks for new versions by itself (update.mode).",
   "updateModeLabel": "Update Mode: {name}",
   "@updateModeLabel": {
     "description": "The update mode dropdown, as read out.",
