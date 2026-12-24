@@ -1,6 +1,233 @@
 // @bun
 // sdk/src/types.ts
 var PROTOCOL_VERSION = 2;
+// sdk/src/balancer.ts
+var BUILTIN_ACCOUNT_BALANCE_STRATEGIES = Object.freeze({
+  manual: {
+    id: "manual",
+    label: {
+      en: "Manual",
+      zh: "\u624B\u52A8\u6307\u5B9A"
+    },
+    description: {
+      en: "Always use the selected active account without automatic switching.",
+      zh: "\u59CB\u7EC8\u4F7F\u7528\u5F53\u524D\u624B\u52A8\u9009\u4E2D\u7684\u8D26\u53F7\uFF0C\u4E0D\u81EA\u52A8\u5207\u6362\u3002"
+    }
+  },
+  "fill-first": {
+    id: "fill-first",
+    label: {
+      en: "Fill first",
+      zh: "\u4F18\u5148\u7528\u5B8C\u7B2C\u4E00\u4E2A"
+    },
+    description: {
+      en: "Use the first available account in order until it hits its limit, then move to the next.",
+      zh: "\u6309\u987A\u5E8F\u4F18\u5148\u4F7F\u7528\u7B2C\u4E00\u4E2A\u53EF\u7528\u8D26\u53F7\uFF0C\u8FBE\u5230\u9650\u989D\u540E\u518D\u5207\u6362\u5230\u4E0B\u4E00\u4E2A\u3002"
+    }
+  },
+  "round-robin": {
+    id: "round-robin",
+    label: {
+      en: "Round robin",
+      zh: "\u8F6E\u8BE2\u5206\u914D"
+    },
+    description: {
+      en: "Assign each new conversation to the next enabled account and keep it sticky.",
+      zh: "\u4E3A\u6BCF\u4E2A\u65B0\u5BF9\u8BDD\u8F6E\u6D41\u5206\u914D\u4E0B\u4E00\u4E2A\u53EF\u7528\u8D26\u53F7\uFF0C\u5E76\u5728\u540C\u4E00\u5BF9\u8BDD\u5185\u4FDD\u6301\u7C98\u6027\u3002"
+    }
+  },
+  "most-remaining": {
+    id: "most-remaining",
+    label: {
+      en: "Most remaining",
+      zh: "\u5269\u4F59\u989D\u5EA6\u6700\u591A"
+    },
+    description: {
+      en: "Pick the enabled account with the highest remaining quota for each new conversation.",
+      zh: "\u4E3A\u6BCF\u4E2A\u65B0\u5BF9\u8BDD\u4F18\u5148\u9009\u62E9\u5F53\u524D\u5269\u4F59\u989D\u5EA6\u6700\u9AD8\u7684\u53EF\u7528\u8D26\u53F7\u3002"
+    }
+  }
+});
+function isBuiltinBalanceStrategy(id) {
+  return Object.prototype.hasOwnProperty.call(BUILTIN_ACCOUNT_BALANCE_STRATEGIES, id);
+}
+function buildBalanceOptions(manifest) {
+  const seen = new Set;
+  const out = [];
+  const builtinIds = manifest?.strategies && manifest.strategies.length > 0 ? manifest.strategies : ["manual"];
+  for (const id of builtinIds) {
+    if (!isBuiltinBalanceStrategy(id) || seen.has(id))
+      continue;
+    seen.add(id);
+    out.push(BUILTIN_ACCOUNT_BALANCE_STRATEGIES[id]);
+  }
+  for (const custom of manifest?.customStrategies ?? []) {
+    const id = custom.id.trim();
+    if (!id || seen.has(id))
+      continue;
+    seen.add(id);
+    out.push({
+      ...custom,
+      id,
+      custom: true
+    });
+  }
+  return out;
+}
+function isAccountAvailable(account, nowMs = Date.now()) {
+  if (!account.enabled)
+    return false;
+  if (account.status === "signedOut")
+    return false;
+  if (typeof account.limitedUntil === "number" && Number.isFinite(account.limitedUntil) && account.limitedUntil > nowMs) {
+    return false;
+  }
+  return true;
+}
+function defaultAccountUsedFraction(account, nowMs = Date.now()) {
+  const groups = account.quotaGroups;
+  if (!groups || groups.length === 0)
+    return null;
+  let maxUsed = null;
+  for (const group of groups) {
+    for (const bucket of group.buckets) {
+      if (!Number.isFinite(bucket.remainingFraction))
+        continue;
+      let used = Math.max(0, Math.min(1, 1 - bucket.remainingFraction));
+      if (bucket.resetTime) {
+        const resetMs = Date.parse(bucket.resetTime);
+        if (Number.isFinite(resetMs) && resetMs <= nowMs) {
+          used = 0;
+        }
+      }
+      if (maxUsed === null || used > maxUsed) {
+        maxUsed = used;
+      }
+    }
+  }
+  return maxUsed;
+}
+
+class AccountBalancer {
+  static maxRememberedSessions = 2000;
+  sticky = new Map;
+  customResolvers = new Map;
+  turn = 0;
+  constructor(customResolvers) {
+    if (customResolvers) {
+      for (const [id, fn] of Object.entries(customResolvers)) {
+        this.registerStrategy(id, fn);
+      }
+    }
+  }
+  registerStrategy(id, resolver) {
+    const trimmed = id.trim();
+    if (!trimmed)
+      return;
+    this.customResolvers.set(trimmed, resolver);
+  }
+  pick(opts) {
+    return this.choose(opts, true);
+  }
+  peek(opts) {
+    return this.choose(opts, false);
+  }
+  forgetAccount(accountId) {
+    for (const [sessionId, bound] of this.sticky) {
+      if (bound === accountId) {
+        this.sticky.delete(sessionId);
+      }
+    }
+  }
+  forgetSession(sessionId) {
+    this.sticky.delete(sessionId);
+  }
+  reset() {
+    this.sticky.clear();
+    this.turn = 0;
+  }
+  choose(opts, take) {
+    const nowMs = opts.nowMs ?? Date.now();
+    const excluded = opts.exclude instanceof Set ? opts.exclude : new Set(opts.exclude ?? []);
+    const checkAvailable = opts.isAvailable ?? ((account, _model, now) => isAccountAvailable(account, now));
+    const evalUsed = opts.usedFraction ?? ((account, _model, now) => defaultAccountUsedFraction(account, now));
+    const available = opts.accounts.filter((account) => !excluded.has(account.id) && checkAvailable(account, opts.model, nowMs));
+    const strategy = (opts.strategy || "manual").trim() || "manual";
+    const custom = this.customResolvers.get(strategy);
+    if (custom) {
+      const raw = custom({
+        accounts: opts.accounts,
+        available,
+        activeAccountId: opts.activeAccountId,
+        sessionId: opts.sessionId,
+        model: opts.model,
+        nowMs,
+        usedFraction: (account) => evalUsed(account, opts.model, nowMs)
+      });
+      if (raw === null) {
+        return { accountId: null, strategy };
+      }
+      const res = typeof raw === "string" ? { accountId: raw, strategy } : { ...raw, strategy: raw.strategy ?? strategy };
+      if (take && opts.sessionId && res.accountId) {
+        this.remember(opts.sessionId, res.accountId);
+      }
+      return res;
+    }
+    if (available.length === 0) {
+      return { accountId: null, strategy, reason: "no_available_account" };
+    }
+    if (strategy === "manual") {
+      const active = opts.activeAccountId ? available.find((a) => a.id === opts.activeAccountId) : undefined;
+      if (active) {
+        return { accountId: active.id, strategy };
+      }
+      const explicit = opts.activeAccountId ? opts.accounts.find((a) => a.id === opts.activeAccountId && !excluded.has(a.id) && a.enabled && a.status !== "signedOut") : undefined;
+      if (explicit) {
+        return { accountId: explicit.id, strategy };
+      }
+      return { accountId: available[0].id, strategy };
+    }
+    if (strategy === "fill-first") {
+      return { accountId: available[0].id, strategy };
+    }
+    if (opts.sessionId) {
+      const kept = this.sticky.get(opts.sessionId);
+      if (kept) {
+        const hit = available.find((a) => a.id === kept);
+        if (hit) {
+          return { accountId: hit.id, strategy, reason: "sticky" };
+        }
+      }
+    }
+    let picked;
+    if (strategy === "most-remaining") {
+      picked = available.reduce((best, next) => {
+        const bestUsed = evalUsed(best, opts.model, nowMs) ?? 0;
+        const nextUsed = evalUsed(next, opts.model, nowMs) ?? 0;
+        return nextUsed < bestUsed ? next : best;
+      });
+    } else {
+      const idx = this.turn % available.length;
+      if (take)
+        this.turn++;
+      picked = available[idx];
+    }
+    if (take && opts.sessionId) {
+      this.remember(opts.sessionId, picked.id);
+    }
+    return { accountId: picked.id, strategy };
+  }
+  remember(sessionId, accountId) {
+    this.sticky.delete(sessionId);
+    this.sticky.set(sessionId, accountId);
+    if (this.sticky.size > AccountBalancer.maxRememberedSessions) {
+      const oldest = this.sticky.keys().next().value;
+      if (oldest !== undefined) {
+        this.sticky.delete(oldest);
+      }
+    }
+  }
+}
 // sdk/src/brief.ts
 var DIR_BOUNDARY = /[\s`'",;:)\]}]/;
 function mentionsDirectory(text, dir) {
@@ -615,10 +842,22 @@ function buildMcpEnvBindings(servers, prefix = "BAOCODE_MCP_TOKEN_") {
   return { bindings, env };
 }
 // sdk/src/utils.ts
-import { accessSync, constants as fsConstants, statSync } from "fs";
+import { accessSync, constants as fsConstants, readFileSync, statSync } from "fs";
 import { homedir } from "os";
-import { extname, join, resolve } from "path";
+import { basename, dirname, extname, join, resolve } from "path";
 var DEFAULT_WINDOWS_EXTS = [".exe", ".cmd", ".bat", ".com"];
+var WINDOWS_SCRIPT_EXTS = new Set([".js", ".mjs", ".cjs"]);
+function readEnvCaseInsensitive(env, name) {
+  if (env[name] !== undefined)
+    return env[name];
+  const upper = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === upper && value !== undefined) {
+      return value;
+    }
+  }
+  return;
+}
 function hasPathSeparator(value) {
   return value.includes("/") || value.includes("\\");
 }
@@ -644,7 +883,7 @@ function isExecutableFile(filePath, isWindows) {
   }
 }
 function windowsExtensions(env) {
-  const raw = env.PATHEXT ?? env.Pathext;
+  const raw = readEnvCaseInsensitive(env, "PATHEXT");
   if (!raw)
     return DEFAULT_WINDOWS_EXTS;
   const seen = new Set;
@@ -653,29 +892,36 @@ function windowsExtensions(env) {
     const trimmed = part.trim();
     if (!trimmed)
       continue;
-    const lower = trimmed.startsWith(".") ? trimmed.toLowerCase() : `.${trimmed.toLowerCase()}`;
+    const withDot = trimmed.startsWith(".") ? trimmed : `.${trimmed}`;
+    const lower = withDot.toLowerCase();
     if (!seen.has(lower)) {
       seen.add(lower);
       exts.push(lower);
     }
-    if (trimmed !== lower && !seen.has(trimmed)) {
-      seen.add(trimmed);
-      exts.push(trimmed);
+    if (withDot !== lower && !seen.has(withDot)) {
+      seen.add(withDot);
+      exts.push(withDot);
     }
   }
   return exts.length > 0 ? exts : DEFAULT_WINDOWS_EXTS;
 }
 function probeCandidatePath(candidate, isWindows, winExts) {
-  if (isExecutableFile(candidate, isWindows)) {
-    return resolve(candidate);
+  if (!isWindows) {
+    return isExecutableFile(candidate, false) ? resolve(candidate) : null;
   }
-  if (isWindows && !extname(candidate)) {
-    for (const ext of winExts) {
-      const withExt = `${candidate}${ext}`;
-      if (isExecutableFile(withExt, true)) {
-        return resolve(withExt);
-      }
+  const ext = extname(candidate).toLowerCase();
+  const winExtSet = new Set(winExts.map((item) => item.toLowerCase()));
+  if (ext && winExtSet.has(ext)) {
+    return isExecutableFile(candidate, true) ? resolve(candidate) : null;
+  }
+  for (const winExt of winExts) {
+    const withExt = `${candidate}${winExt}`;
+    if (isExecutableFile(withExt, true)) {
+      return resolve(withExt);
     }
+  }
+  if (ext && WINDOWS_SCRIPT_EXTS.has(ext) && isExecutableFile(candidate, true)) {
+    return resolve(candidate);
   }
   return null;
 }
@@ -686,10 +932,10 @@ function fallbackDirs(home, isWindows, env) {
       join(home, ".local", "bin"),
       join(home, ".cargo", "bin")
     ];
-    const appData = env.APPDATA;
+    const appData = readEnvCaseInsensitive(env, "APPDATA");
     if (appData)
       dirs.push(join(appData, "npm"));
-    const localAppData = env.LOCALAPPDATA;
+    const localAppData = readEnvCaseInsensitive(env, "LOCALAPPDATA");
     if (localAppData) {
       dirs.push(join(localAppData, "Microsoft", "WinGet", "Links"));
       dirs.push(join(localAppData, "Programs"));
@@ -732,7 +978,7 @@ function findExecutable(binary, opts) {
   }
   if (candidates.length === 0)
     return null;
-  const rawPath = env.PATH ?? env.Path ?? "";
+  const rawPath = isWindows ? readEnvCaseInsensitive(env, "PATH") ?? "" : env.PATH ?? env.Path ?? "";
   const pathDirs = rawPath.split(pathSep).map((dir) => dir.trim().replace(/^"(.*)"$/, "$1")).filter((dir) => dir.length > 0);
   const searchDirs = [];
   const seenDirs = new Set;
@@ -765,6 +1011,166 @@ function findExecutable(binary, opts) {
     }
   }
   return null;
+}
+var WINDOWS_CMD_EXT = /\.(?:cmd|bat)$/i;
+var WINDOWS_SHIM_MAX_BYTES = 16 * 1024;
+var WINDOWS_SHIM_RUNTIME_EXES = new Set([
+  "node.exe",
+  "bun.exe",
+  "deno.exe",
+  "cmd.exe",
+  "pwsh.exe",
+  "powershell.exe"
+]);
+function expandShimPath(shimDir, rawPath, vars, env) {
+  const cleaned = rawPath.replace(/^"+|"+$/g, "").trim();
+  if (!cleaned)
+    return null;
+  if (/^(?:%~dp0|%dp0%|%!dp0!|!dp0!)/i.test(cleaned)) {
+    const normalized = cleaned.replace(/^(?:%~dp0|%dp0%|%!dp0!|!dp0!)[\\/]?/i, "").replaceAll("\\", "/");
+    return resolve(shimDir, normalized);
+  }
+  const expanded = cleaned.replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, (full, name) => {
+    const local = vars.get(name.toLowerCase());
+    if (local !== undefined)
+      return local;
+    const fromEnv = env ? readEnvCaseInsensitive(env, name) : undefined;
+    return fromEnv ?? full;
+  });
+  if (expanded.includes("%"))
+    return null;
+  const normalized = process.platform === "win32" ? expanded : expanded.replaceAll("\\", "/");
+  return resolve(shimDir, normalized);
+}
+function collectShimVars(lines, shimDir, env) {
+  const vars = new Map([["dp0", shimDir]]);
+  const setPattern = /^@?set\s+(?:"([A-Za-z_][A-Za-z0-9_]*)=([^"\r\n]+)"|([A-Za-z_][A-Za-z0-9_]*)=(.+))$/i;
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    const match = setPattern.exec(trimmed);
+    if (!match)
+      continue;
+    const name = (match[1] ?? match[3] ?? "").toLowerCase();
+    const rawValue = (match[2] ?? match[4] ?? "").trim();
+    if (!name || !rawValue || name === "pathext" || name === "path")
+      continue;
+    const resolved = expandShimPath(shimDir, rawValue, vars, env);
+    if (resolved) {
+      vars.set(name, resolved);
+    }
+  }
+  return vars;
+}
+function extractShimTargets(content, shimDir, env) {
+  const exes = [];
+  const scripts = [];
+  const seen = new Set;
+  const lines = content.split(/\r?\n/);
+  const vars = collectShimVars(lines, shimDir, env);
+  const ordered = [
+    ...lines.filter((line) => line.includes("%*")),
+    ...lines.filter((line) => !line.includes("%*"))
+  ];
+  const tokenPattern = /"([^"\r\n]+)"|([^\s"\r\n]+)/g;
+  for (const rawLine of ordered) {
+    const trimmed = rawLine.trim();
+    const forwardsArgs = trimmed.includes("%*");
+    if (!trimmed || trimmed.startsWith("::") || /^rem\b/i.test(trimmed) || /^@?echo\b/i.test(trimmed) || !forwardsArgs && /^@?if\s+(?:not\s+)?exist\b/i.test(trimmed) || /^@?set\s+/i.test(trimmed)) {
+      continue;
+    }
+    for (const match of trimmed.matchAll(tokenPattern)) {
+      const token = (match[1] ?? match[2] ?? "").trim();
+      if (!token)
+        continue;
+      const candidate = expandShimPath(shimDir, token, vars, env);
+      if (!candidate)
+        continue;
+      const lower = candidate.toLowerCase();
+      if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) {
+        if (!seen.has(candidate)) {
+          seen.add(candidate);
+          scripts.push(candidate);
+        }
+      } else if (lower.endsWith(".exe")) {
+        const name = basename(candidate).toLowerCase();
+        if (!WINDOWS_SHIM_RUNTIME_EXES.has(name) && !seen.has(candidate)) {
+          seen.add(candidate);
+          exes.push(candidate);
+        }
+      }
+    }
+  }
+  return { exes, scripts };
+}
+function resolveWindowsNodeRuntime(shimDir, opts) {
+  const platform = opts?.platform ?? process.platform;
+  const localNode = join(shimDir, "node.exe");
+  return (isExecutableFile(localNode, true) ? localNode : null) ?? findExecutable("node", { env: opts?.env, platform }) ?? opts?.runtimeFallback ?? process.execPath;
+}
+function resolveSpawnCommand(executable, args, opts) {
+  const platform = opts?.platform ?? process.platform;
+  if (platform !== "win32") {
+    return { command: executable, args: [...args] };
+  }
+  let target = executable;
+  const initialExt = extname(target).toLowerCase();
+  if (!WINDOWS_CMD_EXT.test(target) && !WINDOWS_SCRIPT_EXTS.has(initialExt) && initialExt !== ".exe" && initialExt !== ".com") {
+    const resolved = findExecutable(target, {
+      configuredPath: target,
+      env: opts?.env,
+      platform
+    });
+    if (resolved)
+      target = resolved;
+  }
+  const targetExt = extname(target).toLowerCase();
+  if (WINDOWS_SCRIPT_EXTS.has(targetExt) && isExecutableFile(target, true)) {
+    const runtime = resolveWindowsNodeRuntime(dirname(target), opts);
+    if (runtime) {
+      return {
+        command: runtime,
+        args: [target, ...args],
+        scriptPath: target
+      };
+    }
+  }
+  if (!WINDOWS_CMD_EXT.test(target)) {
+    return { command: target, args: [...args] };
+  }
+  const shimDir = dirname(target);
+  const siblingExe = target.replace(WINDOWS_CMD_EXT, ".exe");
+  if (isExecutableFile(siblingExe, true)) {
+    return { command: siblingExe, args: [...args] };
+  }
+  let content;
+  try {
+    const stats = statSync(target);
+    if (!stats.isFile() || stats.size > WINDOWS_SHIM_MAX_BYTES) {
+      return { command: target, args: [...args] };
+    }
+    content = readFileSync(target, "utf8");
+  } catch {
+    return { command: target, args: [...args] };
+  }
+  const { exes, scripts } = extractShimTargets(content, shimDir, opts?.env);
+  for (const exePath of exes) {
+    if (isExecutableFile(exePath, true)) {
+      return { command: exePath, args: [...args] };
+    }
+  }
+  for (const scriptPath of scripts) {
+    if (!isExecutableFile(scriptPath, true))
+      continue;
+    const runtime = resolveWindowsNodeRuntime(shimDir, opts);
+    if (runtime) {
+      return {
+        command: runtime,
+        args: [scriptPath, ...args],
+        scriptPath
+      };
+    }
+  }
+  return { command: target, args: [...args] };
 }
 var HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 var DIFF_FILE_HEADER = /^(?:diff --git |index |--- |\+\+\+ |new file mode |deleted file mode |old mode |new mode |similarity index |rename from |rename to |Binary files )/;
@@ -921,18 +1327,25 @@ function defineKernel(def) {
   return def;
 }
 export {
+  AccountBalancer,
+  BUILTIN_ACCOUNT_BALANCE_STRATEGIES,
   PROTOCOL_VERSION,
+  buildBalanceOptions,
   buildMcpEnvBindings,
   createSessionEmitter,
+  defaultAccountUsedFraction,
   defineKernel,
   extractBearerToken,
   findExecutable,
   formatForeignBriefBody,
   formatForeignBriefReminder,
+  isAccountAvailable,
+  isBuiltinBalanceStrategy,
   parseCliArgs,
   parseUnifiedDiff,
   resolveLocalized,
   resolveSessionMcpServers,
+  resolveSpawnCommand,
   splitPath,
   startLocalMcpEndpoint
 };

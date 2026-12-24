@@ -7235,7 +7235,7 @@ abstract class AppLocalizations {
   /// Display name of the built-in Obsidian Indigo dark theme.
   ///
   /// In en, this message translates to:
-  /// **'Obsidian Indigo (Alpha)'**
+  /// **'Obsidian Indigo (Beta)'**
   String get themeObsidianIndigo;
 
   /// A time within half a minute of now.
@@ -7303,6 +7303,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Refresh'**
   String get commonRefresh;
+
+  /// No description provided for @scmRefreshCurrentRepository.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh Current Repository Status'**
+  String get scmRefreshCurrentRepository;
+
+  /// No description provided for @scmRescanProjectRepositories.
+  ///
+  /// In en, this message translates to:
+  /// **'Rescan Project Repositories'**
+  String get scmRescanProjectRepositories;
+
+  /// No description provided for @scmRescanningProjectRepositories.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanning project repositories…'**
+  String get scmRescanningProjectRepositories;
+
+  /// No description provided for @scmRescanProjectRepositoriesTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Find Git repositories in the open project folders and update the repository list.'**
+  String get scmRescanProjectRepositoriesTooltip;
+
+  /// No description provided for @scmRescanRepositoriesFound.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Found 1 new repository.} other{Found {count} new repositories.}}'**
+  String scmRescanRepositoriesFound(int count);
+
+  /// No description provided for @scmRescanRepositoriesUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Repository list is up to date.'**
+  String get scmRescanRepositoriesUpToDate;
+
+  /// No description provided for @scmRescanRepositoriesUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Repository list updated.'**
+  String get scmRescanRepositoriesUpdated;
+
+  /// No description provided for @scmRescanRepositoriesNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No Git repositories found.'**
+  String get scmRescanRepositoriesNone;
+
+  /// No description provided for @scmRescanRepositoriesFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not rescan project repositories: {error}'**
+  String scmRescanRepositoriesFailed(String error);
 
   /// No description provided for @commonMoreActions.
   ///
@@ -25878,6 +25932,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Quota'**
   String get pluginsCapQuota;
+
+  /// No description provided for @pluginsCapAccounts.
+  ///
+  /// In en, this message translates to:
+  /// **'Multi-account'**
+  String get pluginsCapAccounts;
+
+  /// No description provided for @pluginsAccountUse.
+  ///
+  /// In en, this message translates to:
+  /// **'Use'**
+  String get pluginsAccountUse;
+
+  /// No description provided for @pluginsAccountActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Active'**
+  String get pluginsAccountActive;
+
+  /// No description provided for @pluginsAccountRenameTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename account'**
+  String get pluginsAccountRenameTitle;
+
+  /// No description provided for @pluginsAccountRenamePlaceholder.
+  ///
+  /// In en, this message translates to:
+  /// **'Account label'**
+  String get pluginsAccountRenamePlaceholder;
+
+  /// No description provided for @pluginsAccountMoveUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Move up'**
+  String get pluginsAccountMoveUp;
+
+  /// No description provided for @pluginsAccountMoveDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Move down'**
+  String get pluginsAccountMoveDown;
+
+  /// No description provided for @pluginsAccountRemoveConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove account \"{label}\"? Its stored credentials in BaoCode will be deleted.'**
+  String pluginsAccountRemoveConfirm(String label);
 
   /// No description provided for @pluginsCapAuxiliary.
   ///

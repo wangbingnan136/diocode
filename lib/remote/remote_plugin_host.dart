@@ -290,6 +290,7 @@ class RemotePluginHost implements RemotePluginBridge {
     if (manager == null) {
       throw StateError('Plugin manager is not initialized.');
     }
+    await manager.ready;
     final record =
         manager.findByKernelId(pluginId) ?? manager.installedById(pluginId);
     if (record == null) {
@@ -1150,7 +1151,7 @@ class RemotePluginHost implements RemotePluginBridge {
         }
         return PluginClaudeTransport.encodeForeignBrief(
           encodedBriefLaunch,
-          _decodeForeignBrief(raw),
+          decodeForeignBrief(raw),
         );
       } on Object catch (error) {
         if (client != null && _isMethodNotFound(error)) {
@@ -1357,14 +1358,17 @@ class RemotePluginHost implements RemotePluginBridge {
           }
           return session;
         },
-        onModelsChanged: (models, efforts) {
-          manager.recordPluginModels(
-            canonicalId,
-            models,
-            efforts: efforts,
-            host: hostName,
-          );
-        },
+        onModelsChanged:
+            (models, efforts, {contexts = const {}, fast = const {}}) {
+              manager.recordPluginModels(
+                canonicalId,
+                models,
+                efforts: efforts,
+                contexts: contexts,
+                fast: fast,
+                host: hostName,
+              );
+            },
       );
     } on Object {
       await sessionBridge.close();
@@ -1401,7 +1405,8 @@ class RemotePluginHost implements RemotePluginBridge {
     return copy;
   }
 
-  static ForeignBrief _decodeForeignBrief(Map<String, Object?> raw) {
+  @visibleForTesting
+  static ForeignBrief decodeForeignBrief(Map<String, Object?> raw) {
     final files = <({String path, String type, String text})>[];
     if (raw['files'] case final List rawFiles) {
       for (final item in rawFiles) {
@@ -1425,11 +1430,48 @@ class RemotePluginHost implements RemotePluginBridge {
         }
       }
     }
+    final commands =
+        <
+          ({
+            String name,
+            String description,
+            String path,
+            String? argumentHint,
+            bool isSkill,
+            String? pluginRoot,
+          })
+        >[];
+    final hasCommands = raw['commands'] is List;
+    if (raw['commands'] case final List rawCommands) {
+      for (final item in rawCommands) {
+        if (item is! Map) continue;
+        final name = item['name'];
+        final path = item['path'];
+        if (name is String && path is String) {
+          commands.add((
+            name: name,
+            description: item['description'] is String
+                ? item['description'] as String
+                : '',
+            path: path,
+            argumentHint: item['argumentHint'] is String
+                ? item['argumentHint'] as String
+                : null,
+            isSkill: item['isSkill'] is bool ? item['isSkill'] as bool : true,
+            pluginRoot: item['pluginRoot'] is String
+                ? item['pluginRoot'] as String
+                : null,
+          ));
+        }
+      }
+    }
     return ForeignBrief(
       text: raw['text'] as String?,
       autoMemoryDir: raw['autoMemoryDir'] as String?,
       files: files,
       skills: skills,
+      commands: commands,
+      commandsKnown: hasCommands,
     );
   }
 

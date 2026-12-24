@@ -2315,14 +2315,17 @@ class _SidebarState extends State<Sidebar>
     required bool foreground,
   }) {
     final radius = BorderRadius.circular(Sidebar.rowRadius);
-    final colors = themeColors;
-    final contrast = colors.get('contrastActiveBorder');
     final outline = _keyboardFocus && _listFocus.hasFocus
-        ? (colors.get('list.focusAndSelectionOutline') ??
-              contrast ??
-              colors.get('list.focusOutline'))
-        : contrast;
-    if (foreground && outline == null) return const SizedBox.shrink();
+        ? IdeListColors.selectionOutline(focused: true)
+        : themeColors.get('contrastActiveBorder');
+    final focusBorder = foreground && outline != null
+        ? ThemeSurfaceStyle.focusOutlineBorder(
+            context,
+            fallback: outline,
+            selected: true,
+          )
+        : null;
+    if (foreground && focusBorder == null) return const SizedBox.shrink();
     return Flow(
       delegate: _SelectionSlideDelegate(
         offsetOf: _selectionSlideScreenY,
@@ -2337,10 +2340,7 @@ class _SidebarState extends State<Sidebar>
             height: _rowHeight,
             margin: const EdgeInsets.symmetric(horizontal: Sidebar.rowInset),
             decoration: foreground
-                ? BoxDecoration(
-                    borderRadius: radius,
-                    border: Border.all(color: outline!),
-                  )
+                ? BoxDecoration(borderRadius: radius, border: focusBorder)
                 : BoxDecoration(
                     borderRadius: radius,
                     color: IdeListColors.activeSelection,
@@ -3828,9 +3828,7 @@ class _NewAgentButtonState extends State<_NewAgentButton> {
                       showInnerTopHighlight: true,
                       outsetShadows: hc
                           ? null
-                          : (hovered
-                                ? _NewAgentButton._hoverShadows
-                                : style.elev1Shadows),
+                          : (hovered ? _NewAgentButton._hoverShadows : null),
                       height: 30,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       backgroundDuration: const Duration(milliseconds: 120),
@@ -4634,22 +4632,54 @@ class _PinZone extends StatelessWidget {
   final bool active;
 
   @override
-  Widget build(BuildContext context) => Container(
-    height: height,
-    margin: const EdgeInsets.only(top: 2),
-    alignment: Alignment.center,
-    decoration: BoxDecoration(
-      color: active ? AppColors.hover : Colors.transparent,
-      border: Border.all(
-        color: active ? themeColors['focusBorder'] : AppColors.partBorder,
+  Widget build(BuildContext context) {
+    final style = ThemeSurfaceStyle.current;
+    final radius = BorderRadius.circular(5);
+    if (style != null) {
+      return OpticalControlSurface(
+        tier: OpticalControlTier.row,
+        hovered: active,
+        selected: active,
+        enableHoverRim: false,
+        height: height,
+        margin: const EdgeInsets.only(top: 2),
+        alignment: Alignment.center,
+        borderRadius: radius,
+        child: Container(
+          alignment: Alignment.center,
+          decoration: active
+              ? null
+              : BoxDecoration(
+                  border: ThemeSurfaceStyle.subtleOutlineBorder(
+                    context,
+                    fallback: AppColors.partBorder,
+                  ),
+                  borderRadius: radius,
+                ),
+          child: Text(
+            context.l10n.sidebarDropToPin,
+            style: TextStyle(color: AppColors.textFaint, fontSize: 11.5),
+          ),
+        ),
+      );
+    }
+    return Container(
+      height: height,
+      margin: const EdgeInsets.only(top: 2),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: active ? AppColors.hover : Colors.transparent,
+        border: Border.all(
+          color: active ? themeColors['focusBorder'] : AppColors.partBorder,
+        ),
+        borderRadius: radius,
       ),
-      borderRadius: BorderRadius.circular(5),
-    ),
-    child: Text(
-      context.l10n.sidebarDropToPin,
-      style: TextStyle(color: AppColors.textFaint, fontSize: 11.5),
-    ),
-  );
+      child: Text(
+        context.l10n.sidebarDropToPin,
+        style: TextStyle(color: AppColors.textFaint, fontSize: 11.5),
+      ),
+    );
+  }
 }
 
 /// Something in the list a drag finds by [slot]: where it is built is
@@ -5337,7 +5367,7 @@ class _ThreadRow extends StatelessWidget {
                 style: TextStyle(
                   color: selected
                       ? ThemeSurfaceStyle.current?.selectedTimeColor ??
-                            AppColors.textFaint
+                            foreground.withValues(alpha: foreground.a * 0.72)
                       : AppColors.textFaint,
                   fontSize: 11,
                   fontWeight: selected && ThemeSurfaceStyle.current != null
@@ -5615,12 +5645,16 @@ class SidebarIconButton extends StatelessWidget {
     this.command,
     this.keyContext = ChatKeys.chatLayout,
     this.spinning = false,
+    this.borderRadius,
   });
 
   final IconData icon;
 
   /// Its icon turning: what it started still goes on.
   final bool spinning;
+
+  /// Optional hover surface corner radius; defaults to `BorderRadius.circular(5)`.
+  final BorderRadius? borderRadius;
 
   /// What it does: its label, and its hover's text.
   final String tooltip;
@@ -5684,12 +5718,12 @@ class SidebarIconButton extends StatelessWidget {
               width: size,
               height: size,
               alignment: Alignment.center,
-              borderRadius: BorderRadius.circular(5),
+              borderRadius: borderRadius ?? BorderRadius.circular(5),
               fallbackDecoration: BoxDecoration(
                 color: hovered
                     ? themeColors['toolbar.hoverBackground']
                     : Colors.transparent,
-                borderRadius: BorderRadius.circular(5),
+                borderRadius: borderRadius ?? BorderRadius.circular(5),
               ),
               child: switch (AppIcon(
                 icon,

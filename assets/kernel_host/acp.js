@@ -1,5 +1,6 @@
 // @bun
 // acp/src/client.ts
+import { resolveSpawnCommand } from "@baocode/kernel-sdk";
 var ACP_CLOSED_CODE = -32099;
 var ACP_TIMEOUT_CODE = -32098;
 var ACP_METHOD_NOT_FOUND = -32601;
@@ -35,6 +36,42 @@ function asRecord(value) {
   }
   return {};
 }
+async function readStreamLines(stream, onLine) {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder("utf-8");
+  const parts = [];
+  const flush = (tail) => {
+    if (parts.length === 0)
+      return onLine(tail);
+    if (tail.length > 0)
+      parts.push(tail);
+    onLine(parts.splice(0).join(""));
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done)
+        break;
+      const text = decoder.decode(value, { stream: true });
+      let start = 0;
+      let idx = text.indexOf(`
+`);
+      while (idx !== -1) {
+        flush(text.slice(start, idx));
+        start = idx + 1;
+        idx = text.indexOf(`
+`, start);
+      }
+      if (start < text.length)
+        parts.push(text.slice(start));
+    }
+    const tail = decoder.decode();
+    if (parts.length > 0 || tail.length > 0)
+      flush(tail);
+  } catch {} finally {
+    reader.releaseLock();
+  }
+}
 
 class AcpClient {
   proc;
@@ -62,7 +99,10 @@ class AcpClient {
       this.rawNotificationListeners.add(options.onRawNotification);
     }
     this.onLog = options.onLog;
-    this.proc = Bun.spawn([options.command, ...options.args], {
+    const spawnSpec = resolveSpawnCommand(options.command, options.args, {
+      env: options.env
+    });
+    this.proc = Bun.spawn([spawnSpec.command, ...spawnSpec.args], {
       cwd: options.cwd,
       env: cleanEnv(options.env),
       stdin: "pipe",
@@ -217,56 +257,10 @@ class AcpClient {
     }
   }
   async readStderr(stream) {
-    const reader = stream.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done)
-          break;
-        buffer += decoder.decode(value, { stream: true });
-        let idx = buffer.indexOf(`
-`);
-        while (idx !== -1) {
-          this.pushStderr(buffer.slice(0, idx));
-          buffer = buffer.slice(idx + 1);
-          idx = buffer.indexOf(`
-`);
-        }
-      }
-      buffer += decoder.decode();
-      if (buffer.length > 0)
-        this.pushStderr(buffer);
-    } catch {} finally {
-      reader.releaseLock();
-    }
+    await readStreamLines(stream, (line) => this.pushStderr(line));
   }
   async readStdout(stream) {
-    const reader = stream.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done)
-          break;
-        buffer += decoder.decode(value, { stream: true });
-        let idx = buffer.indexOf(`
-`);
-        while (idx !== -1) {
-          this.handleLine(buffer.slice(0, idx));
-          buffer = buffer.slice(idx + 1);
-          idx = buffer.indexOf(`
-`);
-        }
-      }
-      buffer += decoder.decode();
-      if (buffer.length > 0)
-        this.handleLine(buffer);
-    } catch {} finally {
-      reader.releaseLock();
-    }
+    await readStreamLines(stream, (line) => this.handleLine(line));
   }
   handleLine(rawLine) {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
@@ -410,6 +404,7 @@ import {
   parseCliArgs,
   parseUnifiedDiff,
   resolveSessionMcpServers,
+  resolveSpawnCommand as resolveSpawnCommand2,
   splitPath
 } from "@baocode/kernel-sdk";
 var DEFAULT_VERSION_TIMEOUT_MS = 3000;
@@ -618,6 +613,37 @@ function resolveReadablePath(workspaceRoot, rawPath, brief, handoffDir) {
               }
             }
           } catch {}
+        }
+      }
+      if (Array.isArray(brief.commands)) {
+        for (const cmd of brief.commands) {
+          if (!cmd || typeof cmd !== "object")
+            continue;
+          if (typeof cmd.path !== "string" || !cmd.path.trim())
+            continue;
+          const canonicalCmd = tryCanonical(cmd.path);
+          if (canonicalCmd) {
+            allowedFiles.add(canonicalCmd);
+            if (cmd.isSkill !== false) {
+              const canonicalParent = dirname(canonicalCmd);
+              if (!isFilesystemRoot(canonicalParent)) {
+                allowedDirs.push(canonicalParent);
+              }
+            }
+          }
+          if (cmd.isSkill !== false) {
+            try {
+              const parsed = parseAcpFilePath(cmd.path.trim());
+              const abs = isAbsolute(parsed) ? parsed : resolve(workspaceRoot, parsed);
+              const rawParent = dirname(abs);
+              if (!isFilesystemRoot(rawParent)) {
+                const parentReal = realpathWithMissingTail(rawParent);
+                if (!isFilesystemRoot(parentReal)) {
+                  allowedDirs.push(parentReal);
+                }
+              }
+            } catch {}
+          }
         }
       }
       addDir(brief.skillsDirectory);
@@ -1028,7 +1054,8 @@ async function probeVersion(executable, versionArgs, env) {
       clean[k] = v;
   }
   try {
-    const proc = Bun.spawn([executable, ...versionArgs], {
+    const spawnSpec = resolveSpawnCommand2(executable, versionArgs, { env });
+    const proc = Bun.spawn([spawnSpec.command, ...spawnSpec.args], {
       stdout: "pipe",
       stderr: "pipe",
       stdin: "ignore",

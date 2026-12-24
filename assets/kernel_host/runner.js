@@ -200,6 +200,25 @@ function parseForeignBrief(raw) {
       }
     }
   }
+  let commands;
+  if (Array.isArray(rec.commands)) {
+    commands = [];
+    for (const entry of rec.commands) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry))
+        continue;
+      const c = entry;
+      if (typeof c.name === "string" && typeof c.path === "string") {
+        commands.push({
+          name: c.name,
+          path: c.path,
+          ...typeof c.description === "string" ? { description: c.description } : {},
+          ...typeof c.argumentHint === "string" ? { argumentHint: c.argumentHint } : {},
+          ...typeof c.isSkill === "boolean" ? { isSkill: c.isSkill } : {},
+          ...typeof c.pluginRoot === "string" ? { pluginRoot: c.pluginRoot } : {}
+        });
+      }
+    }
+  }
   return {
     ...typeof rec.systemPrompt === "string" ? { systemPrompt: rec.systemPrompt } : {},
     ...typeof rec.instructions === "string" ? { instructions: rec.instructions } : {},
@@ -209,6 +228,7 @@ function parseForeignBrief(raw) {
     ...typeof rec.autoMemoryDir === "string" ? { autoMemoryDir: rec.autoMemoryDir } : {},
     files,
     skills,
+    ...commands !== undefined ? { commands } : {},
     ...typeof rec.skillsDirectory === "string" ? { skillsDirectory: rec.skillsDirectory } : {},
     ...Array.isArray(rec.directories) ? { directories: asStringArray(rec.directories) } : {},
     ...Array.isArray(rec.readable) ? { readable: asStringArray(rec.readable) } : {},
@@ -345,6 +365,8 @@ async function main() {
   }
   const PROTOCOL_VERSION = typeof sdkExports.PROTOCOL_VERSION === "number" ? sdkExports.PROTOCOL_VERSION : 2;
   const createSessionEmitter = sdkExports.createSessionEmitter;
+  const AccountBalancerCtor = sdkExports.AccountBalancer;
+  const accountBalancer = AccountBalancerCtor ? new AccountBalancerCtor : null;
   const resolvedEntry = isAbsolute(args.entry) ? args.entry : resolve(args.pluginDir, args.entry);
   if (!existsSync(resolvedEntry)) {
     throw new Error(`Plugin entry file does not exist: ${resolvedEntry}`);
@@ -452,6 +474,9 @@ async function main() {
     reportQuotaUpdated(quota) {
       sendNotification("plugin/quotaUpdated", { quota: quota ?? null });
     },
+    reportAccountsUpdated(accounts) {
+      sendNotification("plugin/accountsUpdated", { accounts: accounts ?? null });
+    },
     reportStatusUpdated(status) {
       sendNotification("plugin/statusUpdated", { status });
     },
@@ -513,11 +538,22 @@ async function main() {
         entry: note
       });
     },
-    async readStoreChain(instanceId) {
-      const result = await requestHost("host/readStoreChain", { instanceId });
+    async readStoreChain(instanceId, options) {
+      const params = { instanceId };
+      if (options && typeof options.knownLength === "number") {
+        params.knownLength = options.knownLength;
+        if (options.knownLeaf !== undefined)
+          params.knownLeaf = options.knownLeaf;
+      }
+      const result = await requestHost("host/readStoreChain", params);
       const rec = asRecord(result);
       const chain = Array.isArray(rec.chain) ? rec.chain.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry)) : [];
       const out = { chain };
+      if (rec.unchanged === true)
+        out.unchanged = true;
+      if (Array.isArray(rec.extras)) {
+        out.extras = rec.extras.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry));
+      }
       if (typeof rec.file === "string" || rec.file === null)
         out.file = rec.file;
       if (typeof rec.sessionId === "string" || rec.sessionId === null) {
@@ -552,6 +588,46 @@ async function main() {
     }
     return entry;
   }
+  async function resolveSessionAccount(opts) {
+    if (!plugin.accounts) {
+      return { accountId: null };
+    }
+    const snapshot = await plugin.accounts.list(hostCtx, { refresh: false });
+    const strategy = (opts.strategy ?? snapshot.balanceStrategy ?? "manual").trim() || "manual";
+    if (plugin.accounts.selectAccount) {
+      const custom = await plugin.accounts.selectAccount(hostCtx, {
+        ...opts.sessionId !== undefined ? { sessionId: opts.sessionId } : {},
+        ...opts.model !== undefined ? { model: opts.model } : {},
+        strategy,
+        accounts: snapshot.accounts,
+        activeAccountId: snapshot.activeAccountId ?? null,
+        ...opts.exclude !== undefined ? { exclude: opts.exclude } : {}
+      });
+      if (custom !== undefined) {
+        if (custom === null)
+          return { accountId: null, strategy };
+        if (typeof custom === "string") {
+          return { accountId: custom, strategy };
+        }
+        return { ...custom, strategy: custom.strategy ?? strategy };
+      }
+    }
+    if (!accountBalancer) {
+      return {
+        accountId: snapshot.activeAccountId ?? snapshot.accounts[0]?.id ?? null,
+        strategy
+      };
+    }
+    const pickOpts = {
+      accounts: snapshot.accounts,
+      strategy,
+      activeAccountId: snapshot.activeAccountId ?? null,
+      sessionId: opts.sessionId,
+      model: opts.model,
+      exclude: opts.exclude
+    };
+    return opts.take ? accountBalancer.pick(pickOpts) : accountBalancer.peek(pickOpts);
+  }
   async function createSessionEntry(instanceId, params) {
     const activeTurns = new Set;
     const emitStream = (message) => {
@@ -567,6 +643,24 @@ async function main() {
     }, (state) => {
       sendNotification("session/state", { instanceId, state });
     }, emitStream);
+    const explicitAccountId = typeof params.accountId === "string" && params.accountId.trim().length > 0 ? params.accountId.trim() : undefined;
+    const sessionId = typeof params.sessionId === "string" ? params.sessionId : undefined;
+    const model = typeof params.model === "string" ? params.model : undefined;
+    let resolvedAccountId = explicitAccountId;
+    if (resolvedAccountId === undefined && plugin.accounts) {
+      try {
+        const selected = await resolveSessionAccount({
+          sessionId: sessionId ?? instanceId,
+          model,
+          take: true
+        });
+        if (selected.accountId) {
+          resolvedAccountId = selected.accountId;
+        }
+      } catch (err) {
+        log("warn", `Account selection failed before session/create: ${String(err)}`);
+      }
+    }
     const sessionCtx = {
       instanceId,
       cwd: typeof params.cwd === "string" ? params.cwd : undefined,
@@ -582,9 +676,11 @@ async function main() {
       autocompact: typeof params.autocompact === "number" ? params.autocompact : undefined,
       permissionMode: typeof params.permissionMode === "string" ? params.permissionMode : undefined,
       effort: typeof params.effort === "string" ? params.effort : undefined,
+      fast: typeof params.fast === "string" ? params.fast : undefined,
       thinking: typeof params.thinking === "boolean" ? params.thinking : undefined,
-      model: typeof params.model === "string" ? params.model : undefined,
-      sessionId: typeof params.sessionId === "string" ? params.sessionId : undefined,
+      model,
+      ...resolvedAccountId !== undefined ? { accountId: resolvedAccountId } : {},
+      sessionId,
       handoffDir: typeof params.handoffDir === "string" ? params.handoffDir : undefined,
       hostInfo: hostCtx.hostInfo,
       host: hostCtx,
@@ -696,7 +792,8 @@ async function main() {
         const response = {
           protocolVersion: PROTOCOL_VERSION,
           capabilities,
-          hasCatalog: Boolean(plugin.catalog)
+          hasCatalog: Boolean(plugin.catalog),
+          hasAccounts: Boolean(plugin.accounts)
         };
         if (initResult?.descriptorOverrides) {
           response.descriptorOverrides = initResult.descriptorOverrides;
@@ -766,6 +863,110 @@ async function main() {
         }
         const opts = typeof params.refresh === "boolean" ? { refresh: params.refresh } : undefined;
         return await plugin.getQuota(hostCtx, opts);
+      }
+      case "plugin/accounts": {
+        if (!plugin.accounts) {
+          throw new RpcMethodError(RPC_METHOD_NOT_FOUND, "Method not supported: plugin/accounts");
+        }
+        const opts = typeof params.refresh === "boolean" ? { refresh: params.refresh } : undefined;
+        return await plugin.accounts.list(hostCtx, opts);
+      }
+      case "plugin/accountAction": {
+        const accounts = plugin.accounts;
+        if (!accounts) {
+          throw new RpcMethodError(RPC_METHOD_NOT_FOUND, "Method not supported: plugin/accountAction");
+        }
+        const action = requireString(params, "action");
+        let result;
+        switch (action) {
+          case "add": {
+            if (!accounts.add) {
+              throw new RpcMethodError(RPC_METHOD_NOT_FOUND, "Account action not supported: add");
+            }
+            result = await accounts.add(hostCtx, asRecord(params.params), signal);
+            break;
+          }
+          case "remove": {
+            if (!accounts.remove) {
+              throw new RpcMethodError(RPC_METHOD_NOT_FOUND, "Account action not supported: remove");
+            }
+            const accountId = requireString(params, "accountId");
+            accountBalancer?.forgetAccount(accountId);
+            result = await accounts.remove(hostCtx, accountId, signal);
+            break;
+          }
+          case "activate": {
+            if (!accounts.activate) {
+              throw new RpcMethodError(RPC_METHOD_NOT_FOUND, "Account action not supported: activate");
+            }
+            const accountId = requireString(params, "accountId");
+            result = await accounts.activate(hostCtx, accountId, signal);
+            break;
+          }
+          case "setEnabled": {
+            if (!accounts.setEnabled) {
+              throw new RpcMethodError(RPC_METHOD_NOT_FOUND, "Account action not supported: setEnabled");
+            }
+            const accountId = requireString(params, "accountId");
+            const enabled = Boolean(params.enabled);
+            if (!enabled)
+              accountBalancer?.forgetAccount(accountId);
+            result = await accounts.setEnabled(hostCtx, accountId, enabled);
+            break;
+          }
+          case "rename": {
+            if (!accounts.rename) {
+              throw new RpcMethodError(RPC_METHOD_NOT_FOUND, "Account action not supported: rename");
+            }
+            const accountId = requireString(params, "accountId");
+            const label = requireString(params, "label");
+            result = await accounts.rename(hostCtx, accountId, label);
+            break;
+          }
+          case "reorder": {
+            if (!accounts.reorder) {
+              throw new RpcMethodError(RPC_METHOD_NOT_FOUND, "Account action not supported: reorder");
+            }
+            result = await accounts.reorder(hostCtx, asStringArray(params.order));
+            break;
+          }
+          case "refreshQuota": {
+            if (!accounts.refreshQuota) {
+              throw new RpcMethodError(RPC_METHOD_NOT_FOUND, "Account action not supported: refreshQuota");
+            }
+            const accountId = typeof params.accountId === "string" && params.accountId.trim().length > 0 ? params.accountId.trim() : undefined;
+            result = await accounts.refreshQuota(hostCtx, accountId, signal);
+            break;
+          }
+          case "setBalance": {
+            if (!accounts.setBalance) {
+              throw new RpcMethodError(RPC_METHOD_NOT_FOUND, "Account action not supported: setBalance");
+            }
+            const strategy = requireString(params, "strategy");
+            result = await accounts.setBalance(hostCtx, strategy);
+            break;
+          }
+          default:
+            throw new RpcMethodError(RPC_INVALID_PARAMS, `Unknown account action: ${action}`);
+        }
+        return result;
+      }
+      case "plugin/selectAccount": {
+        if (!plugin.accounts) {
+          throw new RpcMethodError(RPC_METHOD_NOT_FOUND, "Method not supported: plugin/selectAccount");
+        }
+        const sessionId = typeof params.sessionId === "string" ? params.sessionId : undefined;
+        const model = typeof params.model === "string" ? params.model : undefined;
+        const strategy = typeof params.strategy === "string" ? params.strategy : undefined;
+        const exclude = Array.isArray(params.exclude) ? asStringArray(params.exclude) : undefined;
+        const peek = params.peek === true;
+        return await resolveSessionAccount({
+          sessionId,
+          model,
+          strategy,
+          exclude,
+          take: !peek
+        });
       }
       case "plugin/auxiliaryPrompt": {
         if (!plugin.auxiliaryPrompt) {
@@ -1227,32 +1428,37 @@ async function main() {
     log("error", "Uncaught exception in plugin", { message: msg });
   });
   const decoder = new TextDecoder("utf-8");
-  let buffer = "";
+  const parts = [];
   let stdinClosed = false;
+  const flush = (tail) => {
+    if (parts.length === 0)
+      return handleLine(tail);
+    if (tail.length > 0)
+      parts.push(tail);
+    handleLine(parts.splice(0).join(""));
+  };
   const onStdinEnded = () => {
     if (stdinClosed)
       return;
     stdinClosed = true;
-    buffer += decoder.decode();
-    if (buffer.length > 0) {
-      const remaining = buffer;
-      buffer = "";
-      handleLine(remaining);
-    }
+    const tail = decoder.decode();
+    if (parts.length > 0 || tail.length > 0)
+      flush(tail);
     handleExitSignal();
   };
   process.stdin.on("data", (chunk) => {
     const text = typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
-    buffer += text;
-    let newlineIndex = buffer.indexOf(`
+    let start = 0;
+    let newlineIndex = text.indexOf(`
 `);
     while (newlineIndex !== -1) {
-      const line = buffer.slice(0, newlineIndex);
-      buffer = buffer.slice(newlineIndex + 1);
-      handleLine(line);
-      newlineIndex = buffer.indexOf(`
-`);
+      flush(text.slice(start, newlineIndex));
+      start = newlineIndex + 1;
+      newlineIndex = text.indexOf(`
+`, start);
     }
+    if (start < text.length)
+      parts.push(text.slice(start));
   });
   process.stdin.on("end", onStdinEnded);
   process.stdin.on("close", onStdinEnded);

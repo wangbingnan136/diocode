@@ -742,6 +742,7 @@ void main() {
             chain: [
               {'uuid': 'u1'},
             ],
+            extras: null,
             file: '/tmp/s.jsonl',
             sessionId: inst,
             leaf: 'u1',
@@ -2577,6 +2578,7 @@ export default defineKernel({
             },
             onReadStoreChain: () async => (
               chain: chain,
+              extras: null,
               file: null,
               sessionId: 'i1',
               leaf: chain.isEmpty ? null : chain.last['uuid'] as String?,
@@ -2660,6 +2662,16 @@ export default defineKernel({
                     {'id': effortId!, 'label': effortId},
                   ],
                 },
+                'defaultContexts': [
+                  {'id': 'default', 'label': 'Default'},
+                  {'id': '872000', 'label': '872K'},
+                ],
+                'fastByModel': {
+                  modelId: [
+                    {'id': 'fast', 'label': 'Fast', 'description': '2x speed'},
+                  ],
+                  'm-no-fast': const <Object?>[],
+                },
               });
             });
           case 'shutdown':
@@ -2719,6 +2731,18 @@ export default defineKernel({
       manager.cachedEffortsOf('scoped-plugin')['m-local']?.single.id,
       'low',
     );
+    expect(
+      manager
+          .cachedContextsOf('scoped-plugin')['*']
+          ?.map((option) => option.id),
+      ['default', '872000'],
+    );
+    expect(manager.cachedFastOf('scoped-plugin')['m-local']?.single.id, 'fast');
+    expect(
+      manager.cachedFastOf('scoped-plugin').containsKey('m-no-fast'),
+      isTrue,
+    );
+    expect(manager.cachedFastOf('scoped-plugin')['m-no-fast'], isEmpty);
 
     // Explicit host-scoped records remain separate from local cache & disk.
     manager.recordPluginModels(
@@ -2753,6 +2777,18 @@ export default defineKernel({
       manager.cachedEffortsOf('scoped-plugin')['m-local']?.single.id,
       'low',
     );
+    expect(
+      manager
+          .cachedContextsOf('scoped-plugin')['*']
+          ?.map((option) => option.id),
+      ['default', '872000'],
+    );
+    expect(manager.cachedFastOf('scoped-plugin')['m-local']?.single.id, 'fast');
+    expect(
+      manager.cachedFastOf('scoped-plugin').containsKey('m-no-fast'),
+      isTrue,
+    );
+    expect(manager.cachedFastOf('scoped-plugin')['m-no-fast'], isEmpty);
 
     // Only local cache is written to models-cache.json.
     await manager.updateConfig('scoped-plugin', {'x': 1});
@@ -2764,14 +2800,43 @@ export default defineKernel({
     }
     final cacheJson = cacheFile.readAsStringSync();
     expect(cacheJson, contains('m-local'));
+    expect(cacheJson, contains('872000'));
     expect(cacheJson, isNot(contains('m-b')));
     expect(cacheJson, isNot(contains('host-b')));
+
+    // Reloading a fresh manager restores cached contexts from models-cache.json.
+    final reloaded = IoKernelPluginManager(
+      secrets: MemorySecretStore(),
+      kernelsDir: kernelsDir,
+      dataDir: dataDir.path,
+      logsDir: p.join(dataDir.path, 'logs'),
+      runtimeAssets: _FakeRuntimeAssets(),
+    );
+    addTearDown(reloaded.dispose);
+    await reloaded.initialize();
+    expect(
+      reloaded
+          .cachedContextsOf('scoped-plugin')['*']
+          ?.map((option) => option.id),
+      ['default', '872000'],
+    );
+    expect(
+      reloaded.cachedFastOf('scoped-plugin')['m-local']?.single.id,
+      'fast',
+    );
+    expect(
+      reloaded.cachedFastOf('scoped-plugin').containsKey('m-no-fast'),
+      isTrue,
+    );
+    expect(reloaded.cachedFastOf('scoped-plugin')['m-no-fast'], isEmpty);
 
     // Uninstall drops both local and remote caches and clears persisted file.
     await manager.uninstall('scoped-plugin');
     expect(manager.cachedModelsOf('scoped-plugin'), isEmpty);
     expect(manager.cachedModelsOf('scoped-plugin', host: 'host-b'), isEmpty);
     expect(manager.cachedEffortsOf('scoped-plugin', host: 'host-b'), isEmpty);
+    expect(manager.cachedContextsOf('scoped-plugin'), isEmpty);
+    expect(manager.cachedFastOf('scoped-plugin'), isEmpty);
     expect(manager.modelLoadError('scoped-plugin', host: 'host-a'), isNull);
     final afterUninstall = File(p.join(kernelsDir, 'models-cache.json'))
         .readAsStringSync();

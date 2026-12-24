@@ -109,6 +109,7 @@ enum KernelCapability {
   swarm,
   subagents,
   quota,
+  accounts,
   auxiliary,
   remote,
   auth,
@@ -333,6 +334,9 @@ abstract interface class RunsBackgroundTasks {
   /// Moves the running command or subagent started by [toolUseId] to the
   /// background, so the turn goes on.
   void moveToBackground(String toolUseId);
+
+  /// Whether [AgentKernel.cancel] also stops running background tasks.
+  bool get interruptStopsBackgroundTasks;
 }
 
 /// Takes messages while busy, and runs them in turn.
