@@ -2932,6 +2932,12 @@ class _ChatHistoryViewState extends State<ChatHistoryView>
   /// The bar, while [_bubble] says it shows.
   Widget _buildBubble() => Listener(
     onPointerDown: (_) => _pressOnBubble = true,
+    // Over the list, not in it: a drag that scrolls can end up on the bar,
+    // which would hold every notch back.
+    onPointerSignal: _wheelList,
+    onPointerPanZoomStart: _startForwardedPan,
+    onPointerPanZoomUpdate: _panList,
+    onPointerPanZoomEnd: _endForwardedPan,
     child: ValueListenableBuilder(
       valueListenable: _bubble,
       builder: (context, shown, _) {
