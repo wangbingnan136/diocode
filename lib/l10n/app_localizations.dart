@@ -13092,7 +13092,7 @@ abstract class AppLocalizations {
   /// No description provided for @diagnosticsDescription.
   ///
   /// In en, this message translates to:
-  /// **'Send BaoCode\'s error logs and the crash and hang reports the system kept of it to its developers to help track down a problem. Nothing is sent until you upload.'**
+  /// **'DioCode\'s error and hang logs. They stay on this computer.'**
   String get diagnosticsDescription;
 
   /// No description provided for @diagnosticsUpload.
