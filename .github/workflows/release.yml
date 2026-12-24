@@ -79,8 +79,8 @@ jobs:
           cache: true
       - name: Verify SSH server manifest
         run: |
-          dart tool/fetch_remote_server.dart 2.0.15.48-c1dcb14d432f --out build/remote
-          echo '9d8eea02802a1a007bb9ecdfa5fc85ed95da4cb95c37c6d6899dd9ac40a4be0a  build/remote/servers.json' | sha256sum --check
+          dart tool/fetch_remote_server.dart 2.0.17.50-4f4ed0ca3753 --out build/remote
+          echo '6de736dad61747c3bba05d61c616c39a10ad0e1259f9acb7d22f64432b22c00c  build/remote/servers.json' | sha256sum --check
       - uses: actions/upload-artifact@v6
         with:
           name: remote
@@ -277,7 +277,7 @@ jobs:
           $bytes = [System.IO.File]::ReadAllBytes($exe)
           $pe = [BitConverter]::ToInt32($bytes, 60)
           if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne $machine) { throw 'Wrong application architecture' }
-          if ((Get-FileHash "$dest/remote/servers.json" -Algorithm SHA256).Hash -ne '9d8eea02802a1a007bb9ecdfa5fc85ed95da4cb95c37c6d6899dd9ac40a4be0a') { throw 'Wrong SSH manifest' }
+          if ((Get-FileHash "$dest/remote/servers.json" -Algorithm SHA256).Hash -ne '6de736dad61747c3bba05d61c616c39a10ad0e1259f9acb7d22f64432b22c00c') { throw 'Wrong SSH manifest' }
           foreach ($f in @('baocode-browser-host.exe','data/app.so','flutter_windows.dll')) {
             if (!(Test-Path (Join-Path $dest $f))) {throw "Missing $f"}
           }
