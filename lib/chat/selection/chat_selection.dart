@@ -18,6 +18,11 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../base/smooth_scroll.dart';
+import '../widgets/inline_code.dart' show inlineCodePad;
+
+/// Stands in a piece's text for [inlineCodePad]: room around inline code,
+/// shown and not copied. A private character, so no text of its own is it.
+const _pad = '\uE000';
 
 /// A place in the conversation's text: item [item], its piece of text
 /// [leaf] (in reading order, see [chatTextLeaves]), character [offset] in
@@ -132,8 +137,22 @@ class AtomicChatTextLeaf implements ChatTextLeaf {
 
 /// A [RenderParagraph] (any [Text] or [RichText]) as a piece of the text.
 class _ParagraphLeaf implements ChatTextLeaf {
-  _ParagraphLeaf(this.paragraph)
-    : text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+  _ParagraphLeaf(this.paragraph) : text = _textOf(paragraph.text);
+
+  static String _textOf(InlineSpan span) {
+    final text = StringBuffer();
+    span.visitChildren((child) {
+      text.write(
+        child == inlineCodePad
+            ? _pad
+            : child is TextSpan
+            ? child.text ?? ''
+            : '￼',
+      );
+      return true;
+    });
+    return text.toString();
+  }
 
   final RenderParagraph paragraph;
 
@@ -155,7 +174,7 @@ class _ParagraphLeaf implements ChatTextLeaf {
   String _copyRange(int start, int end, {required bool rich}) {
     start = start.clamp(0, text.length);
     end = end.clamp(start, text.length);
-    final part = text.substring(start, end);
+    final part = text.substring(start, end).replaceAll(_pad, '');
     if (!part.contains('￼')) return part;
     // Each placeholder's own text, in order: what is in its widget.
     final shown = <String>[];
@@ -456,8 +475,10 @@ class ChatItemText {
 
   /// Rich copy from [start] to [end] for BaoCode's composer, and whether any
   /// rich token was included in the copied range.
-  ({String text, bool hasRich}) copyRich(ChatTextPos? start, ChatTextPos? end) =>
-      _copy(start, end, rich: true);
+  ({String text, bool hasRich}) copyRich(
+    ChatTextPos? start,
+    ChatTextPos? end,
+  ) => _copy(start, end, rich: true);
 
   ({String text, bool hasRich}) _copy(
     ChatTextPos? start,
@@ -534,7 +555,7 @@ class ChatItemText {
   }) {
     from = from.clamp(0, text.length);
     to = to.clamp(from, text.length);
-    final part = text.substring(from, to);
+    final part = text.substring(from, to).replaceAll(_pad, '');
     if (!part.contains('￼')) return (text: part, hasRich: false);
     var next = '￼'.allMatches(text.substring(0, from)).length;
     final buffer = StringBuffer();
@@ -1406,7 +1427,9 @@ class RenderChatSelectionItem extends RenderProxyBox {
           ({String text, String copied, String join, List<String> placeholders})
         >[];
     final rich =
-        <({String Function()? copied, List<String Function()?> placeholders})>[];
+        <
+          ({String Function()? copied, List<String Function()?> placeholders})
+        >[];
     Rect? previous;
     List<RenderChatTextRow> previousGroups = const [];
     for (final (:leaf, :groups) in found) {

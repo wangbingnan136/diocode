@@ -826,7 +826,10 @@ class ServerPlugins {
       return const {'files': <Object?>[], 'skills': <Object?>[]};
     }
     final rawCwd = _validatePathArg(args['cwd'], 'cwd')!;
-    final rawAdditional = _stringListOf(args['additional'], field: 'additional');
+    final rawAdditional = _stringListOf(
+      args['additional'],
+      field: 'additional',
+    );
     final readAdditional = args['readAdditional'] == true;
     final flagSettings = _mapOf(args['flagSettings'], 'flagSettings');
     final rawSkillsDir = _validatePathArg(
@@ -880,11 +883,27 @@ class ServerPlugins {
             for (final skill in brief.skills)
               {'name': skill.name, 'text': skill.text},
           ],
+          'commands': [
+            for (final command in brief.commands)
+              {
+                'name': command.name,
+                'description': command.description,
+                'path': command.path,
+                if (command.argumentHint != null &&
+                    command.argumentHint!.isNotEmpty)
+                  'argumentHint': command.argumentHint,
+                'isSkill': command.isSkill,
+                if (command.pluginRoot != null &&
+                    command.pluginRoot!.isNotEmpty)
+                  'pluginRoot': command.pluginRoot,
+              },
+          ],
         };
       } on Object {
         return const <String, Object?>{
           'files': <Object?>[],
           'skills': <Object?>[],
+          'commands': <Object?>[],
         };
       }
     });
@@ -896,11 +915,13 @@ class ServerPlugins {
     final rawCwd = _validatePathArg(args['cwd'], 'cwd')!;
     final rawSessionId = args['sessionId'];
     final sessionId =
-        rawSessionId == null ||
-            (rawSessionId is String && rawSessionId.isEmpty)
+        rawSessionId == null || (rawSessionId is String && rawSessionId.isEmpty)
         ? _nextToken()
         : _validateSegment(rawSessionId, 'sessionId', pattern: _hashPattern);
-    final rawAdditional = _stringListOf(args['additional'], field: 'additional');
+    final rawAdditional = _stringListOf(
+      args['additional'],
+      field: 'additional',
+    );
     final flagSettings = _mapOf(args['flagSettings'], 'flagSettings');
     final strict = args['strict'] == true;
     final disabledServers = _stringListOf(
@@ -974,7 +995,9 @@ class ServerPlugins {
       await session.close().catchError((Object _) {});
       rethrow;
     }
-    if (_disposed || _peer.isClosed || !identical(_mcpSessions[sessionId], session)) {
+    if (_disposed ||
+        _peer.isClosed ||
+        !identical(_mcpSessions[sessionId], session)) {
       if (identical(_mcpSessions[sessionId], session)) {
         _mcpSessions.remove(sessionId);
       }
@@ -1664,10 +1687,7 @@ class ServerPlugins {
     _ => const {},
   };
 
-  static List<String> _stringListOf(
-    Object? raw, {
-    String field = 'extraArgs',
-  }) {
+  static List<String> _stringListOf(Object? raw, {String field = 'extraArgs'}) {
     if (raw == null) return const [];
     if (raw is! List) {
       throw FormatException('$field must be a list of strings.');

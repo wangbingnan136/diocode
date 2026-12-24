@@ -4269,7 +4269,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get themeSelectPlaceholder => 'Select Color Theme';
 
   @override
-  String get themeObsidianIndigo => 'Obsidian Indigo (Alpha)';
+  String get themeObsidianIndigo => 'Obsidian Indigo (Beta)';
 
   @override
   String get dateNow => 'now';
@@ -4433,6 +4433,45 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get commonRefresh => 'Refresh';
+
+  @override
+  String get scmRefreshCurrentRepository => 'Refresh Current Repository Status';
+
+  @override
+  String get scmRescanProjectRepositories => 'Rescan Project Repositories';
+
+  @override
+  String get scmRescanningProjectRepositories =>
+      'Scanning project repositories…';
+
+  @override
+  String get scmRescanProjectRepositoriesTooltip =>
+      'Find Git repositories in the open project folders and update the repository list.';
+
+  @override
+  String scmRescanRepositoriesFound(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Found $count new repositories.',
+      one: 'Found 1 new repository.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get scmRescanRepositoriesUpToDate => 'Repository list is up to date.';
+
+  @override
+  String get scmRescanRepositoriesUpdated => 'Repository list updated.';
+
+  @override
+  String get scmRescanRepositoriesNone => 'No Git repositories found.';
+
+  @override
+  String scmRescanRepositoriesFailed(String error) {
+    return 'Could not rescan project repositories: $error';
+  }
 
   @override
   String get commonMoreActions => 'More Actions...';
@@ -7896,7 +7935,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updatesSettingsDescription =>
-      'BaoCode looks for new versions on baocode.dev.';
+      'DioCode looks for new versions in its GitHub releases.';
 
   @override
   String get updateCurrentVersion => 'Current Version';
@@ -7916,31 +7955,31 @@ class AppLocalizationsEn extends AppLocalizations {
   String get updateChecking => 'Checking for updates…';
 
   @override
-  String get updateUpToDate => 'BaoCode is up to date.';
+  String get updateUpToDate => 'DioCode is up to date.';
 
   @override
   String updateAvailable(String version) {
-    return 'BaoCode $version is available.';
+    return 'DioCode $version is available.';
   }
 
   @override
   String updateReady(String version) {
-    return 'BaoCode $version has been downloaded. Restart to update.';
+    return 'DioCode $version has been downloaded. Restart to update.';
   }
 
   @override
   String updateDownloading(String version) {
-    return 'Downloading BaoCode $version…';
+    return 'Downloading DioCode $version…';
   }
 
   @override
   String updateDownloadingProgress(String version, int percent) {
-    return 'Downloading BaoCode $version… $percent%';
+    return 'Downloading DioCode $version… $percent%';
   }
 
   @override
   String updateMandatory(String version) {
-    return 'This version of BaoCode is no longer supported. Update to $version to keep using it.';
+    return 'This version of DioCode is no longer supported. Update to $version to keep using it.';
   }
 
   @override
@@ -7958,7 +7997,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String updateFailed(String error) {
-    return 'Couldn\'t update BaoCode: $error';
+    return 'Couldn\'t update DioCode: $error';
   }
 
   @override
@@ -7972,11 +8011,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updateUnsupported =>
-      'This build of BaoCode doesn\'t update itself.';
+      'This build of DioCode doesn\'t update itself.';
 
   @override
   String updateManual(String reason) {
-    return 'BaoCode can\'t update itself here ($reason). Download the new version from baocode.dev.';
+    return 'DioCode can\'t update itself here ($reason). Download the new version from GitHub.';
   }
 
   @override
@@ -7984,7 +8023,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String updateUnfinished(String version, String current) {
-    return 'BaoCode $version wasn\'t installed: this is still $current. Try again from Settings > Updates, or download it from baocode.dev.';
+    return 'DioCode $version wasn\'t installed: this is still $current. Try again from Settings > Updates, or download it from GitHub.';
   }
 
   @override
@@ -8003,7 +8042,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get updateModeDescription =>
-      'Whether BaoCode looks for new versions by itself (update.mode).';
+      'Whether DioCode looks for new versions by itself (update.mode).';
 
   @override
   String updateModeLabel(String name) {
@@ -15918,6 +15957,32 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pluginsCapQuota => 'Quota';
+
+  @override
+  String get pluginsCapAccounts => 'Multi-account';
+
+  @override
+  String get pluginsAccountUse => 'Use';
+
+  @override
+  String get pluginsAccountActive => 'Active';
+
+  @override
+  String get pluginsAccountRenameTitle => 'Rename account';
+
+  @override
+  String get pluginsAccountRenamePlaceholder => 'Account label';
+
+  @override
+  String get pluginsAccountMoveUp => 'Move up';
+
+  @override
+  String get pluginsAccountMoveDown => 'Move down';
+
+  @override
+  String pluginsAccountRemoveConfirm(String label) {
+    return 'Remove account \"$label\"? Its stored credentials in BaoCode will be deleted.';
+  }
 
   @override
   String get pluginsCapAuxiliary => 'Auxiliary prompts';

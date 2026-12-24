@@ -1,3 +1,4 @@
+import { resolveSpawnCommand } from "@baocode/kernel-sdk";
 import type { AcpClientOptions, AcpRequestOptions } from "./types.ts";
 
 export const ACP_CLOSED_CODE = -32099;
@@ -47,6 +48,41 @@ function asRecord(value: unknown): Record<string, unknown> {
   return {};
 }
 
+async function readStreamLines(
+  stream: ReadableStream<Uint8Array>,
+  onLine: (line: string) => void,
+): Promise<void> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder("utf-8");
+  const parts: string[] = [];
+  const flush = (tail: string) => {
+    if (parts.length === 0) return onLine(tail);
+    if (tail.length > 0) parts.push(tail);
+    onLine(parts.splice(0).join(""));
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const text = decoder.decode(value, { stream: true });
+      let start = 0;
+      let idx = text.indexOf("\n");
+      while (idx !== -1) {
+        flush(text.slice(start, idx));
+        start = idx + 1;
+        idx = text.indexOf("\n", start);
+      }
+      if (start < text.length) parts.push(text.slice(start));
+    }
+    const tail = decoder.decode();
+    if (parts.length > 0 || tail.length > 0) flush(tail);
+  } catch {
+    // Ignore stream cancellation on kill.
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /**
  * Stdio JSON-RPC 2.0 (NDJSON) client for an ACP agent subprocess spawned via
  * `Bun.spawn`.
@@ -84,7 +120,10 @@ export class AcpClient {
     }
     this.onLog = options.onLog;
 
-    this.proc = Bun.spawn([options.command, ...options.args], {
+    const spawnSpec = resolveSpawnCommand(options.command, options.args, {
+      env: options.env,
+    });
+    this.proc = Bun.spawn([spawnSpec.command, ...spawnSpec.args], {
       cwd: options.cwd,
       env: cleanEnv(options.env),
       stdin: "pipe",
@@ -279,53 +318,11 @@ export class AcpClient {
   }
 
   private async readStderr(stream: ReadableStream<Uint8Array>): Promise<void> {
-    const reader = stream.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let idx = buffer.indexOf("\n");
-        while (idx !== -1) {
-          this.pushStderr(buffer.slice(0, idx));
-          buffer = buffer.slice(idx + 1);
-          idx = buffer.indexOf("\n");
-        }
-      }
-      buffer += decoder.decode();
-      if (buffer.length > 0) this.pushStderr(buffer);
-    } catch {
-      // Ignore stream cancellation on kill.
-    } finally {
-      reader.releaseLock();
-    }
+    await readStreamLines(stream, (line) => this.pushStderr(line));
   }
 
   private async readStdout(stream: ReadableStream<Uint8Array>): Promise<void> {
-    const reader = stream.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let idx = buffer.indexOf("\n");
-        while (idx !== -1) {
-          this.handleLine(buffer.slice(0, idx));
-          buffer = buffer.slice(idx + 1);
-          idx = buffer.indexOf("\n");
-        }
-      }
-      buffer += decoder.decode();
-      if (buffer.length > 0) this.handleLine(buffer);
-    } catch {
-      // Ignore stream cancellation on kill.
-    } finally {
-      reader.releaseLock();
-    }
+    await readStreamLines(stream, (line) => this.handleLine(line));
   }
 
   private handleLine(rawLine: string): void {

@@ -16,6 +16,7 @@ import {
   parseUnifiedDiff,
   resolveLocalized,
   resolveSessionMcpServers,
+  resolveSpawnCommand,
   splitPath,
   startLocalMcpEndpoint,
 } from "../src/index.ts";
@@ -235,19 +236,182 @@ describe("findExecutable", () => {
     ).toBeNull();
   });
 
-  test("resolves Windows extensions (.exe, .cmd, .bat)", () => {
+  test("resolves Windows extensions (.exe, .cmd, .bat) and skips extensionless POSIX shims", () => {
+    const root = makeTempDir();
+    const posixOnlyDir = join(root, "git-bash");
+    const npmDir = join(root, "npm");
+    mkdirSync(posixOnlyDir);
+    mkdirSync(npmDir);
+
+    // Earlier PATH entry has only an extensionless POSIX shim; Windows must skip it.
+    writeFileSync(join(posixOnlyDir, "codex"), "#!/bin/sh\n");
+    // Standard global npm layout: extensionless POSIX shim + .cmd + .ps1.
+    const posixShim = join(npmDir, "codex");
+    const cmdFile = join(npmDir, "codex.cmd");
+    writeFileSync(posixShim, "#!/bin/sh\n");
+    writeFileSync(cmdFile, "@echo off\r\n");
+    writeFileSync(join(npmDir, "codex.ps1"), "# ps1\r\n");
+
+    expect(
+      findExecutable("codex", {
+        platform: "win32",
+        env: { PATH: `${posixOnlyDir};${npmDir}`, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+        homeDir: root,
+      }),
+    ).toBe(cmdFile);
+
+    // Explicit configuredPath without extension resolves via PATHEXT rather than
+    // matching the extensionless POSIX shim.
+    expect(
+      findExecutable("codex", {
+        platform: "win32",
+        configuredPath: posixShim,
+        env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+        homeDir: root,
+      }),
+    ).toBe(cmdFile);
+
+    // Native .exe wins over .cmd when both exist in the same directory.
+    const exeFile = join(npmDir, "codex.exe");
+    writeFileSync(exeFile, "");
+    expect(
+      findExecutable("codex", {
+        platform: "win32",
+        env: { PATH: npmDir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+        homeDir: root,
+      }),
+    ).toBe(exeFile);
+  });
+});
+
+describe("resolveSpawnCommand", () => {
+  test("unwraps Windows npm .cmd shims to [node.exe, scriptPath, ...args]", () => {
+    const root = makeTempDir();
+    const binDir = join(root, "npm");
+    const scriptDir = join(binDir, "node_modules", "@openai", "codex", "bin");
+    mkdirSync(scriptDir, { recursive: true });
+    const nodeExe = join(binDir, "node.exe");
+    const scriptPath = join(scriptDir, "codex.js");
+    const cmdShim = join(binDir, "codex.cmd");
+    writeFileSync(nodeExe, "");
+    writeFileSync(scriptPath, "// entry\n");
+    writeFileSync(
+      cmdShim,
+      [
+        "@ECHO off",
+        "GOTO start",
+        ":find_dp0",
+        "SET dp0=%~dp0",
+        "EXIT /b",
+        ":start",
+        "SETLOCAL",
+        'IF EXIST "%dp0%\\node.exe" (SET "_prog=%dp0%\\node.exe") ELSE (SET "_prog=node")',
+        'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*',
+      ].join("\r\n"),
+    );
+
+    const specialArgs = [
+      "app-server",
+      "--stdio",
+      "-c",
+      'mcp_servers.baocode={url = "http://127.0.0.1:54354/mcp/0/baocode", enabled = true}',
+    ];
+    const resolved = resolveSpawnCommand(cmdShim, specialArgs, {
+      platform: "win32",
+      env: { PATH: "" },
+    });
+    expect(resolved.command).toBe(nodeExe);
+    expect(resolved.scriptPath).toBe(scriptPath);
+    expect(resolved.args).toEqual([scriptPath, ...specialArgs]);
+
+    // No-op on POSIX even if the filename ends in .cmd.
+    expect(
+      resolveSpawnCommand(cmdShim, specialArgs, { platform: "darwin" }),
+    ).toEqual({ command: cmdShim, args: specialArgs });
+  });
+
+  test("prefers sibling or target .exe directly when unwrapping Windows shims", () => {
     const root = makeTempDir();
     const binDir = join(root, "bin");
-    mkdirSync(binDir);
-    const cmdFile = join(binDir, "agent.cmd");
-    writeFileSync(cmdFile, "@echo off\r\n");
+    const vendorDir = join(root, "vendor");
+    mkdirSync(binDir, { recursive: true });
+    mkdirSync(vendorDir, { recursive: true });
 
-    const found = findExecutable("agent", {
+    const directExe = join(vendorDir, "tool.exe");
+    const wrapperBat = join(binDir, "tool.bat");
+    writeFileSync(directExe, "");
+    writeFileSync(wrapperBat, '@echo off\r\n"%~dp0\\..\\vendor\\tool.exe" %*\r\n');
+    expect(
+      resolveSpawnCommand(wrapperBat, ["--flag", '"quoted"'], { platform: "win32" }),
+    ).toEqual({ command: directExe, args: ["--flag", '"quoted"'] });
+
+    const siblingCmd = join(binDir, "native.cmd");
+    const siblingExe = join(binDir, "native.exe");
+    writeFileSync(siblingCmd, "@echo off\r\n");
+    writeFileSync(siblingExe, "");
+    expect(
+      resolveSpawnCommand(siblingCmd, ["-v"], { platform: "win32" }),
+    ).toEqual({ command: siblingExe, args: ["-v"] });
+  });
+
+  test("unwraps extensionless Windows shim paths, single-line IF EXIST, and npm.cmd SET vars", () => {
+    const root = makeTempDir();
+    const npmDir = join(root, "nodejs");
+    const codexDir = join(npmDir, "node_modules", "@openai", "codex", "bin");
+    const npmCliDir = join(npmDir, "node_modules", "npm", "bin");
+    mkdirSync(codexDir, { recursive: true });
+    mkdirSync(npmCliDir, { recursive: true });
+
+    const nodeExe = join(npmDir, "node.exe");
+    const codexJs = join(codexDir, "codex.js");
+    const npmCliJs = join(npmCliDir, "npm-cli.js");
+    const codexPosix = join(npmDir, "codex");
+    const codexCmd = join(npmDir, "codex.cmd");
+    const npmCmd = join(npmDir, "npm.cmd");
+
+    writeFileSync(nodeExe, "");
+    writeFileSync(codexJs, "// codex\n");
+    writeFileSync(npmCliJs, "// npm\n");
+    writeFileSync(codexPosix, "#!/bin/sh\n");
+    writeFileSync(
+      codexCmd,
+      'IF EXIST "%~dp0\\node.exe" ("%~dp0\\node.exe" "%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js" %*) ELSE (node "%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js" %*)\r\n',
+    );
+    writeFileSync(
+      npmCmd,
+      [
+        "@ECHO OFF",
+        "SETLOCAL",
+        'SET "NODE_EXE=%~dp0\\node.exe"',
+        'SET "NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js"',
+        'IF EXIST "%NPM_PREFIX_NPM_CLI_JS%" (',
+        '  SET "NPM_CLI_JS=%NPM_PREFIX_NPM_CLI_JS%"',
+        ")",
+        '"%NODE_EXE%" "%NPM_CLI_JS%" %*',
+      ].join("\r\n"),
+    );
+
+    // Passing the extensionless path still resolves to codex.cmd and unwraps single-line IF EXIST.
+    const unwrappedCodex = resolveSpawnCommand(codexPosix, ["app-server", "--stdio"], {
       platform: "win32",
-      env: { PATH: binDir, PATHEXT: ".EXE;.CMD;.BAT" },
-      homeDir: root,
+      env: { PATH: "" },
     });
-    expect(found).toBe(cmdFile);
+    expect(unwrappedCodex).toEqual({
+      command: nodeExe,
+      args: [codexJs, "app-server", "--stdio"],
+      scriptPath: codexJs,
+    });
+
+    // Real Windows npm.cmd assigns NPM_CLI_JS via SET and invokes "%NODE_EXE%" "%NPM_CLI_JS%" %*.
+    const unwrappedNpm = resolveSpawnCommand(npmCmd, ["install", "@openai/codex"], {
+      platform: "win32",
+      env: { PATH: "" },
+    });
+    expect(unwrappedNpm).toEqual({
+      command: nodeExe,
+      args: [npmCliJs, "install", "@openai/codex"],
+      scriptPath: npmCliJs,
+    });
   });
 });
 
@@ -698,5 +862,139 @@ describe("MCP loopback & header helpers", () => {
     });
     expect(noCall.servers).toEqual([]);
     await noCall.close();
+  });
+});
+
+import {
+  AccountBalancer,
+  buildBalanceOptions,
+  defaultAccountUsedFraction,
+  isAccountAvailable,
+  type PluginAccountInfo,
+} from "../src/index.ts";
+
+describe("@baocode/kernel-sdk AccountBalancer", () => {
+  const mkAccount = (
+    id: string,
+    opts: Partial<PluginAccountInfo> = {},
+  ): PluginAccountInfo => ({
+    id,
+    label: id,
+    enabled: true,
+    ...opts,
+  });
+
+  test("buildBalanceOptions merges built-in declarative and custom strategies", () => {
+    const opts = buildBalanceOptions({
+      strategies: ["manual", "fill-first", "round-robin", "most-remaining"],
+      customStrategies: [
+        {
+          id: "workspace-first",
+          label: { en: "Workspace first", zh: "工作号优先" },
+          description: { en: "Prefer team seats", zh: "优先用团队席位" },
+        },
+        // Duplicate id ignored
+        { id: "manual", label: "Dup" },
+      ],
+    });
+    expect(opts.map((o) => o.id)).toEqual([
+      "manual",
+      "fill-first",
+      "round-robin",
+      "most-remaining",
+      "workspace-first",
+    ]);
+    expect(opts[4]?.custom).toBe(true);
+    expect(buildBalanceOptions(undefined).map((o) => o.id)).toEqual(["manual"]);
+  });
+
+  test("supports manual, fill-first, round-robin (sticky), most-remaining, and custom resolvers", () => {
+    const now = 1_700_000_000_000;
+    const accounts: PluginAccountInfo[] = [
+      mkAccount("a1", {
+        active: true,
+        quotaGroups: [
+          {
+            name: "Gemini",
+            buckets: [{ id: "5h", window: "5h", name: "5h", remainingFraction: 0.3 }],
+          },
+        ],
+      }),
+      mkAccount("a2", {
+        quotaGroups: [
+          {
+            name: "Gemini",
+            buckets: [{ id: "5h", window: "5h", name: "5h", remainingFraction: 0.9 }],
+          },
+        ],
+      }),
+      mkAccount("a3", { enabled: false }),
+      mkAccount("a4", { limitedUntil: now + 60_000 }),
+    ];
+
+    expect(isAccountAvailable(accounts[0]!, now)).toBe(true);
+    expect(isAccountAvailable(accounts[2]!, now)).toBe(false);
+    expect(isAccountAvailable(accounts[3]!, now)).toBe(false);
+    expect(defaultAccountUsedFraction(accounts[0]!, now)).toBeCloseTo(0.7, 5);
+    expect(defaultAccountUsedFraction(accounts[1]!, now)).toBeCloseTo(0.1, 5);
+
+    const balancer = new AccountBalancer();
+
+    // manual honors activeAccountId
+    expect(
+      balancer.pick({ accounts, strategy: "manual", activeAccountId: "a1", nowMs: now }).accountId,
+    ).toBe("a1");
+
+    // fill-first picks first enabled available account
+    expect(
+      balancer.pick({ accounts, strategy: "fill-first", activeAccountId: "a2", nowMs: now }).accountId,
+    ).toBe("a1");
+    expect(
+      balancer.pick({
+        accounts,
+        strategy: "fill-first",
+        exclude: ["a1"],
+        nowMs: now,
+      }).accountId,
+    ).toBe("a2");
+
+    // most-remaining picks highest remaining (lowest used) and keeps session sticky
+    expect(
+      balancer.pick({ accounts, strategy: "most-remaining", sessionId: "s1", nowMs: now }).accountId,
+    ).toBe("a2");
+    expect(
+      balancer.pick({ accounts, strategy: "most-remaining", sessionId: "s1", nowMs: now }),
+    ).toEqual({ accountId: "a2", strategy: "most-remaining", reason: "sticky" });
+
+    // round-robin rotates across distinct sessions and stays sticky per session
+    balancer.reset();
+    expect(
+      balancer.pick({ accounts, strategy: "round-robin", sessionId: "r1", nowMs: now }).accountId,
+    ).toBe("a1");
+    expect(
+      balancer.pick({ accounts, strategy: "round-robin", sessionId: "r2", nowMs: now }).accountId,
+    ).toBe("a2");
+    expect(
+      balancer.pick({ accounts, strategy: "round-robin", sessionId: "r1", nowMs: now }).accountId,
+    ).toBe("a1");
+
+    // forgetAccount breaks stickiness
+    balancer.forgetAccount("a1");
+    expect(
+      balancer.peek({ accounts, strategy: "round-robin", sessionId: "r1", nowMs: now }).accountId,
+    ).toBe("a1");
+
+    // custom resolver takes precedence for registered strategy id
+    balancer.registerStrategy("always-last", ({ available }) => ({
+      accountId: available[available.length - 1]?.id ?? null,
+      reason: "custom-last",
+    }));
+    expect(
+      balancer.pick({ accounts, strategy: "always-last", nowMs: now }),
+    ).toEqual({
+      accountId: "a2",
+      strategy: "always-last",
+      reason: "custom-last",
+    });
   });
 });

@@ -42,6 +42,19 @@ UpdateRelease _release() {
 }
 
 void main() {
+  test('looks for the app where its own installers put it', () {
+    // BaoCode's may be installed beside it, under names of its own.
+    final setup = File('tool/baocode.iss').readAsStringSync();
+    final id = RegExp(r'\{[0-9a-f-]+\}').firstMatch(windowsUninstallKey)!;
+    expect(setup, contains('AppId={${id[0]}'));
+    final package = File('tool/package_linux_deb.sh').readAsStringSync();
+    expect(package, contains('"\$stage$linuxInstallDirectory"'));
+    expect(
+      package,
+      contains('Package: ${p.basename(linuxInstallDirectory)}\n'),
+    );
+  });
+
   late Directory temp;
 
   setUp(() async {

@@ -1619,7 +1619,7 @@ void main() {
         ..devicePixelRatio = 1
         ..physicalSize = const Size(900, 700);
       addTearDown(tester.view.reset);
-    addTearDown(ChatWordWrap.reset);
+      addTearDown(ChatWordWrap.reset);
       final longLine = List.generate(30, (i) => 'segment_$i').join(' + ');
       final feed = _Feed([
         const UserMessageItem(text: 'Show wide code'),
@@ -1685,7 +1685,7 @@ void main() {
         ..devicePixelRatio = 1
         ..physicalSize = const Size(900, 700);
       addTearDown(tester.view.reset);
-    addTearDown(ChatWordWrap.reset);
+      addTearDown(ChatWordWrap.reset);
       final feed = _Feed([
         const UserMessageItem(text: 'Run command'),
         TerminalItem(
@@ -1804,6 +1804,14 @@ void main() {
     position.jumpTo(position.pixels - 30);
     await tester.pump();
     expect(tester.getRect(bar).top, closeTo(before + 30, 0.5));
+
+    // The wheel over it scrolls the history, as over the text.
+    final wheeled = position.pixels;
+    final wheel = TestPointer(9, PointerDeviceKind.mouse)
+      ..hover(tester.getCenter(bar));
+    await tester.sendEventToBinding(wheel.scroll(const Offset(0, -20)));
+    await tester.pumpAndSettle();
+    expect(position.pixels, lessThan(wheeled));
 
     await tester.tap(quote);
     await tester.pump();

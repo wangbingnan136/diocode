@@ -49,6 +49,7 @@ Future<ClaudeCodeTransport> startPluginTransport(
   if (manager is! IoKernelPluginManager) {
     throw const ClaudeUnavailable('Plugins are only available on desktop.');
   }
+  await manager.ready;
   final record = manager.findByKernelId(pluginId);
   if (record == null) {
     throw ClaudeUnavailable(
@@ -110,11 +111,13 @@ Future<ClaudeCodeTransport> startPluginTransport(
       }
       return session;
     },
-    onModelsChanged: (models, efforts) {
+    onModelsChanged: (models, efforts, {contexts = const {}, fast = const {}}) {
       manager.recordPluginModels(
         canonicalId,
         models,
         efforts: efforts,
+        contexts: contexts,
+        fast: fast,
         host: isRemote ? remoteHost : null,
       );
     },

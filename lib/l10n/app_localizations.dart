@@ -7235,7 +7235,7 @@ abstract class AppLocalizations {
   /// Display name of the built-in Obsidian Indigo dark theme.
   ///
   /// In en, this message translates to:
-  /// **'Obsidian Indigo (Alpha)'**
+  /// **'Obsidian Indigo (Beta)'**
   String get themeObsidianIndigo;
 
   /// A time within half a minute of now.
@@ -7303,6 +7303,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Refresh'**
   String get commonRefresh;
+
+  /// No description provided for @scmRefreshCurrentRepository.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh Current Repository Status'**
+  String get scmRefreshCurrentRepository;
+
+  /// No description provided for @scmRescanProjectRepositories.
+  ///
+  /// In en, this message translates to:
+  /// **'Rescan Project Repositories'**
+  String get scmRescanProjectRepositories;
+
+  /// No description provided for @scmRescanningProjectRepositories.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanning project repositories…'**
+  String get scmRescanningProjectRepositories;
+
+  /// No description provided for @scmRescanProjectRepositoriesTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Find Git repositories in the open project folders and update the repository list.'**
+  String get scmRescanProjectRepositoriesTooltip;
+
+  /// No description provided for @scmRescanRepositoriesFound.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Found 1 new repository.} other{Found {count} new repositories.}}'**
+  String scmRescanRepositoriesFound(int count);
+
+  /// No description provided for @scmRescanRepositoriesUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Repository list is up to date.'**
+  String get scmRescanRepositoriesUpToDate;
+
+  /// No description provided for @scmRescanRepositoriesUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Repository list updated.'**
+  String get scmRescanRepositoriesUpdated;
+
+  /// No description provided for @scmRescanRepositoriesNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No Git repositories found.'**
+  String get scmRescanRepositoriesNone;
+
+  /// No description provided for @scmRescanRepositoriesFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not rescan project repositories: {error}'**
+  String scmRescanRepositoriesFailed(String error);
 
   /// No description provided for @commonMoreActions.
   ///
@@ -12840,7 +12894,7 @@ abstract class AppLocalizations {
   /// No description provided for @updatesSettingsDescription.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode looks for new versions on baocode.dev.'**
+  /// **'DioCode looks for new versions in its GitHub releases.'**
   String get updatesSettingsDescription;
 
   /// No description provided for @updateCurrentVersion.
@@ -12876,37 +12930,37 @@ abstract class AppLocalizations {
   /// No description provided for @updateUpToDate.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode is up to date.'**
+  /// **'DioCode is up to date.'**
   String get updateUpToDate;
 
   /// No description provided for @updateAvailable.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode {version} is available.'**
+  /// **'DioCode {version} is available.'**
   String updateAvailable(String version);
 
   /// No description provided for @updateReady.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode {version} has been downloaded. Restart to update.'**
+  /// **'DioCode {version} has been downloaded. Restart to update.'**
   String updateReady(String version);
 
   /// No description provided for @updateDownloading.
   ///
   /// In en, this message translates to:
-  /// **'Downloading BaoCode {version}…'**
+  /// **'Downloading DioCode {version}…'**
   String updateDownloading(String version);
 
   /// No description provided for @updateDownloadingProgress.
   ///
   /// In en, this message translates to:
-  /// **'Downloading BaoCode {version}… {percent}%'**
+  /// **'Downloading DioCode {version}… {percent}%'**
   String updateDownloadingProgress(String version, int percent);
 
   /// No description provided for @updateMandatory.
   ///
   /// In en, this message translates to:
-  /// **'This version of BaoCode is no longer supported. Update to {version} to keep using it.'**
+  /// **'This version of DioCode is no longer supported. Update to {version} to keep using it.'**
   String updateMandatory(String version);
 
   /// No description provided for @updateRestartNow.
@@ -12936,7 +12990,7 @@ abstract class AppLocalizations {
   /// No description provided for @updateFailed.
   ///
   /// In en, this message translates to:
-  /// **'Couldn\'t update BaoCode: {error}'**
+  /// **'Couldn\'t update DioCode: {error}'**
   String updateFailed(String error);
 
   /// No description provided for @updateCheckFailed.
@@ -12954,13 +13008,13 @@ abstract class AppLocalizations {
   /// No description provided for @updateUnsupported.
   ///
   /// In en, this message translates to:
-  /// **'This build of BaoCode doesn\'t update itself.'**
+  /// **'This build of DioCode doesn\'t update itself.'**
   String get updateUnsupported;
 
   /// No description provided for @updateManual.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode can\'t update itself here ({reason}). Download the new version from baocode.dev.'**
+  /// **'DioCode can\'t update itself here ({reason}). Download the new version from GitHub.'**
   String updateManual(String reason);
 
   /// No description provided for @updateOpenDownloadPage.
@@ -12972,7 +13026,7 @@ abstract class AppLocalizations {
   /// No description provided for @updateUnfinished.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode {version} wasn\'t installed: this is still {current}. Try again from Settings > Updates, or download it from baocode.dev.'**
+  /// **'DioCode {version} wasn\'t installed: this is still {current}. Try again from Settings > Updates, or download it from GitHub.'**
   String updateUnfinished(String version, String current);
 
   /// No description provided for @updateShowLog.
@@ -13002,7 +13056,7 @@ abstract class AppLocalizations {
   /// No description provided for @updateModeDescription.
   ///
   /// In en, this message translates to:
-  /// **'Whether BaoCode looks for new versions by itself (update.mode).'**
+  /// **'Whether DioCode looks for new versions by itself (update.mode).'**
   String get updateModeDescription;
 
   /// The update mode dropdown, as read out.
@@ -25878,6 +25932,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Quota'**
   String get pluginsCapQuota;
+
+  /// No description provided for @pluginsCapAccounts.
+  ///
+  /// In en, this message translates to:
+  /// **'Multi-account'**
+  String get pluginsCapAccounts;
+
+  /// No description provided for @pluginsAccountUse.
+  ///
+  /// In en, this message translates to:
+  /// **'Use'**
+  String get pluginsAccountUse;
+
+  /// No description provided for @pluginsAccountActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Active'**
+  String get pluginsAccountActive;
+
+  /// No description provided for @pluginsAccountRenameTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename account'**
+  String get pluginsAccountRenameTitle;
+
+  /// No description provided for @pluginsAccountRenamePlaceholder.
+  ///
+  /// In en, this message translates to:
+  /// **'Account label'**
+  String get pluginsAccountRenamePlaceholder;
+
+  /// No description provided for @pluginsAccountMoveUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Move up'**
+  String get pluginsAccountMoveUp;
+
+  /// No description provided for @pluginsAccountMoveDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Move down'**
+  String get pluginsAccountMoveDown;
+
+  /// No description provided for @pluginsAccountRemoveConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove account \"{label}\"? Its stored credentials in BaoCode will be deleted.'**
+  String pluginsAccountRemoveConfirm(String label);
 
   /// No description provided for @pluginsCapAuxiliary.
   ///

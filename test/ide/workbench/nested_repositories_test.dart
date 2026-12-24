@@ -111,7 +111,7 @@ void main() {
     final own = FakeGit(testRoot)..status = '## main\x00 M README.md\x00';
     final app = FakeGit(inRoot('app'))
       ..status = '## dev\x00 M main.dart\x00?? new.dart\x00';
-    final workspace = await pumpWorkbench(
+    await pumpWorkbench(
       tester,
       const {'README.md': '', 'app/main.dart': '', 'app/new.dart': ''},
       git: own.repository(),
@@ -143,12 +143,11 @@ void main() {
     expect(find.text('new.dart'), findsNothing);
     expect(_statusBar('main'), findsOneWidget);
 
-    // Picking the repository found in the folder shows its header, branch
-    // and changes alone.
-    final appGit = workspace.repositories
-        .firstWhere((repository) => repository.$1 == inRoot('app'))
-        .$2;
-    workspace.selectRepository(appGit);
+    // Picking the repository found in the folder, in the dropdown, shows its
+    // header, branch and changes alone.
+    await tester.tap(find.byTooltip('Repository'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining(RegExp(r'^app(\s+\(2\))?$')));
     await tester.pumpAndSettle();
     expect(find.byKey(ValueKey('r:$testRoot')), findsNothing);
     final appHeader = find.byKey(ValueKey('r:${inRoot('app')}')).first;

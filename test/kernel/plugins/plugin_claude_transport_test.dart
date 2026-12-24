@@ -15,6 +15,7 @@ import 'package:baocode/kernel/kernel_registry.dart';
 import 'package:baocode/kernel/kernel_types.dart';
 import 'package:baocode/kernel/plugins/kernel_plugin_manager.dart';
 import 'package:baocode/kernel/plugins/plugin_claude_transport.dart';
+import 'package:baocode/kernel/transcript.dart';
 import 'package:baocode/models/model_providers.dart' show ModelProviders;
 import 'package:baocode/remote/remote_plugin_setup_card.dart';
 import 'package:flutter/material.dart' show Icons;
@@ -292,8 +293,10 @@ class _FakePluginManager extends KernelPluginManager {
     this.catalog = const [],
     Map<String, List<KernelOption>> models = const {},
     Map<String, Map<String, List<KernelOption>>> efforts = const {},
+    Map<String, Map<String, List<KernelOption>>> contexts = const {},
   }) : _models = Map.of(models),
-       _efforts = Map.of(efforts);
+       _efforts = Map.of(efforts),
+       _contexts = Map.of(contexts);
 
   @override
   List<InstalledPluginRecord> installed;
@@ -301,14 +304,17 @@ class _FakePluginManager extends KernelPluginManager {
   final List<CatalogEntry> catalog;
   final Map<String, List<KernelOption>> _models;
   final Map<String, Map<String, List<KernelOption>>> _efforts;
+  final Map<String, Map<String, List<KernelOption>>> _contexts;
 
   void setModels(
     String pluginId,
     List<KernelOption> models, [
     Map<String, List<KernelOption>> efforts = const {},
+    Map<String, List<KernelOption>> contexts = const {},
   ]) {
     _models[pluginId] = models;
     if (efforts.isNotEmpty) _efforts[pluginId] = efforts;
+    if (contexts.isNotEmpty) _contexts[pluginId] = contexts;
     notifyListeners();
   }
 
@@ -321,6 +327,12 @@ class _FakePluginManager extends KernelPluginManager {
     String pluginId, {
     String? host,
   }) => _efforts[pluginId] ?? const {};
+
+  @override
+  Map<String, List<KernelOption>> cachedContextsOf(
+    String pluginId, {
+    String? host,
+  }) => _contexts[pluginId] ?? const {};
 
   @override
   Map<String, PluginCliProbe> get cliProbes => const {};
@@ -449,7 +461,8 @@ void main() {
         label: 'Demo',
         store: store,
         handoffDir: p.join(temp.path, 'handoff'),
-        onModelsChanged: (models, _) => reportedModels.add(models),
+        onModelsChanged: (models, _, {contexts = const {}, fast = const {}}) =>
+            reportedModels.add(models),
         createKernel: (ctx) {
           fake = _FakePluginKernel(
             ctx,
@@ -642,6 +655,84 @@ void main() {
       expect(reportedModels.last.single.id, 'm1');
       // No handoff note on an empty initial session.
       expect(fake.sentTurns.single.notes, isEmpty);
+    });
+
+    test('plugin diffs keep numbered hunks live and on replay', () async {
+      final temp = Directory.systemTemp.createTempSync('plg-diff-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final file = p.join(temp.path, 'diff.jsonl');
+      const edit = CodeDiffItem(
+        directory: '/project/src',
+        fileName: 'task.rs',
+        lines: [
+          DiffLine(DiffLineType.context, 9, 'fn run() {'),
+          DiffLine(DiffLineType.removed, 10, '    old();'),
+          DiffLine(DiffLineType.added, 10, '    new();'),
+          DiffLine(DiffLineType.added, 11, ''),
+          DiffLine(DiffLineType.context, 12, '}'),
+          DiffLine(DiffLineType.removed, 40, 'obsolete();'),
+          DiffLine(DiffLineType.added, 41, 'replacement();'),
+        ],
+      );
+      final transport = await PluginClaudeTransport.start(
+        ClaudeLaunch(cwd: temp.path, resume: 'diff', pluginId: 'demo'),
+        pluginId: 'demo',
+        label: 'Demo',
+        store: SessionStore(sessionId: 'diff', cwd: temp.path, file: file),
+        handoffDir: p.join(temp.path, 'handoff'),
+        createKernel: (ctx) => _FakePluginKernel(
+          ctx,
+          onSend: (k, turn) {
+            k.push(ItemUpserted(k.nextSeq, 'edit', edit));
+            k.push(ItemCompleted(k.nextSeq, 'edit', item: edit));
+            k.push(TurnEnded(k.nextSeq, turn.id));
+          },
+        ),
+      );
+      addTearDown(transport.close);
+      final live = transport.messages
+          .takeWhile((m) => m['type'] != 'result')
+          .toList();
+      transport.write({
+        'type': 'user',
+        'uuid': 'turn-diff',
+        'message': {'role': 'user', 'content': 'Edit task.rs'},
+      });
+
+      void check(
+        Iterable<Map<String, Object?>> messages, {
+        required bool replay,
+      }) {
+        final events = <KernelEvent>[];
+        var seq = 0;
+        final translator = ClaudeTranslator(
+          emit: events.add,
+          nextSeq: () => ++seq,
+        )..replaying = replay;
+        for (final message in messages) {
+          translator.translate(message);
+        }
+        final diff = events
+            .whereType<ItemUpserted>()
+            .map((e) => e.item)
+            .whereType<CodeDiffItem>()
+            .single;
+        expect(diff.path, edit.path);
+        expect((diff.added, diff.removed), (3, 2));
+        expect(
+          diff.lines.map((l) => (l.type, l.lineNumber, l.text)),
+          edit.lines.map((l) => (l.type, l.lineNumber, l.text)),
+        );
+        expect(events.whereType<FileEdited>(), hasLength(replay ? 0 : 1));
+      }
+
+      check(await live, replay: false);
+      check(
+        File(file)
+            .readAsLinesSync()
+            .map((s) => jsonDecode(s) as Map<String, Object?>),
+        replay: true,
+      );
     });
 
     test('performs lossless incremental handoff across Claude <-> Plugin switches and resumes remoteSessionId', () async {
@@ -3562,6 +3653,263 @@ void main() {
       expect(settled['exit 7']?.output, 'Exit code 7');
       expect(settled['true']?.status, CommandStatus.succeeded);
       expect(settled['true']?.output, '');
+    });
+
+    test('ClaudeCodeKernel exposes plugin contextSize options, launches with autocompact, and updates live without restart', () async {
+      final manager = _FakePluginManager(
+        installed: [_record('codex', label: 'Codex')],
+        models: {
+          'codex': const [
+            KernelOption(
+              'gpt-6.3-astra',
+              'GPT-6.3 Astra',
+              Icons.hub_outlined,
+              '',
+            ),
+          ],
+        },
+        contexts: {
+          'codex': const {
+            '*': [
+              KernelOption('default', 'Default', Icons.notes_rounded, ''),
+              KernelOption('872000', '872K', Icons.notes_rounded, ''),
+              KernelOption('1000000', '1M', Icons.notes_rounded, ''),
+            ],
+          },
+        },
+      );
+      KernelPluginManager.current = manager;
+      addTearDown(() => KernelPluginManager.current = null);
+
+      final launches = <ClaudeLaunch>[];
+      final transports = <_StubTransport>[];
+      final ref = pluginModelRef('codex', 'gpt-6.3-astra');
+      final kernel = ClaudeCodeKernel(
+        KernelRegistry.claudeCode,
+        KernelContext(cwd: '/tmp/project', settings: {'model': ref}),
+        providers: ModelProviders.memory(),
+        start: (launch) async {
+          launches.add(launch);
+          final t = _StubTransport();
+          transports.add(t);
+          return t;
+        },
+      );
+      addTearDown(kernel.dispose);
+
+      expect(kernel.contextSize.optionsFor(ref).map((o) => o.id).toList(), [
+        'default',
+        '872000',
+        '1000000',
+      ]);
+      expect(kernel.contextSize.selected, 'default');
+      expect(kernel.contextSize.selectedFor(ref), 'default');
+      expect(kernel.contextWindow, 0);
+
+      // Pick 872K before launch: updates contextWindow and launches with autocompact.
+      kernel.contextSize.select(ref, '872000');
+      expect(kernel.contextSize.selected, '872000');
+      expect(kernel.contextWindow, 872000);
+
+      kernel.prepare();
+      for (var i = 0; i < 40 && launches.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(launches, hasLength(1));
+      expect(launches.single.pluginId, 'codex');
+      expect(launches.single.autocompact, 872000);
+
+      // Wait until transport initialized & ready.
+      for (
+        var i = 0;
+        i < 40 && kernel.health.status != KernelHealthStatus.ready;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(kernel.health.status, KernelHealthStatus.ready);
+
+      // Change to 1M mid-session: sends apply_flag_settings without restarting transport.
+      kernel.contextSize.select(ref, '1000000');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(launches, hasLength(1));
+      expect(kernel.contextSize.selected, '1000000');
+      expect(kernel.contextWindow, 1000000);
+      final flagReqs = transports.single.written
+          .where(
+            (m) =>
+                m['type'] == 'control_request' &&
+                (m['request'] as Map?)?['subtype'] == 'apply_flag_settings',
+          )
+          .map((m) => ((m['request']! as Map)['settings']! as Map))
+          .toList();
+      expect(flagReqs.any((s) => s['contextSize'] == '1000000'), isTrue);
+
+      // Switch back to default: forwards 'default' without restart.
+      kernel.contextSize.select(ref, 'default');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(launches, hasLength(1));
+      expect(kernel.contextSize.selected, 'default');
+      final allFlagReqs = transports.single.written
+          .where(
+            (m) =>
+                m['type'] == 'control_request' &&
+                (m['request'] as Map?)?['subtype'] == 'apply_flag_settings',
+          )
+          .map((m) => ((m['request']! as Map)['settings']! as Map))
+          .toList();
+      expect(allFlagReqs.any((s) => s['contextSize'] == 'default'), isTrue);
+    });
+
+    test('keeps concurrent interleaved text and thinking items intact without fragmenting messages', () async {
+      final temp = await Directory.systemTemp.createTemp('pct-interleave-');
+      addTearDown(() => temp.delete(recursive: true));
+      final store = SessionStore(sessionId: 'sess-il', cwd: temp.path);
+
+      final transport = await PluginClaudeTransport.start(
+        ClaudeLaunch(cwd: temp.path, pluginId: 'codex', model: 'gpt-6.3'),
+        pluginId: 'codex',
+        label: 'Codex',
+        store: store,
+        createKernel: (ctx) => _FakePluginKernel(
+          ctx,
+          onSend: (k, turn) {
+            // Start thinking + two concurrent text items and interleave deltas.
+            k.push(
+              ItemUpserted(
+                k.nextSeq,
+                'th-1',
+                const ThinkingItem(text: '', tokens: 0),
+                streaming: true,
+              ),
+            );
+            k.push(
+              ItemUpserted(
+                k.nextSeq,
+                'msg-a',
+                const AssistantTextItem(''),
+                streaming: true,
+              ),
+            );
+            k.push(
+              ItemUpserted(
+                k.nextSeq,
+                'msg-b',
+                const AssistantTextItem(''),
+                streaming: true,
+              ),
+            );
+            k.push(TextDelta(k.nextSeq, 'th-1', 0, 'think-1 '));
+            k.push(TextDelta(k.nextSeq, 'msg-a', 0, '[配对实验](/Users/a/TLS_T'));
+            k.push(TextDelta(k.nextSeq, 'msg-b', 0, '[main.tex](/Users/a/'));
+            k.push(TextDelta(k.nextSeq, 'th-1', 8, 'think-2'));
+            k.push(TextDelta(k.nextSeq, 'msg-a', 20, 'icket/eval.tex#L1)'));
+            k.push(TextDelta(k.nextSeq, 'msg-b', 19, 'main.tex#L2)'));
+            k.push(ItemCompleted(k.nextSeq, 'th-1'));
+            k.push(
+              ItemCompleted(
+                k.nextSeq,
+                'msg-a',
+                item: const AssistantTextItem(
+                  '[配对实验](/Users/a/TLS_Ticket/eval.tex#L1)',
+                ),
+              ),
+            );
+            k.push(
+              ItemCompleted(
+                k.nextSeq,
+                'msg-b',
+                item: const AssistantTextItem(
+                  '[main.tex](/Users/a/main.tex#L2)',
+                ),
+              ),
+            );
+
+            // Thinking item interrupted by a tool call retains thinking kind & offset.
+            k.push(
+              ItemUpserted(
+                k.nextSeq,
+                'th-2',
+                const ThinkingItem(text: '', tokens: 0),
+                streaming: true,
+              ),
+            );
+            k.push(TextDelta(k.nextSeq, 'th-2', 0, 'part-one '));
+            k.push(
+              ItemUpserted(
+                k.nextSeq,
+                'tool-1',
+                const ToolCallItem(
+                  kind: ToolKind.read,
+                  target: 'main.tex',
+                  status: ToolStatus.succeeded,
+                ),
+              ),
+            );
+            k.push(TextDelta(k.nextSeq, 'th-2', 9, 'part-two'));
+            k.push(ItemCompleted(k.nextSeq, 'th-2'));
+            k.push(TurnEnded(k.nextSeq, turn.id));
+          },
+        ),
+      );
+      addTearDown(transport.close);
+
+      var seq = 0;
+      final transcript = Transcript(historyCount: 0);
+      final translator = ClaudeTranslator(
+        emit: transcript.apply,
+        nextSeq: () => ++seq,
+      )..turnId = 'turn-il';
+      final sub = transport.messages.listen(translator.translate);
+      addTearDown(sub.cancel);
+
+      final done = transport.messages.firstWhere((m) => m['type'] == 'result');
+      transport.write({
+        'type': 'user',
+        'uuid': 'turn-il',
+        'message': {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'check paper'},
+          ],
+        },
+      });
+      await done;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final items = [for (final (_, item) in transcript.liveItems) item];
+      final textItems = items
+          .whereType<AssistantTextItem>()
+          .map((e) => e.raw)
+          .toList();
+      expect(textItems, [
+        '[配对实验](/Users/a/TLS_Ticket/eval.tex#L1)',
+        '[main.tex](/Users/a/main.tex#L2)',
+      ]);
+
+      // Interrupted thinking never leaked into AssistantTextItem.
+      final thinkingTexts = items
+          .whereType<ThinkingItem>()
+          .map((e) => e.text)
+          .toList();
+      expect(thinkingTexts, ['think-1 think-2', 'part-one ', 'part-two']);
+
+      // SessionStore persists only the 2 complete text blocks (no unsigned thinking).
+      final storedTexts = <String>[];
+      for (final entry in store.chain) {
+        if (entry['type'] != 'assistant') continue;
+        final content = ((entry['message'] as Map?)?['content'] as List?) ?? [];
+        for (final block in content) {
+          if (block is Map && block['type'] == 'text') {
+            storedTexts.add(block['text'] as String);
+          }
+          expect((block as Map)['type'], isNot('thinking'));
+        }
+      }
+      expect(storedTexts, [
+        '[配对实验](/Users/a/TLS_Ticket/eval.tex#L1)',
+        '[main.tex](/Users/a/main.tex#L2)',
+      ]);
     });
   });
 }

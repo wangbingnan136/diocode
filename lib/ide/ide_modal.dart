@@ -533,6 +533,7 @@ class IdeModalSurface extends StatelessWidget {
     return OpticalDialogSurface.wrap(
       borderRadius: radius,
       withMaterial: true,
+      enableHoverRim: true,
       child: child,
       fallback: (body) => _solidSurface(context, radius, body),
     );

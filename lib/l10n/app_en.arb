@@ -2945,7 +2945,7 @@
   "themeAuto": "Auto",
   "themeFollowSystem": "Follow system",
   "themeSelectPlaceholder": "Select Color Theme",
-  "themeObsidianIndigo": "Obsidian Indigo (Alpha)",
+  "themeObsidianIndigo": "Obsidian Indigo (Beta)",
   "@themeObsidianIndigo": {
     "description": "Display name of the built-in Obsidian Indigo dark theme."
   },
@@ -3056,6 +3056,17 @@
     }
   },
   "commonRefresh": "Refresh",
+  "scmRefreshCurrentRepository": "Refresh Current Repository Status",
+  "scmRescanProjectRepositories": "Rescan Project Repositories",
+  "scmRescanningProjectRepositories": "Scanning project repositories…",
+  "scmRescanProjectRepositoriesTooltip": "Find Git repositories in the open project folders and update the repository list.",
+  "scmRescanRepositoriesFound": "{count, plural, =1{Found 1 new repository.} other{Found {count} new repositories.}}",
+  "@scmRescanRepositoriesFound": {"placeholders": {"count": {"type": "int"}}},
+  "scmRescanRepositoriesUpToDate": "Repository list is up to date.",
+  "scmRescanRepositoriesUpdated": "Repository list updated.",
+  "scmRescanRepositoriesNone": "No Git repositories found.",
+  "scmRescanRepositoriesFailed": "Could not rescan project repositories: {error}",
+  "@scmRescanRepositoriesFailed": {"placeholders": {"error": {"type": "String"}}},
   "commonMoreActions": "More Actions...",
   "commonCollapseAll": "Collapse All",
   "commonYes": "Yes",
@@ -5573,7 +5584,7 @@
   "modelsAuxiliaryBuiltin": "Claude Code Haiku (this machine's setup)",
   "settingsSectionUpdates": "Updates",
   "updatesSettingsTitle": "Updates",
-  "updatesSettingsDescription": "BaoCode looks for new versions on baocode.dev.",
+  "updatesSettingsDescription": "DioCode looks for new versions in its GitHub releases.",
   "updateCurrentVersion": "Current Version",
   "updateLastChecked": "Last checked {time}",
   "@updateLastChecked": {
@@ -5589,8 +5600,8 @@
     "description": "The settings page's button."
   },
   "updateChecking": "Checking for updates…",
-  "updateUpToDate": "BaoCode is up to date.",
-  "updateAvailable": "BaoCode {version} is available.",
+  "updateUpToDate": "DioCode is up to date.",
+  "updateAvailable": "DioCode {version} is available.",
   "@updateAvailable": {
     "placeholders": {
       "version": {
@@ -5598,7 +5609,7 @@
       }
     }
   },
-  "updateReady": "BaoCode {version} has been downloaded. Restart to update.",
+  "updateReady": "DioCode {version} has been downloaded. Restart to update.",
   "@updateReady": {
     "placeholders": {
       "version": {
@@ -5606,7 +5617,7 @@
       }
     }
   },
-  "updateDownloading": "Downloading BaoCode {version}…",
+  "updateDownloading": "Downloading DioCode {version}…",
   "@updateDownloading": {
     "placeholders": {
       "version": {
@@ -5614,7 +5625,7 @@
       }
     }
   },
-  "updateDownloadingProgress": "Downloading BaoCode {version}… {percent}%",
+  "updateDownloadingProgress": "Downloading DioCode {version}… {percent}%",
   "@updateDownloadingProgress": {
     "placeholders": {
       "version": {
@@ -5625,7 +5636,7 @@
       }
     }
   },
-  "updateMandatory": "This version of BaoCode is no longer supported. Update to {version} to keep using it.",
+  "updateMandatory": "This version of DioCode is no longer supported. Update to {version} to keep using it.",
   "@updateMandatory": {
     "placeholders": {
       "version": {
@@ -5637,7 +5648,7 @@
   "updateLater": "Later",
   "updateSkip": "Skip This Version",
   "updateSkippedNote": "You skipped this version: it is not offered again, but can still be installed here.",
-  "updateFailed": "Couldn't update BaoCode: {error}",
+  "updateFailed": "Couldn't update DioCode: {error}",
   "@updateFailed": {
     "placeholders": {
       "error": {
@@ -5654,8 +5665,8 @@
     }
   },
   "updateDisabled": "Updates are turned off (update.mode is \"none\").",
-  "updateUnsupported": "This build of BaoCode doesn't update itself.",
-  "updateManual": "BaoCode can't update itself here ({reason}). Download the new version from baocode.dev.",
+  "updateUnsupported": "This build of DioCode doesn't update itself.",
+  "updateManual": "DioCode can't update itself here ({reason}). Download the new version from GitHub.",
   "@updateManual": {
     "placeholders": {
       "reason": {
@@ -5664,7 +5675,7 @@
     }
   },
   "updateOpenDownloadPage": "Open Download Page",
-  "updateUnfinished": "BaoCode {version} wasn't installed: this is still {current}. Try again from Settings > Updates, or download it from baocode.dev.",
+  "updateUnfinished": "DioCode {version} wasn't installed: this is still {current}. Try again from Settings > Updates, or download it from GitHub.",
   "@updateUnfinished": {
     "placeholders": {
       "version": {
@@ -5686,7 +5697,7 @@
     }
   },
   "updateMode": "Update Mode",
-  "updateModeDescription": "Whether BaoCode looks for new versions by itself (update.mode).",
+  "updateModeDescription": "Whether DioCode looks for new versions by itself (update.mode).",
   "updateModeLabel": "Update Mode: {name}",
   "@updateModeLabel": {
     "description": "The update mode dropdown, as read out.",
@@ -10025,6 +10036,21 @@
   "pluginsCapSwarm": "Multi-agent swarm",
   "pluginsCapSubagents": "Subagents",
   "pluginsCapQuota": "Quota",
+  "pluginsCapAccounts": "Multi-account",
+  "pluginsAccountUse": "Use",
+  "pluginsAccountActive": "Active",
+  "pluginsAccountRenameTitle": "Rename account",
+  "pluginsAccountRenamePlaceholder": "Account label",
+  "pluginsAccountMoveUp": "Move up",
+  "pluginsAccountMoveDown": "Move down",
+  "pluginsAccountRemoveConfirm": "Remove account \"{label}\"? Its stored credentials in BaoCode will be deleted.",
+  "@pluginsAccountRemoveConfirm": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
   "pluginsCapAuxiliary": "Auxiliary prompts",
   "pluginsCapRemote": "Remote hosts",
   "pluginsCapAuth": "Authentication",

@@ -1873,7 +1873,7 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pump();
-        expect(copied, original.replaceAll('`', ' '));
+        expect(copied, original.replaceAll('`', ''));
         await tester.pump(const Duration(milliseconds: 500));
       }
     });

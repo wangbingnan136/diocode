@@ -6,15 +6,21 @@ import 'package:path/path.dart' as p;
 
 import '../channel/channel_setup.dart' show ChannelSetup;
 import 'update_io.dart';
+import 'update_manifest.dart';
 import 'update_service.dart';
 import 'version.dart';
 
-/// DioCode releases are installed from GitHub. Never use the upstream
-/// manifest by default, even in release mode.
+/// What updates the app where it runs: the platform's download, and what
+/// installs it. Null where there are none: not macOS, Windows or Linux, or a
+/// debug build (which would replace the build folder's app), unless
+/// [manifestUrlVariable] points at a manifest to try.
 PlatformUpdates? platformUpdates({required String updatesDirectory}) {
-  final override = Platform.environment['DIOCODE_UPDATE_URL']?.trim() ?? '';
-  if (override.isEmpty) return null;
-  final manifestUrl = Uri.tryParse(override);
+  final environment = Platform.environment;
+  final override = environment[manifestUrlVariable]?.trim() ?? '';
+  if (!kReleaseMode && override.isEmpty) return null;
+  final manifestUrl = Uri.tryParse(
+    override.isEmpty ? defaultManifestUrl : override,
+  );
   if (manifestUrl == null) return null;
   final executable = Platform.resolvedExecutable;
   final UpdateInstaller installer;
@@ -35,7 +41,7 @@ PlatformUpdates? platformUpdates({required String updatesDirectory}) {
     installer = WindowsUpdateInstaller(
       executable: executable,
       pid: pid,
-      environment: Platform.environment,
+      environment: environment,
       updatesDirectory: updatesDirectory,
     );
   } else if (Platform.isLinux) {
@@ -57,7 +63,7 @@ PlatformUpdates? platformUpdates({required String updatesDirectory}) {
     manifestUrl: manifestUrl,
     backend: IoUpdateBackend(
       directory: updatesDirectory,
-      userAgent: 'BaoCode/$currentAppVersion ($edition)',
+      userAgent: 'DioCode/$currentAppVersion ($edition)',
     ),
     installer: installer,
   );
@@ -198,7 +204,7 @@ class WindowsUpdateInstaller implements UpdateInstaller {
     final uninstaller = File(p.join(p.dirname(executable), 'unins000.exe'));
     if (!await uninstaller.exists()) {
       throw const ManualUpdateRequired(
-        'BaoCode was not installed by its installer',
+        'DioCode was not installed by its installer',
       );
     }
     final arguments = windowsInstallerArguments(
@@ -215,7 +221,7 @@ class WindowsUpdateInstaller implements UpdateInstaller {
 /// tool/baocode.iss's AppId, which never changes.
 const windowsUninstallKey =
     r'Software\Microsoft\Windows\CurrentVersion\Uninstall\'
-    '{6fdd732b-95c6-4c37-af6f-ff574358deb5}_is1';
+    '{ea4db30e-c3a4-4147-b5c8-e981a6075823}_is1';
 
 /// Whether [executable] is under one of the Program Files folders, where
 /// a per-machine install puts it.
@@ -295,11 +301,11 @@ class MacUpdateInstaller implements UpdateInstaller {
   Future<PreparedUpdate> prepare(String file, UpdateRelease release) async {
     final app = appBundle;
     if (p.extension(app) != '.app') {
-      throw const ManualUpdateRequired('BaoCode is not in an app bundle');
+      throw const ManualUpdateRequired('DioCode is not in an app bundle');
     }
     if (app.contains('/AppTranslocation/')) {
       throw const ManualUpdateRequired(
-        'macOS runs BaoCode from a temporary place: move it to Applications',
+        'macOS runs DioCode from a temporary place: move it to Applications',
       );
     }
     if (!await _writable(p.dirname(app))) {
@@ -465,7 +471,7 @@ rm -f "\$0"
 // --- Linux -------------------------------------------------------------------
 
 /// Where the package (tool/package_linux_deb.sh) installs the app.
-const linuxInstallDirectory = '/opt/baocode';
+const linuxInstallDirectory = '/opt/diocode';
 
 /// The Linux build an app updates to: the one for the processor.
 @visibleForTesting
@@ -488,7 +494,7 @@ class LinuxUpdateInstaller implements UpdateInstaller {
     this.pkexec = '/usr/bin/pkexec',
   });
 
-  /// `/opt/baocode/baocode`, where the package put it.
+  /// `/opt/diocode/baocode`, where the package put it.
   final String executable;
   final int pid;
 
@@ -507,7 +513,7 @@ class LinuxUpdateInstaller implements UpdateInstaller {
   Future<PreparedUpdate> prepare(String file, UpdateRelease release) async {
     if (p.dirname(executable) != linuxInstallDirectory || !await _packaged()) {
       throw const ManualUpdateRequired(
-        'BaoCode was not installed by its package',
+        'DioCode was not installed by its package',
       );
     }
     if (!await File(pkexec).exists()) {
@@ -533,7 +539,7 @@ class LinuxUpdateInstaller implements UpdateInstaller {
       final result = await processes.run('dpkg-query', [
         '-W',
         r'-f=${Status}',
-        'baocode',
+        'diocode',
       ]);
       return result.exitCode == 0 &&
           '${result.stdout}'.contains('install ok installed');

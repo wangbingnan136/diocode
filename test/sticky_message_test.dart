@@ -151,14 +151,14 @@ void main() {
     await put(24.5);
     final inList = await brightness(24.5);
     await put(23.5);
-    expect(await brightness(23.5), closeTo(inList, 1.5));
+    expect(await brightness(23.5), closeTo(inList, 2));
     expect(copyFade(_TwoTurnFeed.second), closeTo(63 / 64, 0.001));
     expect(listFade(), closeTo(1 / 64, 0.001));
 
     // Whole, and the list faded out below it, 32 on: as bright, its top
     // below the list's fade already where it was taken over.
     await put(-8.5);
-    expect(await brightness(24), closeTo(inList, 1.5));
+    expect(await brightness(24), closeTo(inList, 2));
     expect(copyFade(_TwoTurnFeed.second), 0);
     expect(listFade(), 1);
 

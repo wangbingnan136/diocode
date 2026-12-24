@@ -9,6 +9,7 @@ export type {
   AssistantDoneOptions,
   AssistantTextItem,
   AuxiliaryPromptParams,
+  BuiltinAccountBalanceStrategy,
   CacheTokens,
   ChatItem,
   ChoiceState,
@@ -28,6 +29,7 @@ export type {
   FileEditedOptions,
   FileOriginal,
   ForeignBrief,
+  ForeignBriefCommand,
   ForeignBriefFile,
   ForeignBriefSkill,
   HealthCheckResult,
@@ -37,6 +39,7 @@ export type {
   InteractionAnswer,
   InteractionRequest,
   KernelActivityKind,
+  KernelAccountsHandler,
   KernelCapability,
   KernelCatalog,
   KernelChoiceKind,
@@ -69,6 +72,16 @@ export type {
   NoticeKind,
   PlanItem,
   PlanStatus,
+  PluginAccountActionKind,
+  PluginAccountActionParams,
+  PluginAccountActionResult,
+  PluginAccountBalanceOption,
+  PluginAccountInfo,
+  PluginAccountSelectParams,
+  PluginAccountSelectResult,
+  PluginAccountsManifest,
+  PluginAccountsSnapshot,
+  PluginAccountStatus,
   PluginActionResult,
   PluginActionSpec,
   PluginCliSpec,
@@ -112,6 +125,18 @@ export type {
 } from "./types.ts";
 
 export {
+  AccountBalancer,
+  BUILTIN_ACCOUNT_BALANCE_STRATEGIES,
+  buildBalanceOptions,
+  defaultAccountUsedFraction,
+  isAccountAvailable,
+  isBuiltinBalanceStrategy,
+} from "./balancer.ts";
+export type {
+  AccountBalanceCustomResolver,
+  AccountBalancePickOptions,
+} from "./balancer.ts";
+export {
   formatForeignBriefBody,
   formatForeignBriefReminder,
 } from "./brief.ts";
@@ -133,9 +158,14 @@ export {
   parseCliArgs,
   parseUnifiedDiff,
   resolveLocalized,
+  resolveSpawnCommand,
   splitPath,
 } from "./utils.ts";
-export type { FindExecutableOptions } from "./utils.ts";
+export type {
+  FindExecutableOptions,
+  ResolvedSpawnCommand,
+  ResolveSpawnCommandOptions,
+} from "./utils.ts";
 
 /**
  * Identity helper providing TypeScript inference and editor autocompletion
