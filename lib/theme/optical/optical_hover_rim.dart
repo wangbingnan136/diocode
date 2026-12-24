@@ -176,8 +176,11 @@ class _OpticalSyncScopeState extends State<OpticalSyncScope>
     }
     // Keep the outer widget structure stable across theme switches so toggling
     // between optical and non-optical themes never unmounts child subtrees.
+    // Follows the pointer all over, and is hit where its child is. With
+    // `opaque: false` it never is, and what is around it misses the click:
+    // the side panel, say, would not take the focus.
     return MouseRegion(
-      opaque: false,
+      hitTestBehavior: HitTestBehavior.translucent,
       onEnter: active ? (e) => _queuePtr(e.position, true) : null,
       onHover: active ? (e) => _queuePtr(e.position, false) : null,
       onExit: active ? (_) => _queuePtr(null, false) : null,
