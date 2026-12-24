@@ -726,7 +726,8 @@ void main() {
   testWidgets(
     'UsagePluginAccountsSection aggregates pooled quotas across Antigravity and Codex accounts',
     (tester) async {
-      final now = DateTime.utc(2026, 12, 21, 12, 0);
+      // The section reads the clock itself: a fixed day is past its reset.
+      final now = DateTime.now();
       final agySnap = _antigravitySnapshot(
         resetAt: now.add(const Duration(hours: 2, minutes: 7)),
       );
