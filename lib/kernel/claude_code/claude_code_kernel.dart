@@ -4972,6 +4972,7 @@ class ClaudeCodeKernel
               variants.first.description,
               group: _builtinGroup,
               iconBuilder: _modelIcon(builtinProviderId, id),
+              standsFor: variants.first.resolved,
             ),
       for (final provider in providers)
         for (final info in provider.enabledModels)
