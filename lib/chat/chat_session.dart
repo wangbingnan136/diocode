@@ -1380,9 +1380,11 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
     final turn = KernelTurn(
       id: newTurnId(),
       // Pastes too long to send, kept in files the agent reads; a remote
-      // project's agent cannot, and is sent them.
+      // project's agent cannot, and is sent them inline.
       text: switch (kernelContext.cwd) {
-        final cwd? when RemoteLocation.isRemote(cwd) => message.text.trim(),
+        final cwd? when RemoteLocation.isRemote(cwd) => PasteStore.inline(
+          message.text.trim(),
+        ),
         _ => PasteStore.offload(message.text.trim()),
       },
       mentions: message.mentions,
