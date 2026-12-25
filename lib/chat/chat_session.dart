@@ -23,6 +23,7 @@ import 'open_editor.dart';
 import 'reply_suggestions.dart';
 import 'review/change_review.dart';
 import 'review/review_store.dart';
+import 'turn_notes.dart';
 
 /// Opens the review of a project's changes (see [ChangeReview.open]).
 typedef ChangeReviewOpener = Future<ChangeReview?> Function(
@@ -1387,6 +1388,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
         ..._placeNotes(from),
         if (editor != null) ..._editorNotes(editor()),
         if (from != null) ..._suggestionNotes(),
+        ...TurnNotes.of(this, message.text),
       ],
     );
     _kernel.send(turn);
