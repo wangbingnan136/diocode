@@ -41,6 +41,39 @@ void main() {
 
   setUp(() => swarm(['parser', 'docs']));
 
+  group('files', () {
+    test('are the first one\'s who changes them, until their turn ends, '
+        'however it does', () {
+      for (final how in SwarmTurnEnd.values) {
+        board.turnStarted('parser');
+        expect(board.claim('parser', '/app/reader.go'), isNull);
+        expect(board.claim('parser', '/app/reader.go'), isNull);
+        expect(board.claim('docs', '/app/./reader.go'), 'parser');
+        expect(board.claim('docs', '/app/lexer.go'), isNull);
+        board.turnEnded('parser', how);
+        expect(board.claim('docs', '/app/reader.go'), isNull, reason: '$how');
+        board
+          ..turnEnded('docs', SwarmTurnEnd.replied)
+          ..turnStarted('docs');
+      }
+    });
+
+    test('of one that was ended are free; a working copy has its own', () {
+      board
+        ..claim('parser', '/app/reader.go')
+        ..kill('parser');
+      expect(board.claim('docs', '/app/reader.go'), isNull);
+      expect(board.claim('docs', '/app-copy/reader.go'), isNull);
+    });
+
+    test('are not kept by one in no turn, which has no end to let go at', () {
+      board.turnEnded('docs', SwarmTurnEnd.replied);
+      expect(board.claim('docs', '/app/reader.go'), isNull);
+      expect(board.claim('parser', '/app/reader.go'), isNull);
+      expect(board.claim('docs', '/app/reader.go'), 'parser');
+    });
+  });
+
   group('briefs', () {
     test('are on the board, ring nobody, and are nothing to read', () {
       expect(

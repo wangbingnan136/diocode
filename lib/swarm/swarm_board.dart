@@ -5,6 +5,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:path/path.dart' as p;
+
 import 'swarm_model.dart' show parseMentions;
 
 /// Why the board does not do as asked, as the agent asking is told.
@@ -351,7 +353,30 @@ class SwarmBoard {
       ..wake = SwarmWake.mentions
       ..failure = null
       ..unposted = null;
+    _letGo(name);
   }
+
+  // --- Who changes what ---------------------------------------------------
+
+  /// Who is changing which file, by its path: whoever wrote it first, until
+  /// their turn ends. Not kept: nobody is in a turn as the app starts.
+  final Map<String, String> _changing = {};
+
+  /// [name] is about to change the file at [path], absolute (a working copy
+  /// of its own has files of its own). It is theirs from then on, till their
+  /// turn ends; null for that, else who has it.
+  String? claim(String name, String path) {
+    final file = p.canonicalize(path);
+    final has = _changing[file];
+    if (has != null && has != name) return has;
+    // One not in a turn has no end of it to let go at.
+    if (members[name] case final member? when !member.asleep) {
+      _changing[file] = name;
+    }
+    return null;
+  }
+
+  void _letGo(String name) => _changing.removeWhere((_, who) => who == name);
 
   // --- What is said ------------------------------------------------------
 
@@ -582,6 +607,7 @@ class SwarmBoard {
   /// once, one that calls on it and that it left unread: once per post, or
   /// one that never reads it would be woken for ever. Null for none.
   SwarmPost? turnEnded(String name, SwarmTurnEnd how, {String? said}) {
+    _letGo(name);
     final member = members[name]!;
     if (member.killed) return null;
     final wake = member._asked ?? SwarmWake.mentions;

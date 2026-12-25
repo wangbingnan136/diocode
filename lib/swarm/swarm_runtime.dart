@@ -8,6 +8,7 @@ import '../chat/chat_session.dart';
 import '../chat/turn_notes.dart';
 import '../kernel/agent_kernel.dart';
 import '../kernel/claude_code/claude_sdk_tools.dart';
+import '../kernel/edit_refusals.dart';
 import '../kernel/kernel_types.dart';
 import '../kernel/plugins/plugin_model_ref.dart';
 import '../remote/remote_location.dart';
@@ -60,6 +61,7 @@ class SwarmRuntime extends ChangeNotifier {
       ..endsQuietly = _endsQuietly;
     TurnNotes.register(feature, _noteFor);
     ClaudeSdkTools.refuse(feature, _refuses);
+    EditRefusals.register(feature, _keepsFrom);
     final kept = await files?.load() ?? const {};
     if (_disposed) return;
     for (final MapEntry(key: id, value: board) in kept.entries) {
@@ -78,6 +80,7 @@ class SwarmRuntime extends ChangeNotifier {
       ..endsQuietly = null;
     TurnNotes.unregister(feature);
     ClaudeSdkTools.refuse(feature, null);
+    EditRefusals.unregister(feature);
     for (final swarm in swarms.values) {
       for (final member in swarm.board.liveWorkers) {
         final thread = threadOf(swarm, member.name);
@@ -183,6 +186,19 @@ class SwarmRuntime extends ChangeNotifier {
     final (_, member) = memberOf(call.sessionId) ?? (null, null);
     if (member == null || member.isCoordinator || member.killed) return null;
     return 'Not for a worker of a swarm: ask on the board (post_message).';
+  }
+
+  /// Two members do not write one file at once: it is the first one's till
+  /// their turn ends ([SwarmBoard.claim]).
+  String? _keepsFrom(String? session, String path) {
+    final (swarm, member) = memberOf(session) ?? (null, null);
+    if (swarm == null || member == null || member.killed) return null;
+    final has = swarm.board.claim(member.name, path);
+    if (has == null) return null;
+    return 'Not written: @$has is changing $path, and has it until its turn '
+        'ends. Do not write it another way. Go on with what else is yours; '
+        'for this file, post `@$has` what you need changed in it, or that '
+        'they call on you once they are done, and end your turn.';
   }
 
   static final _notForWorkers = RegExp(r'^(?:session|schedule|plugin)_');

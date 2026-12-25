@@ -278,6 +278,36 @@ void main() {
     expect(of(docs), 'default');
   });
 
+  test('a file is the first one\'s who writes it, until their turn ends: '
+      'another\'s edit is turned down, and they are told by whom', () async {
+    final (lead, [parser, docs]) = await swarmOf(['parser', 'docs']);
+    final file = p.join(folder, 'reader.go');
+    expect(await agentOf(parser).edit(file), isNull);
+    expect(await agentOf(parser).edit(file), isNull, reason: 'its own');
+    expect(
+      await agentOf(docs).edit(p.join(folder, 'lib', '..', 'reader.go')),
+      startsWith('Not written: @parser is changing'),
+    );
+    expect(await agentOf(docs).edit(p.join(folder, 'README.md')), isNull);
+    // The lead's as well, once it is in a turn of its own.
+    lead.session.send(const ComposerMessage(text: 'and the README?'));
+    await until(() => lead.session.isStreaming);
+    expect(
+      await agentOf(lead).edit(p.join(folder, 'README.md')),
+      startsWith('Not written: @docs'),
+    );
+    // One of no swarm is none of its business.
+    final other = await asked('fix reader.go');
+    expect(await agentOf(other).edit(file), isNull);
+
+    agentOf(parser).reply('Done.');
+    await until(() => !parser.session.isStreaming);
+    expect(await agentOf(docs).edit(file), isNull);
+    // Ended in the middle of it, it has it no more either.
+    await swarm(lead.id, {'action': 'kill', 'name': 'docs'});
+    expect(await agentOf(lead).edit(file), isNull);
+  });
+
   test('a post wakes the one asleep it calls on, with its number alone; one in '
       'a turn once that is over', () async {
     final (lead, [parser, docs]) = await swarmOf(['parser', 'docs']);
@@ -885,6 +915,24 @@ class _Agent implements ClaudeCodeTransport {
           }
           when id.startsWith('leave'):
         allowed++;
+      case {
+            'type': 'control_response',
+            'response': {
+              'request_id': final String id,
+              'response': final Map<Object?, Object?> answer,
+            },
+          }
+          when _edits.containsKey(id):
+        _edits.remove(id)!.complete(switch (answer) {
+          {
+            'hookSpecificOutput': {
+              'permissionDecision': 'deny',
+              'permissionDecisionReason': final String why,
+            },
+          } =>
+            why,
+          _ => null,
+        });
       default:
         _mock.write(message);
     }
@@ -918,6 +966,26 @@ class _Agent implements ClaudeCodeTransport {
       'tool_use_id': 'tool$_count',
     },
   });
+
+  final Map<String, Completer<String?>> _edits = {};
+
+  /// Writes [path], as far as it is let: why it is not; null when it is.
+  Future<String?> edit(String path) {
+    final id = 'edit${++_count}';
+    _emit({
+      'type': 'control_request',
+      'request_id': id,
+      'request': {
+        'subtype': 'hook_callback',
+        'callback_id': 'baocode-before-edit',
+        'input': {
+          'tool_name': 'Edit',
+          'tool_input': {'file_path': path},
+        },
+      },
+    });
+    return (_edits[id] = Completer()).future;
+  }
 
   /// Ends its turn on [error].
   void fail(String error) {
