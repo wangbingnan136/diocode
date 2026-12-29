@@ -1145,117 +1145,111 @@ done
       },
     );
 
-    test(
-      'shares cached discovery across projects for user remote HTTP servers only',
-      () async {
-        writeJson(p.join(home, '.claude.json'), {
-          'mcpServers': {
-            'remoteDocs': {
-              'type': 'http',
-              'url': 'https://mcp.example.com/mcp',
-            },
-            'localHttp': {
-              'type': 'http',
-              'url': 'http://127.0.0.1:4321/mcp',
-            },
-          },
-        });
-        final memory = Directory(p.join(root.path, 'memory-remote'));
-        var ready = Completer<void>()..complete();
-        McpBridge open(String project) {
-          final bridge = McpBridge.discover(
-            environment: env,
-            cwd: project,
-            memoryDir: memory.path,
-            transportFactory:
-                (
-                  server, {
-                  required environment,
-                  required commandEnvironment,
-                  required cwd,
-                  oauth,
-                }) => _FakeTransport(
-                  onStart: () => ready.future,
-                  onSend: (self, msg) async {
-                    if (msg['id'] == null) return;
-                    final params = asMap(msg['params']);
-                    self.emit({
-                      'jsonrpc': '2.0',
-                      'id': msg['id'],
-                      'result': switch (msg['method']) {
-                        'initialize' => {
-                          'protocolVersion': params['protocolVersion'],
-                          'instructions': 'hello-${server.name}',
-                        },
-                        'tools/list' => {
-                          'tools': [
-                            {'name': 'tool_${server.name}'},
-                          ],
-                        },
-                        _ => {'content': <Object?>[]},
+    test('shares cached discovery across projects for user remote HTTP servers only', () async {
+      writeJson(p.join(home, '.claude.json'), {
+        'mcpServers': {
+          'remoteDocs': {'type': 'http', 'url': 'https://mcp.example.com/mcp'},
+          'localHttp': {'type': 'http', 'url': 'http://127.0.0.1:4321/mcp'},
+          'loopback': {'type': 'sse', 'url': 'http://127.0.0.2/mcp'},
+          'qualified': {'type': 'http', 'url': 'http://app.localhost./mcp'},
+          'mapped': {'type': 'http', 'url': 'http://[::ffff:127.0.0.1]/mcp'},
+        },
+      });
+      final memory = Directory(p.join(root.path, 'memory-remote'));
+      var ready = Completer<void>()..complete();
+      McpBridge open(String project) {
+        final bridge = McpBridge.discover(
+          environment: env,
+          cwd: project,
+          memoryDir: memory.path,
+          transportFactory:
+              (
+                server, {
+                required environment,
+                required commandEnvironment,
+                required cwd,
+                oauth,
+              }) => _FakeTransport(
+                onStart: () => ready.future,
+                onSend: (self, msg) async {
+                  if (msg['id'] == null) return;
+                  final params = asMap(msg['params']);
+                  self.emit({
+                    'jsonrpc': '2.0',
+                    'id': msg['id'],
+                    'result': switch (msg['method']) {
+                      'initialize' => {
+                        'protocolVersion': params['protocolVersion'],
+                        'instructions': 'hello-${server.name}',
                       },
-                    });
-                  },
-                ),
-          );
-          addTearDown(bridge.close);
-          return bridge;
-        }
+                      'tools/list' => {
+                        'tools': [
+                          {'name': 'tool_${server.name}'},
+                        ],
+                      },
+                      _ => {'content': <Object?>[]},
+                    },
+                  });
+                },
+              ),
+        );
+        addTearDown(bridge.close);
+        return bridge;
+      }
 
-        Future<Map<String, Object?>?> greet(McpBridge bridge, String name) =>
-            bridge.handleMessage(name, {
-              'jsonrpc': '2.0',
-              'id': 1,
-              'method': 'initialize',
-              'params': {'protocolVersion': '2025-11-25'},
-            });
-        Future<void> kept(String filename) async {
-          for (var i = 0; i < 200; i++) {
-            if (memory.existsSync() &&
-                memory
-                    .listSync(recursive: true)
-                    .whereType<File>()
-                    .any((f) => p.basename(f.path) == filename)) {
-              return;
-            }
-            await Future<void>.delayed(const Duration(milliseconds: 10));
+      Future<Map<String, Object?>?> greet(McpBridge bridge, String name) =>
+          bridge.handleMessage(name, {
+            'jsonrpc': '2.0',
+            'id': 1,
+            'method': 'initialize',
+            'params': {'protocolVersion': '2025-11-25'},
+          });
+      Future<void> kept(String filename) async {
+        for (var i = 0; i < 200; i++) {
+          if (memory.existsSync() &&
+              memory
+                  .listSync(recursive: true)
+                  .whereType<File>()
+                  .any((f) => p.basename(f.path) == filename)) {
+            return;
           }
-          fail('$filename was not remembered');
+          await Future<void>.delayed(const Duration(milliseconds: 10));
         }
+        fail('$filename was not remembered');
+      }
 
-        final first = open(cwd);
-        await greet(first, 'remoteDocs');
-        await greet(first, 'localHttp');
-        await kept('remoteDocs.json');
-        await kept('localHttp.json');
+      final first = open(cwd);
+      await greet(first, 'remoteDocs');
+      await kept('remoteDocs.json');
+      expect(
+        File(p.join(memory.path, 'global', 'remoteDocs.json')).existsSync(),
+        isTrue,
+      );
+      for (final name in ['localHttp', 'loopback', 'qualified', 'mapped']) {
+        await greet(first, name);
+        await kept('$name.json');
         expect(
-          File(p.join(memory.path, 'global', 'remoteDocs.json')).existsSync(),
-          isTrue,
-        );
-        expect(
-          File(p.join(memory.path, 'global', 'localHttp.json')).existsSync(),
+          File(p.join(memory.path, 'global', '$name.json')).existsSync(),
           isFalse,
+          reason: name,
         );
+      }
 
-        // In another project, remoteDocs answers at once from global cache,
-        // while loopback localHttp stays project-isolated and waits.
-        ready = Completer<void>();
-        final second = open(p.join(root.path, 'other-project'));
-        final remoteReply = await greet(second, 'remoteDocs');
-        expect(
-          asMap(remoteReply!['result'])['instructions'],
-          'hello-remoteDocs',
-        );
-        var localAnswered = false;
-        final localPending = greet(second, 'localHttp').then((_) {
-          localAnswered = true;
-        });
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        expect(localAnswered, isFalse);
-        ready.complete();
-        await localPending;
-      },
-    );
+      // In another project, remoteDocs answers at once from global cache,
+      // while loopback localHttp stays project-isolated and waits.
+      ready = Completer<void>();
+      final second = open(p.join(root.path, 'other-project'));
+      final remoteReply = await greet(second, 'remoteDocs');
+      expect(asMap(remoteReply!['result'])['instructions'], 'hello-remoteDocs');
+      var localAnswered = false;
+      final localPending = greet(second, 'localHttp').then((_) {
+        localAnswered = true;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(localAnswered, isFalse);
+      ready.complete();
+      await localPending;
+    });
 
     test(
       'offers the older handshake alone, without starting the server',

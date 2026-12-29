@@ -33,12 +33,20 @@ class McpMemory {
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       return false;
     }
-    final host = uri.host.toLowerCase();
-    return host.isNotEmpty &&
-        host != 'localhost' &&
-        host != '127.0.0.1' &&
-        host != '::1' &&
-        !host.endsWith('.localhost');
+    final host = uri.host.toLowerCase().replaceFirst(RegExp(r'\.$'), '');
+    if (host.isEmpty || host == 'localhost' || host.endsWith('.localhost')) {
+      return false;
+    }
+    final address = InternetAddress.tryParse(host);
+    if (address == null) return !host.startsWith('127.');
+    if (address.isLoopback || address.isLinkLocal) return false;
+    // Keep IPv4-mapped loopback addresses local too.
+    final bytes = address.rawAddress;
+    return !(bytes.length == 16 &&
+        bytes.take(10).every((byte) => byte == 0) &&
+        bytes[10] == 255 &&
+        bytes[11] == 255 &&
+        bytes[12] == 127);
   }
 
   File _fileOf(McpServer server) => File(
