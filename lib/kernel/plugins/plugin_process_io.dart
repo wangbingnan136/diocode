@@ -277,7 +277,9 @@ class PluginProcess {
     if (_stopping case final stopping?) {
       await stopping;
     }
-    if (isRunning) return;
+    // It counts as running before `initialize` has told it its data folder: a
+    // request sent then has the plugin work in the wrong one until it ends.
+    if (_starting == null && isRunning) return;
     final starting = _starting ??= _start().whenComplete(() {
       _starting = null;
     });
