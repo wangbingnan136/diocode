@@ -1003,6 +1003,9 @@ void main() {
     expect(path, endsWith('/录屏.mov'));
     expect(File(path).readAsBytesSync(), bytes);
     // Cut short: nothing of it left.
+    final handled = Completer<void>();
+    desktop.onRequest = (method, params) =>
+        withBots.handle(method, params).whenComplete(handled.complete);
     final folders = uploads.listSync(recursive: true).whereType<File>().length;
     Stream<Uint8List> half() async* {
       yield Uint8List(10);
@@ -1019,7 +1022,7 @@ void main() {
       ),
       throwsA(anything),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await handled.future.timeout(const Duration(seconds: 5));
     expect(
       uploads.listSync(recursive: true).whereType<File>(),
       hasLength(folders),

@@ -404,6 +404,9 @@ void main() {
     expect(_Catalog.deleted, containsAll([kept.id, deleted.id]));
     expect(_Catalog.deleted, isNot(contains(detached.id)));
     await _stopAll(tester, workspace);
+    // Disposing the detached conversation can end an in-flight usage call.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 250));
   });
 
   testWidgets('asides are kept between runs', (tester) async {
@@ -605,10 +608,7 @@ void main() {
     final childRow = tester.getTopLeft(childFinder);
     expect(childRow.dy, greaterThan(parentRow.dy));
     expect(childRow.dx, greaterThan(parentRow.dx));
-    expect(
-      _inSidebar(find.textContaining('mobile')),
-      findsAtLeastNWidgets(1),
-    );
+    expect(_inSidebar(find.textContaining('mobile')), findsAtLeastNWidgets(1));
 
     // Child row is draggable (can be dragged out onto chat panes to split).
     final dragSource = tester.widget<ChatDragSource>(
