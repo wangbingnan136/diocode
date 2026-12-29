@@ -435,6 +435,17 @@ class ClaudeCodeKernel
   /// Turns stopped here: the CLI's word that it took one up (sent just
   /// before, it may not have yet) does not start it again.
   final Set<String> _stoppedTurns = {};
+
+  /// The turn the agent is at, until the result of it: the one given to it
+  /// while idle, then as it says.
+  String? _agentTurn;
+
+  /// Whether the agent is at the end still of a turn the user stopped, the
+  /// next begun here since: what it says is not of that one.
+  bool get _endingStopped =>
+      _turn != null &&
+      _agentTurn != _turn &&
+      _stoppedTurns.contains(_agentTurn);
   final Map<String, _Permission> _permissions = {};
   String? _pendingTitle;
 
@@ -815,6 +826,12 @@ class ClaudeCodeKernel
   /// at start, so another is taken up by a restart (see [_applyWindow]).
   int? _launchedWindow;
 
+  /// The SDK MCP tool names offered to [_cwd] when the process was started:
+  /// agents cache `tools/list` at launch, so drift restarts while idle.
+  Set<String>? _launchedSdkTools;
+
+  static const _maxSdkToolsLaunchRetries = 2;
+
   /// What the process was started with, its flag settings' permission
   /// rules sent again with the [ExtensionSwitches] as they change.
   ClaudeLaunch? _launched;
@@ -963,7 +980,7 @@ class ClaudeCodeKernel
     );
   }
 
-  Future<void> _launch() async {
+  Future<void> _launch({int sdkToolsRetries = 0}) async {
     await _history;
     // One process at a time on a session: the last one, if restarted.
     await _stopped;
@@ -1019,7 +1036,11 @@ class ClaudeCodeKernel
       // Counted again by the CLI it starts: until then, the window it has.
       _contextReported = false;
       _appliedSwitches = ExtensionSwitches.current();
-      final sdkServers = ClaudeSdkTools.serversFor(_cwd);
+      final launchedSdkTools = _launchedSdkTools =
+          ClaudeSdkTools.offeredToolNamesFor(_cwd);
+      final sdkServers = launchedSdkTools.isNotEmpty
+          ? const [ClaudeSdkTools.server]
+          : const <String>[];
       _launchEnv = env;
       final transport = await _start(
         _launched = ClaudeLaunch(
@@ -1164,11 +1185,22 @@ class ClaudeCodeKernel
         _cliMode = _mode;
         await control.request('set_permission_mode', {'mode': _mode});
       }
-      // Another model picked as it started (back in view, say), which it
-      // was not told: nothing was said to it yet, so it starts again on it.
-      if (_launchTarget != target) {
+      // Another model picked or SDK MCP tools changed as it started (back in
+      // view, or entering Orchestrator mode during prepare): nothing was said
+      // to it yet, so it starts again on the new setup.
+      final sdkToolsChanged = !setEquals(
+        ClaudeSdkTools.offeredToolNamesFor(_cwd),
+        launchedSdkTools,
+      );
+      final sdkToolsDrifted =
+          sdkToolsRetries < _maxSdkToolsLaunchRetries && sdkToolsChanged;
+      if (_launchTarget != target || sdkToolsDrifted) {
         _teardown();
-        return await _launch();
+        return await _launch(
+          sdkToolsRetries: sdkToolsDrifted
+              ? sdkToolsRetries + 1
+              : sdkToolsRetries,
+        );
       }
       _setHealth(KernelHealth.ready);
       if (workspace?.tools != null && workspace?.userServers == true) {
@@ -1274,10 +1306,12 @@ class ClaudeCodeKernel
       transport.close();
     }
     _transport = null;
+    _launchedSdkTools = null;
     _sendsNow = false;
     _interruptSparesBackground = false;
     _cliWorking = false;
     _releaseWanted = false;
+    _agentTurn = null;
   }
 
   /// Runs [write] once ready and after the writes before it; a failure to
@@ -1386,11 +1420,11 @@ class ClaudeCodeKernel
     _setHealth(KernelHealth.idle);
   }
 
-  /// Stops the process if another [_window], provider, or setup was picked
-  /// since it started, for the next message to start it again on the same
-  /// session: the CLI compacts where it was told at start, whatever it is
-  /// told after. Done only as a message is sent while idle, so a pick leaves
-  /// the conversation be.
+  /// Stops the process if another [_window], provider, SDK MCP tool set, or
+  /// setup was picked since it started, for the next message to start it again
+  /// on the same session: the CLI compacts where it was told at start and
+  /// caches SDK MCP `tools/list`, whatever changes after. Done only as a
+  /// message is sent while idle, so a pick leaves the conversation be.
   ///
   /// That even with tasks at work in the background (a server it started),
   /// which end with the process, or the CLI still saying it is at work past
@@ -1400,7 +1434,15 @@ class ClaudeCodeKernel
   void _applyWindow() {
     if (!_running) return;
     final otherModel = _providerKey != _launchedProvider || _modelRefused;
-    if (!otherModel && _autocompact == _launchedWindow) return;
+    // Not picked for this conversation, as a model is: what it runs in the
+    // background is not ended for them, a message after it takes them up.
+    final otherSdkTools =
+        _launchedSdkTools != null &&
+        !_translator.workingInBackground &&
+        !setEquals(ClaudeSdkTools.offeredToolNamesFor(_cwd), _launchedSdkTools);
+    if (!otherModel && !otherSdkTools && _autocompact == _launchedWindow) {
+      return;
+    }
     _teardown();
     _translator.endTasks();
     _setHealth(KernelHealth.idle);
@@ -1618,6 +1660,7 @@ class ClaudeCodeKernel
     final askEnded = _inAsk && !ask;
     _inAsk = ask;
     _whenReady((transport) {
+      _agentTurn ??= turn.id;
       // Queued to go now, with tasks in the background: the CLI's interrupt
       // ends those too, so the CLI stops the turn for it itself, once the
       // call under way is done.
@@ -1856,6 +1899,13 @@ class ClaudeCodeKernel
   void cancel() {
     final turn = _turn;
     if (turn == null) return;
+    // Behind one stopped before it, not taken up yet: the interrupt is for
+    // that one, and this would run once it is over.
+    if (_endingStopped) {
+      _control?.request('cancel_async_message', {
+        'message_uuid': turn,
+      }).ignore();
+    }
     _stoppedTurns.add(turn);
     _interrupt();
     _endTurn(interrupted: true);
@@ -2794,8 +2844,11 @@ class ClaudeCodeKernel
         }
         // The model asked with no turn under way here: the CLI took up a
         // prompt of its own (a background task's notice, a scheduled one).
-        // It is at work all the same: shown, and stopped, as any turn.
-        if (message['status'] == 'requesting' && _turn == null) {
+        // It is at work all the same: shown, and stopped, as any turn. Not
+        // while a stop waits to be done: that is the turn stopped.
+        if (message['status'] == 'requesting' &&
+            _turn == null &&
+            _stopWatch == null) {
           _scheduled.woke();
           final continues = _pendingTaskNotification ? _lastPromptTurnId : null;
           _beginTurn(
@@ -2803,6 +2856,7 @@ class ClaudeCodeKernel
             unprompted: true,
             continuesTurnId: continues,
           );
+          _agentTurn = _turn;
         }
         _translator.translate(message);
       case 'system' when message['subtype'] == 'compact_boundary':
@@ -2819,6 +2873,7 @@ class ClaudeCodeKernel
         _translator.translate(message);
       case 'system' when message['subtype'] == 'session_state_changed':
         _cliWorking = message['state'] != 'idle';
+        if (!_cliWorking) _agentTurn = null;
         if (!_cliWorking) _clearStopWatch();
         // A turn's checks of the goal are all kept by now.
         if (!_cliWorking) _syncGoal();
@@ -2900,7 +2955,11 @@ class ClaudeCodeKernel
           _limitSaid(message['message']);
           _accountsLimited();
         }
+        if (_endingStopped && message['parent_tool_use_id'] == null) break;
         _translator.translate(message);
+      case 'stream_event'
+          when _endingStopped && message['parent_tool_use_id'] == null:
+        break;
       case 'result':
         _result(message);
       case 'rate_limit_event':
@@ -3171,6 +3230,7 @@ class ClaudeCodeKernel
     if (id == null) return;
     switch (message['state']) {
       case 'started':
+        _agentTurn = id;
         if (!_stoppedTurns.contains(id)) _clearStopWatch();
         if (_queued.remove(id)) {
           emit(
@@ -3194,6 +3254,8 @@ class ClaudeCodeKernel
 
   void _result(Map<String, Object?> message) {
     _clearStopWatch();
+    final ofStopped = _endingStopped;
+    _agentTurn = null;
     // The session's cost so far: the turn's is what it grew by (all of it
     // when it fell, the CLI having started over).
     double? turnCost;
@@ -3202,6 +3264,11 @@ class ClaudeCodeKernel
       _cost = cost.toDouble();
       turnCost = _cost! >= before ? _cost! - before : _cost;
       _reportStats();
+    }
+    if (ofStopped) {
+      // The turn begun since is counted from here.
+      _usage?.requested();
+      return;
     }
     if (_onPlugin) {
       if (message['turn_cost_usd'] case final num cost

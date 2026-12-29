@@ -4638,6 +4638,130 @@ void main() {
       kernel.dispose();
     });
 
+    test('a message sent as one is stopped goes on past the end of that one, '
+        'told late', () async {
+      final cli = FakeCli();
+      final (:kernel, :transcript, :events) = claude(cli);
+      Map<String, Object?> lifecycle(String id, String state) => {
+        'type': 'command_lifecycle',
+        'command_uuid': id,
+        'state': state,
+      };
+      Map<String, Object?> said(String text, {String? parent}) => {
+        'type': 'assistant',
+        'uuid': 'm-$text',
+        'parent_tool_use_id': parent,
+        'message': {
+          'id': 'msg-$text',
+          'role': 'assistant',
+          'content': [
+            {'type': 'text', 'text': text},
+          ],
+        },
+      };
+      // As Claude Code 2.1.358 tells it.
+      const stopped = {
+        'type': 'result',
+        'subtype': 'error_during_execution',
+        'is_error': true,
+        'result': 'interrupted',
+      };
+      List<String> texts() => [
+        for (final (_, item) in transcript.liveItems)
+          if (item is AssistantTextItem) item.text,
+      ];
+
+      kernel.send(const KernelTurn(id: 'u1', text: 'a story'));
+      await pumpEventQueue();
+      cli.push(lifecycle('u1', 'started'));
+      await pumpEventQueue();
+      kernel.cancel();
+      kernel.send(const KernelTurn(id: 'u2', text: 'only a word'));
+      await pumpEventQueue();
+      cli
+        ..push(lifecycle('u2', 'queued'))
+        ..push(said('Once upon'))
+        ..push(stopped)
+        ..push(lifecycle('u1', 'cancelled'));
+      await pumpEventQueue();
+      expect(transcript.activeTurn, 'u2');
+      cli
+        ..push(lifecycle('u2', 'started'))
+        ..push(said('OK'))
+        ..push({'type': 'result', 'subtype': 'success', 'result': 'OK'});
+      await pumpEventQueue();
+      expect(transcript.activeTurn, isNull);
+      expect(transcript.lastTurnInterrupted, isFalse);
+      expect(texts(), ['OK']);
+      expect(
+        [for (final (_, item) in transcript.liveItems) item]
+            .whereType<NoticeItem>(),
+        isEmpty,
+      );
+
+      // One the CLI took up of its own, stopped the same way.
+      cli.push({
+        'type': 'system',
+        'subtype': 'status',
+        'status': 'requesting',
+        'uuid': 'own',
+      });
+      await pumpEventQueue();
+      expect(transcript.activeTurn, 'own');
+      kernel.cancel();
+      kernel.send(const KernelTurn(id: 'u3', text: 'and now?'));
+      await pumpEventQueue();
+      cli.push(stopped);
+      await pumpEventQueue();
+      expect(transcript.activeTurn, 'u3');
+      kernel.dispose();
+    });
+
+    test('a message stopped before the agent says it is at it ends alone, and '
+        'one stopped behind it is taken back', () async {
+      final cli = FakeCli();
+      final (:kernel, :transcript, events: _) = claude(cli);
+      // As agy ends a message stopped while it still looks at the sign-in.
+      const stopped = {
+        'type': 'result',
+        'subtype': 'error_during_execution',
+        'is_error': false,
+      };
+      kernel.send(const KernelTurn(id: 'u1', text: 'a tpyo'));
+      await pumpEventQueue();
+      kernel.cancel();
+      kernel.send(const KernelTurn(id: 'u2', text: 'a typo'));
+      await pumpEventQueue();
+      kernel.cancel();
+      kernel.send(const KernelTurn(id: 'u3', text: 'no typo'));
+      await pumpEventQueue();
+      expect(
+        cli.requests('cancel_async_message').map((r) => r['message_uuid']),
+        ['u2'],
+      );
+      cli.push(stopped);
+      await pumpEventQueue();
+      expect(transcript.activeTurn, 'u3');
+      cli
+        ..push({
+          'type': 'command_lifecycle',
+          'command_uuid': 'u3',
+          'state': 'started',
+        })
+        ..push({'type': 'result', 'subtype': 'success', 'result': ''});
+      await pumpEventQueue();
+      expect(transcript.activeTurn, isNull);
+      expect(transcript.lastTurnInterrupted, isFalse);
+
+      // One that never says what it is at ends what it was given.
+      kernel.send(const KernelTurn(id: 'u4', text: 'more'));
+      await pumpEventQueue();
+      cli.push({'type': 'result', 'subtype': 'success', 'result': ''});
+      await pumpEventQueue();
+      expect(transcript.activeTurn, isNull);
+      kernel.dispose();
+    });
+
     test('a stopped turn\'s calls left unanswered show as failed, but a '
         'subagent in the background and its calls go on', () async {
       final cli = FakeCli();
