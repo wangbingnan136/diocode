@@ -6,9 +6,11 @@ void main() {
   late DateTime now;
   late List<UsageCall> kept;
   late AgyUsageMeter meter;
+  ({int tokens, Duration time})? written;
 
   setUp(() {
     now = DateTime(2026, 11, 24, 10);
+    written = null;
     kept = [];
     meter = AgyUsageMeter(
       record: (call, {trace}) => kept.add(call),
@@ -16,8 +18,27 @@ void main() {
       provider: 'provider-3',
       providerName: 'Antigravity',
       effort: 'high',
+      written: () => written,
       clock: () => now,
     );
+  });
+
+  test("a turn's speed is the model's, not its tools' time with it", () {
+    for (final time in [const Duration(seconds: 2), null]) {
+      meter.requested();
+      now = now.add(const Duration(seconds: 1));
+      meter.receive({
+        'type': 'stream_event',
+        'event': {'type': 'content_block_delta'},
+      });
+      now = now.add(const Duration(minutes: 1));
+      written = time == null ? null : (tokens: 300, time: time);
+      meter.receive({
+        'type': 'result',
+        'usage': {'input_tokens': 10, 'output_tokens': 320},
+      });
+      expect(kept.removeLast().speed, time == null ? isNull : 150);
+    }
   });
 
   test('a turn: one call, timed, its tokens as agy told them', () {
@@ -85,101 +106,107 @@ void main() {
     expect(kept, isEmpty);
   });
 
-  test('records swarm and subagent usage steps and deduplicates by conv+step', () {
-    meter.receive({
-      'type': 'system',
-      'subtype': 'agy_subagent_usage',
-      'source': 'swarm',
-      'conv_id': 'worker-conv-1',
-      'agent_id': 'swarm-worker:backend',
-      'agent_type': 'backend',
-      'task': 'Implement API endpoint',
-      'step_index': 1,
-      'at': '2026-11-24T02:00:05Z',
-      'model': 'gemini-4-carbon-medium',
-      'input_tokens': 2089,
-      'cache_read_tokens': 35640,
-      'cache_write_tokens': 0,
-      'output_tokens': 129,
-      'reasoning_tokens': 40,
-    });
-    // Duplicate step from the same worker conversation is ignored.
-    meter.receive({
-      'type': 'system',
-      'subtype': 'agy_subagent_usage',
-      'source': 'swarm',
-      'conv_id': 'worker-conv-1',
-      'agent_id': 'swarm-worker:backend',
-      'agent_type': 'backend',
-      'step_index': 1,
-      'at': '2026-11-24T02:00:05Z',
-      'model': 'gemini-4-carbon-medium',
-      'input_tokens': 2089,
-      'cache_read_tokens': 35640,
-      'output_tokens': 129,
-    });
-    // Zero-token step is skipped.
-    meter.receive({
-      'type': 'system',
-      'subtype': 'agy_subagent_usage',
-      'source': 'subagent',
-      'conv_id': 'sub-conv-2',
-      'agent_id': 'toolu_sub_2',
-      'agent_type': 'research',
-      'step_index': 1,
-      'model': 'claude-sonnet-5-5-medium',
-      'input_tokens': 0,
-      'cache_read_tokens': 0,
-      'output_tokens': 0,
-    });
-    // Distinct step on a different subagent is kept.
-    meter.receive({
-      'type': 'system',
-      'subtype': 'agy_subagent_usage',
-      'source': 'subagent',
-      'conv_id': 'sub-conv-2',
-      'agent_id': 'toolu_sub_2',
-      'agent_type': 'research',
-      'task': 'Inspect logs',
-      'step_index': 2,
-      'at': '2026-11-24T02:01:10Z',
-      'model': 'claude-sonnet-5-5-medium',
-      'input_tokens': 1200,
-      'cache_read_tokens': 8000,
-      'output_tokens': 300,
-    });
+  test(
+    'records swarm and subagent usage steps and deduplicates by conv+step',
+    () {
+      meter.receive({
+        'type': 'system',
+        'subtype': 'agy_subagent_usage',
+        'source': 'swarm',
+        'conv_id': 'worker-conv-1',
+        'agent_id': 'swarm-worker:backend',
+        'agent_type': 'backend',
+        'task': 'Implement API endpoint',
+        'step_index': 1,
+        'at': '2026-11-24T02:00:05Z',
+        'model': 'gemini-4-carbon-medium',
+        'input_tokens': 2089,
+        'cache_read_tokens': 35640,
+        'cache_write_tokens': 0,
+        'output_tokens': 129,
+        'reasoning_tokens': 40,
+      });
+      // Duplicate step from the same worker conversation is ignored.
+      meter.receive({
+        'type': 'system',
+        'subtype': 'agy_subagent_usage',
+        'source': 'swarm',
+        'conv_id': 'worker-conv-1',
+        'agent_id': 'swarm-worker:backend',
+        'agent_type': 'backend',
+        'step_index': 1,
+        'at': '2026-11-24T02:00:05Z',
+        'model': 'gemini-4-carbon-medium',
+        'input_tokens': 2089,
+        'cache_read_tokens': 35640,
+        'output_tokens': 129,
+      });
+      // Zero-token step is skipped.
+      meter.receive({
+        'type': 'system',
+        'subtype': 'agy_subagent_usage',
+        'source': 'subagent',
+        'conv_id': 'sub-conv-2',
+        'agent_id': 'toolu_sub_2',
+        'agent_type': 'research',
+        'step_index': 1,
+        'model': 'claude-sonnet-5-5-medium',
+        'input_tokens': 0,
+        'cache_read_tokens': 0,
+        'output_tokens': 0,
+      });
+      // Distinct step on a different subagent is kept.
+      meter.receive({
+        'type': 'system',
+        'subtype': 'agy_subagent_usage',
+        'source': 'subagent',
+        'conv_id': 'sub-conv-2',
+        'agent_id': 'toolu_sub_2',
+        'agent_type': 'research',
+        'task': 'Inspect logs',
+        'step_index': 2,
+        'at': '2026-11-24T02:01:10Z',
+        'model': 'claude-sonnet-5-5-medium',
+        'input_tokens': 1200,
+        'cache_read_tokens': 8000,
+        'output_tokens': 300,
+      });
 
-    expect(kept, hasLength(2));
-    final swarmCall = kept[0];
-    expect(swarmCall.provider, 'provider-3');
-    expect(swarmCall.protocol, 'agy');
-    expect(swarmCall.session, 's1');
-    expect(swarmCall.requestClass, UsageClass.subagent);
-    expect(swarmCall.agentId, 'swarm-worker:backend');
-    expect(swarmCall.agentType, 'backend');
-    expect(swarmCall.task, 'Implement API endpoint');
-    expect(swarmCall.model, 'gemini-4-carbon-medium');
-    expect(swarmCall.at, DateTime.parse('2026-11-24T02:00:05Z').toLocal());
-    expect(
-      (
-        swarmCall.input,
-        swarmCall.cacheRead,
-        swarmCall.cacheWrite,
-        swarmCall.output,
-        swarmCall.reasoning,
-      ),
-      (2089, 35640, 0, 129, 40),
-    );
-    expect(swarmCall.total, 2089 + 35640 + 129);
+      expect(kept, hasLength(2));
+      final swarmCall = kept[0];
+      expect(swarmCall.provider, 'provider-3');
+      expect(swarmCall.protocol, 'agy');
+      expect(swarmCall.session, 's1');
+      expect(swarmCall.requestClass, UsageClass.subagent);
+      expect(swarmCall.agentId, 'swarm-worker:backend');
+      expect(swarmCall.agentType, 'backend');
+      expect(swarmCall.task, 'Implement API endpoint');
+      expect(swarmCall.model, 'gemini-4-carbon-medium');
+      expect(swarmCall.at, DateTime.parse('2026-11-24T02:00:05Z').toLocal());
+      expect(
+        (
+          swarmCall.input,
+          swarmCall.cacheRead,
+          swarmCall.cacheWrite,
+          swarmCall.output,
+          swarmCall.reasoning,
+        ),
+        (2089, 35640, 0, 129, 40),
+      );
+      expect(swarmCall.total, 2089 + 35640 + 129);
 
-    final subCall = kept[1];
-    expect(subCall.requestClass, UsageClass.subagent);
-    expect(subCall.agentId, 'toolu_sub_2');
-    expect(subCall.agentType, 'research');
-    expect(subCall.task, 'Inspect logs');
-    expect(subCall.model, 'claude-sonnet-5-5-medium');
-    expect((subCall.input, subCall.cacheRead, subCall.output), (1200, 8000, 300));
-  });
+      final subCall = kept[1];
+      expect(subCall.requestClass, UsageClass.subagent);
+      expect(subCall.agentId, 'toolu_sub_2');
+      expect(subCall.agentType, 'research');
+      expect(subCall.task, 'Inspect logs');
+      expect(subCall.model, 'claude-sonnet-5-5-medium');
+      expect(
+        (subCall.input, subCall.cacheRead, subCall.output),
+        (1200, 8000, 300),
+      );
+    },
+  );
 
   group('plugin mode', () {
     late AgyUsageMeter pluginMeter;
@@ -199,61 +226,66 @@ void main() {
       );
     });
 
-    test('normalizes model ids, updates effort on init, ignores assistant usage', () {
-      pluginMeter.receive({
-        'type': 'system',
-        'subtype': 'init',
-        'model': '@plugin:codex/claude-sonnet-4-6-20250514[1m]',
-        'effort': 'high',
-      });
-      pluginMeter.requested();
-      // Assistant message usage must be ignored so nothing is double-counted.
-      pluginMeter.receive({
-        'type': 'assistant',
-        'message': {
-          'id': 'm1',
-          'usage': {'input_tokens': 999, 'output_tokens': 999},
-        },
-      });
-      now = now.add(const Duration(milliseconds: 250));
-      pluginMeter.receive({
-        'type': 'stream_event',
-        'event': {'type': 'content_block_delta'},
-      });
-      now = now.add(const Duration(milliseconds: 750));
-      pluginMeter.receive({
-        'type': 'result',
-        'subtype': 'success',
-        'is_error': false,
-        'usage': {
-          'input_tokens': 100,
-          'output_tokens': 40,
-          'cache_read_input_tokens': 250,
-          'cache_creation_input_tokens': 10,
-          'reasoning_tokens': 15,
-        },
-        'modelUsage': {
-          '@plugin:codex/claude-sonnet-4-6-20250514': {'contextWindow': 200000},
-        },
-        'turn_cost_usd': 0.015,
-        'total_cost_usd': 0.015,
-      });
+    test(
+      'normalizes model ids, updates effort on init, ignores assistant usage',
+      () {
+        pluginMeter.receive({
+          'type': 'system',
+          'subtype': 'init',
+          'model': '@plugin:codex/claude-sonnet-4-6-20250514[1m]',
+          'effort': 'high',
+        });
+        pluginMeter.requested();
+        // Assistant message usage must be ignored so nothing is double-counted.
+        pluginMeter.receive({
+          'type': 'assistant',
+          'message': {
+            'id': 'm1',
+            'usage': {'input_tokens': 999, 'output_tokens': 999},
+          },
+        });
+        now = now.add(const Duration(milliseconds: 250));
+        pluginMeter.receive({
+          'type': 'stream_event',
+          'event': {'type': 'content_block_delta'},
+        });
+        now = now.add(const Duration(milliseconds: 750));
+        pluginMeter.receive({
+          'type': 'result',
+          'subtype': 'success',
+          'is_error': false,
+          'usage': {
+            'input_tokens': 100,
+            'output_tokens': 40,
+            'cache_read_input_tokens': 250,
+            'cache_creation_input_tokens': 10,
+            'reasoning_tokens': 15,
+          },
+          'modelUsage': {
+            '@plugin:codex/claude-sonnet-4-6-20250514': {
+              'contextWindow': 200000,
+            },
+          },
+          'turn_cost_usd': 0.015,
+          'total_cost_usd': 0.015,
+        });
 
-      final call = kept.single;
-      expect(call.provider, 'codex');
-      expect(call.providerName, 'Codex');
-      expect(call.protocol, 'plugin');
-      expect(call.model, 'claude-sonnet-4-6');
-      expect(call.effort, 'high');
-      expect(call.firstToken, const Duration(milliseconds: 250));
-      expect(call.duration, const Duration(seconds: 1));
-      expect(call.input, 100);
-      expect(call.output, 40);
-      expect(call.cacheRead, 250);
-      expect(call.cacheWrite, 10);
-      expect(call.reasoning, 15);
-      expect(call.costUsd, 0.015);
-    });
+        final call = kept.single;
+        expect(call.provider, 'codex');
+        expect(call.providerName, 'Codex');
+        expect(call.protocol, 'plugin');
+        expect(call.model, 'claude-sonnet-4-6');
+        expect(call.effort, 'high');
+        expect(call.firstToken, const Duration(milliseconds: 250));
+        expect(call.duration, const Duration(seconds: 1));
+        expect(call.input, 100);
+        expect(call.output, 40);
+        expect(call.cacheRead, 250);
+        expect(call.cacheWrite, 10);
+        expect(call.reasoning, 15);
+        expect(call.costUsd, 0.015);
+      },
+    );
 
     test('falls back to provider id when model is default or null', () {
       pluginMeter.receive({
@@ -267,7 +299,11 @@ void main() {
         'subtype': 'success',
         'is_error': false,
         'duration_ms': 320,
-        'usage': {'input_tokens': 0, 'output_tokens': 0, 'cache_read_input_tokens': 500},
+        'usage': {
+          'input_tokens': 0,
+          'output_tokens': 0,
+          'cache_read_input_tokens': 500,
+        },
         'modelUsage': {'default': const <String, Object?>{}},
       });
       final call = kept.single;
@@ -360,11 +396,7 @@ void main() {
       pluginMeter.receive({
         'type': 'result',
         'subtype': 'success',
-        'usage': {
-          'input_tokens': 0,
-          'output_tokens': 0,
-          'total_tokens': 1234,
-        },
+        'usage': {'input_tokens': 0, 'output_tokens': 0, 'total_tokens': 1234},
       });
       expect(kept, isEmpty);
 
@@ -372,11 +404,7 @@ void main() {
       pluginMeter.receive({
         'type': 'result',
         'subtype': 'success',
-        'usage': {
-          'input_tokens': 0,
-          'output_tokens': 0,
-          'total_tokens': 1234,
-        },
+        'usage': {'input_tokens': 0, 'output_tokens': 0, 'total_tokens': 1234},
         'turn_cost_usd': 0.02,
         'total_cost_usd': 0.02,
       });

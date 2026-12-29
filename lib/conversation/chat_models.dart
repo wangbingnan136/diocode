@@ -160,8 +160,7 @@ class TurnUsage {
 }
 
 /// What the model has written so far in the turn under way, and how fast it
-/// writes (now while it does, else on average so far; null before it has
-/// written long enough to say).
+/// writes (on average so far; null before it has written long enough to say).
 class TurnOutput {
   const TurnOutput({
     required this.tokens,

@@ -852,7 +852,6 @@
   "turnTokensHint": "本轮：输入 {input}（含缓存），输出 {output}",
   "turnSpeedHint": "平均输出速度",
   "turnOutputTokensHint": "本轮已输出",
-  "turnSpeedLiveHint": "输出速度（最近 2 秒采样）",
   "turnSpeedEstimatedHint": "预估输出速度",
   "turnDurationHint": "本轮耗时",
   "turnCostHint": "本轮花费",

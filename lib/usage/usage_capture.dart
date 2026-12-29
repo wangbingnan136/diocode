@@ -517,6 +517,14 @@ bool bringsAnswer(Object? event) => switch (event) {
   _ => false,
 };
 
+/// Whether [event], the first of an answer, is of a thought: thoughts show
+/// then, and the time from it on is theirs too.
+bool bringsThought(Object? event) => switch (event) {
+  {'delta': {'thinking': String _}} ||
+  {'content_block': {'thinking': String _}} => true,
+  _ => false,
+};
+
 /// Follows one request through the proxy, from asked to answered: reads
 /// the answer as it goes to Claude Code (the Messages API's events, or its
 /// message whole), whichever upstream gave it, for the tokens, the time to
@@ -556,6 +564,7 @@ class UsageMeter {
 
   Duration? _headers;
   Duration? _firstToken;
+  bool _thoughtShown = false;
   String? _error;
   String? _upstreamModel;
   String? _stopReason;
@@ -699,7 +708,10 @@ class UsageMeter {
       return;
     }
     if (event is! Map) return;
-    if (bringsAnswer(event)) _firstToken ??= _watch.elapsed;
+    if (_firstToken == null && bringsAnswer(event)) {
+      _firstToken = _watch.elapsed;
+      _thoughtShown = bringsThought(event);
+    }
     switch (event['type']) {
       case 'message_start':
         if (event['message'] case final Map<Object?, Object?> message) {
@@ -737,6 +749,10 @@ class UsageMeter {
     // final, and some upstreams give the input only there.
     if (at('input_tokens') case final n? when n > 0) _input = n;
     if (at('output_tokens') case final n? when n > 0) _output = n;
+    if (usage['output_tokens_details'] case {'thinking_tokens': final num n}
+        when n > 0) {
+      _reasoning = n.toInt();
+    }
     if (at('cache_read_input_tokens') case final n? when n > 0) {
       _cacheRead = n;
     }
@@ -828,6 +844,13 @@ class UsageMeter {
       cacheRead: _cacheRead,
       cacheWrite: _cacheWrite,
       reasoning: _reasoning,
+      written: switch (_firstToken) {
+        final first? => (
+          tokens: _thoughtShown ? _output : math.max(0, _output - _reasoning),
+          time: _watch.elapsed - first,
+        ),
+        null => null,
+      },
       stopReason: _stopReason,
       context: info.context,
       messages: info.messages,

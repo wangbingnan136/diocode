@@ -1760,7 +1760,6 @@
   },
   "turnSpeedHint": "Average output speed",
   "turnOutputTokensHint": "Written so far this turn",
-  "turnSpeedLiveHint": "Output speed, sampled over the last 2 seconds",
   "turnSpeedEstimatedHint": "Estimated output speed",
   "turnDurationHint": "Time this turn took",
   "turnCostHint": "Cost of this turn",

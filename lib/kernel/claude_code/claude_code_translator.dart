@@ -1155,6 +1155,12 @@ class ClaudeTranslator {
   /// messages told no usage (Antigravity's), whose result alone counts it.
   double? get averageSpeed => _meter.averageSpeed;
 
+  /// What that is of: the tokens timed, and the time they took.
+  ({int tokens, Duration time})? get written => switch (_meter.timed) {
+    (:final tokens, :final time)? => (tokens: tokens.round(), time: time),
+    null => null,
+  };
+
   /// Fallback estimated output speed for turns that never reached timed warm-up.
   double? get estimatedSpeed => _meter.estimatedSpeed;
 
@@ -2789,10 +2795,21 @@ class ClaudeTranslator {
         // A round of planning's card says what became of it.
         if (_planCalls.containsKey(id)) return;
         _put(id, _toolItem(tool, _Outcome.denied), parent: tool.parent);
+      // A request of the turn's begins to write; and what the turn has written
+      // by now, as an agent that counts by the request tells it (Antigravity,
+      // Codex).
+      case 'output_began' when !replaying:
+        _meter.beginRequest();
+      case 'output_reported' when !replaying:
+        final total = claudeInt(_map(message['output'])['tokens']);
+        if (total == null || total < 0) return;
+        _meter.count(total);
+        _reportOutput();
       case 'thinking_tokens':
         final estimate = claudeInt(message['estimated_tokens']);
         final id = _thoughts.keys.lastOrNull;
         if (estimate == null || id == null) return;
+        _meter.thought(estimate);
         _thinkingTokens[id] = estimate;
         emit(
           ItemUpserted(

@@ -1959,13 +1959,19 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         }
       case ItemRemoved(:final id):
         _handleItemRemoved(id);
+      case OutputReported(:final output):
+        if (_turn?.done.isCompleted ?? true) break; // Of no turn any more.
+        _emit({
+          'type': 'system',
+          'subtype': 'output_reported',
+          'output': {'tokens': output.tokens},
+        });
       case HistoryPrepended() ||
           QueueReordered() ||
           FileEdited() ||
           PlanWritten() ||
           ChangesReverted() ||
           Rewound() ||
-          OutputReported() ||
           GoalReported():
         break;
     }
@@ -2236,6 +2242,9 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
     }
     final flushedOffset = _flushedTextOffsets[id] ?? 0;
     if (streaming && !completed) {
+      // A thought may show nothing yet, or never: the model is at it all the
+      // same.
+      if (text.isEmpty) _emit({'type': 'system', 'subtype': 'output_began'});
       final block = _ensureActiveBlock(id, kind);
       if (text.length > flushedOffset) {
         _appendChunk(block, text.substring(flushedOffset));

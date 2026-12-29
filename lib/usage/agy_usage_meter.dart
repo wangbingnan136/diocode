@@ -9,7 +9,8 @@ import 'usage_record.dart';
 /// These plugins report what a turn took when it ends (`result`), rather than
 /// per-API-call `assistant` / `stream_event` token snapshots, so each turn is
 /// recorded as one [UsageCall] timed from prompt send (`requested`) to
-/// `result`, with TTFT from the first `content_block_delta`.
+/// `result`, with TTFT from the first `content_block_delta`. Its tools ran in
+/// that time too: what the model wrote, and in what time, [written] tells.
 class AgyUsageMeter extends ClaudeUsageMeter {
   AgyUsageMeter({
     required super.record,
@@ -20,6 +21,7 @@ class AgyUsageMeter extends ClaudeUsageMeter {
     String? initialModel,
     String? fallbackModel,
     this.recordEmptyFailures = true,
+    this.written,
     this._effort,
     super.clock,
   }) : _protocol = protocol ?? 'agy',
@@ -34,6 +36,8 @@ class AgyUsageMeter extends ClaudeUsageMeter {
   /// cost are still recorded (true for legacy Antigravity behavior; false for
   /// `events`-mode plugins so empty failed turns do not create bogus rows).
   final bool recordEmptyFailures;
+
+  final ({int tokens, Duration time})? Function()? written;
 
   final String _protocol;
   final String _fallbackModel;
@@ -117,8 +121,8 @@ class AgyUsageMeter extends ClaudeUsageMeter {
     }
 
     final rawAt = message['at'] as String?;
-    final at = (rawAt != null ? DateTime.tryParse(rawAt)?.toLocal() : null) ??
-        _now();
+    final at =
+        (rawAt != null ? DateTime.tryParse(rawAt)?.toLocal() : null) ?? _now();
     final model =
         switch (message['model']) {
           final String raw => normalizeModel(raw),
@@ -264,6 +268,7 @@ class AgyUsageMeter extends ClaudeUsageMeter {
         cacheRead: cacheRead,
         cacheWrite: cacheWrite,
         reasoning: reasoning,
+        written: written?.call(),
         costUsd: hasCost ? costUsd : null,
       ),
     );

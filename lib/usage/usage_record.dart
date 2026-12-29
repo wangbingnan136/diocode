@@ -343,6 +343,7 @@ class UsageCall {
     this.cacheWrite = 0,
     this.cacheWriteLong = 0,
     this.reasoning = 0,
+    this.written,
     this.costUsd,
     this.stopReason,
     this.context,
@@ -436,6 +437,11 @@ class UsageCall {
   /// Of [output], the reasoning (where the upstream tells it).
   final int reasoning;
 
+  /// Of [output], what was seen being written, and how long that took: all
+  /// but the thoughts it had unseen before its first. Null where it was not
+  /// followed, and of a call kept before this was.
+  final ({int tokens, Duration time})? written;
+
   /// Explicit cost reported directly by the upstream/plugin, in USD.
   final double? costUsd;
   final String? stopReason;
@@ -492,14 +498,32 @@ class UsageCall {
   /// connection.
   static const cancelledStatus = 499;
 
-  /// Output tokens a second, from the first of them.
-  double? get speed {
-    final first = firstToken;
-    if (output <= 0 || first == null) return null;
-    final ms = (duration - first).inMilliseconds;
-    if (ms < 200) return null;
-    return output * 1000 / ms;
+  /// What tells its [speed]: [written], where that took a second at least
+  /// (what comes in less was held back, and says nothing of the pace). A call
+  /// kept before that was: all of it, where its first came with the headers;
+  /// where it came later, there is no telling what it thought meanwhile.
+  ({int tokens, Duration time})? get timed {
+    if (status == 0) return null; // Under way: not counted yet.
+    final seen =
+        written ??
+        switch ((headers, firstToken)) {
+          (final headers?, final first?)
+              when first - headers < const Duration(milliseconds: 500) =>
+            (tokens: output, time: duration - first),
+          _ => null,
+        };
+    return seen == null ||
+            seen.tokens <= 0 ||
+            seen.time < const Duration(seconds: 1)
+        ? null
+        : seen;
   }
+
+  /// Output tokens a second, while it wrote.
+  double? get speed => switch (timed) {
+    (:final tokens, :final time)? => tokens * 1000 / time.inMilliseconds,
+    null => null,
+  };
 
   /// The agent it is the work of: the subagent's id, else the main one's.
   String get agentKey => agentId ?? '';
@@ -541,6 +565,8 @@ class UsageCall {
     if (cacheWrite > 0) 'cw': cacheWrite,
     if (cacheWriteLong > 0) 'cw1': cacheWriteLong,
     if (reasoning > 0) 'rt': reasoning,
+    if (written case (:final tokens, :final time)?)
+      'w': [tokens, time.inMilliseconds],
     'usd': ?costUsd,
     'sr': ?stopReason,
     if (context?.toJson() case final context? when context.isNotEmpty)
@@ -636,6 +662,13 @@ class UsageCall {
       cacheWrite: count('cw'),
       cacheWriteLong: count('cw1'),
       reasoning: count('rt'),
+      written: switch (json['w']) {
+        [final int tokens, final int ms] => (
+          tokens: tokens,
+          time: Duration(milliseconds: ms),
+        ),
+        _ => null,
+      },
       costUsd: switch (json['usd']) {
         final num value when value.isFinite && value >= 0 => value.toDouble(),
         _ => null,
@@ -704,6 +737,7 @@ class UsageCall {
     cacheWrite: cacheWrite,
     cacheWriteLong: cacheWriteLong,
     reasoning: reasoning,
+    written: written,
     costUsd: costUsd,
     stopReason: stopReason,
     messages: messages,
@@ -748,6 +782,7 @@ class UsageCall {
         cacheWrite: cacheWrite,
         cacheWriteLong: cacheWriteLong,
         reasoning: reasoning,
+        written: written,
         costUsd: costUsd,
         stopReason: stopReason,
         context: context,
@@ -801,6 +836,7 @@ class UsageCall {
     cacheWrite: cacheWrite,
     cacheWriteLong: cacheWriteLong,
     reasoning: reasoning,
+    written: written,
     costUsd: costUsd,
     stopReason: stopReason,
     context: context,

@@ -2972,10 +2972,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get turnOutputTokensHint => 'Written so far this turn';
 
   @override
-  String get turnSpeedLiveHint =>
-      'Output speed, sampled over the last 2 seconds';
-
-  @override
   String get turnSpeedEstimatedHint => 'Estimated output speed';
 
   @override

@@ -5210,12 +5210,6 @@ abstract class AppLocalizations {
   /// **'Written so far this turn'**
   String get turnOutputTokensHint;
 
-  /// No description provided for @turnSpeedLiveHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Output speed, sampled over the last 2 seconds'**
-  String get turnSpeedLiveHint;
-
   /// No description provided for @turnSpeedEstimatedHint.
   ///
   /// In en, this message translates to:
