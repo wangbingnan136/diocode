@@ -67,4 +67,71 @@ void main() {
     }
     expect(platform.branchOf(worktree.path), '0123456');
   });
+
+  test('isUnsupportedPermissionError recognizes exFAT/FAT/vfat errors without '
+      'swallowing real permission denials', () {
+    expect(
+      IoLinkPlatform.isUnsupportedPermissionError(
+        'chmod: Unable to change file mode: Operation not supported',
+        isWindows: false,
+      ),
+      isTrue,
+    );
+    expect(
+      IoLinkPlatform.isUnsupportedPermissionError(
+        'chmod: changing permissions: Invalid argument',
+        isWindows: false,
+      ),
+      isFalse,
+    );
+    expect(
+      IoLinkPlatform.isUnsupportedPermissionError(
+        'chmod: changing permissions: Function not implemented',
+        isWindows: false,
+      ),
+      isTrue,
+    );
+    expect(
+      IoLinkPlatform.isUnsupportedPermissionError(
+        'chmod: Operation not permitted',
+        isWindows: false,
+      ),
+      isFalse,
+    );
+    expect(
+      IoLinkPlatform.isUnsupportedPermissionError(
+        'chmod: Permission denied',
+        isWindows: false,
+      ),
+      isFalse,
+    );
+    expect(
+      IoLinkPlatform.isUnsupportedPermissionError(
+        'Incorrect function.',
+        isWindows: true,
+      ),
+      isTrue,
+    );
+    expect(
+      IoLinkPlatform.isUnsupportedPermissionError(
+        'The parameter is incorrect.',
+        isWindows: true,
+      ),
+      isFalse,
+    );
+    expect(
+      IoLinkPlatform.isUnsupportedPermissionError(
+        'Invalid parameter',
+        isWindows: true,
+      ),
+      isFalse,
+    );
+    expect(
+      IoLinkPlatform.isUnsupportedPermissionError(
+        'Access is denied.',
+        isWindows: true,
+      ),
+      isFalse,
+    );
+  });
 }

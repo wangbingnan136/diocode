@@ -14,6 +14,7 @@ import 'package:baocode/link/phone_push.dart';
 import 'package:baocode/link/screen_host_service.dart';
 import 'package:baocode/kernel/mock/mock_kernels.dart';
 import 'package:baocode/workspace/project_workspace.dart';
+import 'package:baocode/platform/event_log.dart';
 import 'package:baocode/workspace/workspace.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -1557,6 +1558,31 @@ void main() {
     // LAN addresses remain first.
     expect(isLanAddress(offer.addrs.first), isTrue);
   });
+
+  test('save failure records a structured link event', () async {
+    final logDir = await Directory.systemTemp.createTemp('link_event_test');
+    addTearDown(() => logDir.delete(recursive: true));
+    final previous = EventLog.current;
+    final log = EventLog(logDir.path);
+    EventLog.current = log;
+    addTearDown(() {
+      EventLog.current = previous;
+      log.close();
+    });
+
+    final failingPlatform = _FailingWritePlatform();
+    final failingHost = LinkHost(
+      workspace: workspace,
+      platform: failingPlatform,
+    );
+    addTearDown(failingHost.dispose);
+    await failingHost.load();
+    log.flush();
+
+    final events = await File(log.path).readAsString();
+    expect(events, contains('[link] save mobile.json failed:'));
+    expect(events, contains('disk full'));
+  });
 }
 
 class _ProbeOverridePlatform extends FakeLinkPlatform {
@@ -1643,4 +1669,11 @@ class _WorkspaceDirectories extends ProjectWorkspaceDirectories {
 
   @override
   void write(ProjectWorkspace workspace) {}
+}
+
+class _FailingWritePlatform extends FakeLinkPlatform {
+  @override
+  Future<void> write(Map<String, Object?> json) async {
+    throw const FileSystemException('disk full');
+  }
 }

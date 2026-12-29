@@ -619,6 +619,7 @@ class LinkHost extends ChangeNotifier {
     final json = _toJson();
     return _saving = _saving.then(
       (_) => platform.write(json).catchError((Object error) {
+        appEvent('link', 'save mobile.json failed: $error');
         debugPrint('mobile.json not kept: $error');
       }),
     );

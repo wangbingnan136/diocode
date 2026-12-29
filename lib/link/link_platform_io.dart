@@ -26,6 +26,22 @@ class IoLinkPlatform implements LinkPlatform, LinkBranchUpdates {
   @override
   void Function()? onBranchUpdated;
 
+  /// Whether [output] from `chmod`/`icacls` indicates a filesystem that does
+  /// not support POSIX mode bits or Windows ACLs (e.g. exFAT/FAT32/vfat).
+  @visibleForTesting
+  static bool isUnsupportedPermissionError(
+    String output, {
+    required bool isWindows,
+  }) {
+    final lower = output.toLowerCase();
+    if (isWindows) {
+      return lower.contains('incorrect function') ||
+          lower.contains('not supported');
+    }
+    return lower.contains('not supported') ||
+        lower.contains('function not implemented');
+  }
+
   File get _file =>
       File(path ?? p.join(DataDirectory.current.stateDir, 'mobile.json'));
 
@@ -138,6 +154,19 @@ class IoLinkPlatform implements LinkPlatform, LinkBranchUpdates {
         '$principal:F',
       ]);
       if (result.exitCode != 0) {
+        final output = '${result.stdout}\n${result.stderr}';
+        if (isUnsupportedPermissionError(output, isWindows: true)) {
+          appEvent(
+            'link',
+            'private file acl unsupported on filesystem '
+                '(exit=${result.exitCode}); continuing atomic write',
+          );
+          debugPrint(
+            'mobile.json ACL unsupported on this filesystem '
+            '(exit=${result.exitCode}); continuing atomic write',
+          );
+          return;
+        }
         appEvent('link', 'private file acl exit=${result.exitCode}');
         throw FileSystemException(
           'Failed to restrict private file ACL (exit=${result.exitCode})',
@@ -154,6 +183,19 @@ class IoLinkPlatform implements LinkPlatform, LinkBranchUpdates {
       ['600', if (!Platform.isMacOS) '--', absPath],
     );
     if (result.exitCode != 0) {
+      final output = '${result.stdout}\n${result.stderr}';
+      if (isUnsupportedPermissionError(output, isWindows: false)) {
+        appEvent(
+          'link',
+          'private file chmod unsupported on filesystem '
+              '(exit=${result.exitCode}); continuing atomic write',
+        );
+        debugPrint(
+          'mobile.json chmod unsupported on this filesystem '
+          '(exit=${result.exitCode}); continuing atomic write',
+        );
+        return;
+      }
       appEvent('link', 'private file chmod exit=${result.exitCode}');
       throw FileSystemException(
         'Failed to restrict private file permissions (exit=${result.exitCode})',
