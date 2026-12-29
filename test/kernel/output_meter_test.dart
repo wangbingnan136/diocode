@@ -221,6 +221,17 @@ void main() {
     expect(meter.output.tokensPerSecond, isNull);
     expect(meter.output.estimatedTokensPerSecond, closeTo(2500 / 15, 1e-6));
 
+    // A request is timed from where it is said to begin, though nothing of it
+    // shows until later.
+    meter.count(1000);
+    after(5000);
+    meter.beginRequest();
+    after(4000);
+    stream(1);
+    after(900);
+    meter.count(1500);
+    expect(meter.timed, (tokens: 1500, time: const Duration(seconds: 8)));
+
     // One that does not count is timed by its deltas, as ever.
     meter.begin();
     stream(30);

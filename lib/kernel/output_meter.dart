@@ -177,6 +177,10 @@ class OutputMeter {
     _thought = tokens.toDouble();
   }
 
+  /// A request begins to write, though it may show nothing of it for now (a
+  /// thought): timed from here, for an agent that counts by the request.
+  void beginRequest() => _request ??= _clock();
+
   /// The turn has written [total] tokens by the end of a request, those no
   /// delta showed (most of a thought, a tool call's input) among them; 0 as it
   /// begins, for an agent that will tell.
@@ -245,16 +249,22 @@ class OutputMeter {
 
   /// The tokens timed over all the time written, the turn so far; null
   /// before [warmUp] of it.
-  double? get averageSpeed {
-    if (_told != null) {
-      return _toldTime < warmUp ? null : _toldTimed / _seconds(_toldTime);
-    }
+  double? get averageSpeed => switch (timed) {
+    (:final tokens, :final time)? => tokens / _seconds(time),
+    null => null,
+  };
+
+  /// What [averageSpeed] is of.
+  ({double tokens, Duration time})? get timed {
+    var tokens = _sampled + _sampling * _ratio;
     var time = _written;
     if ((_first, _last) case (final first?, final last?)) {
       time += last.difference(first);
     }
-    return time < warmUp
-        ? null
-        : (_sampled + _sampling * _ratio) / _seconds(time);
+    if (_told != null) {
+      tokens = _toldTimed.toDouble();
+      time = _toldTime;
+    }
+    return time < warmUp ? null : (tokens: tokens, time: time);
   }
 }

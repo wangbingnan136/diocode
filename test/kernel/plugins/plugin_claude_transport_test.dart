@@ -1123,6 +1123,73 @@ void main() {
       t3.close();
     });
 
+    test("tells what a turn has written as the plugin counts it, timed from "
+        'each request\'s start, though its thought shows nothing', () async {
+      final temp = Directory.systemTemp.createTempSync('plg-counts-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final transport = await PluginClaudeTransport.start(
+        ClaudeLaunch(cwd: temp.path, pluginId: 'demo', model: 'm1'),
+        pluginId: 'demo',
+        label: 'Demo',
+        store: SessionStore(
+          sessionId: 'sess-counts',
+          cwd: temp.path,
+          file: p.join(temp.path, 'sess-counts.jsonl'),
+        ),
+        handoffDir: p.join(temp.path, 'handoff'),
+        createKernel: (ctx) => _FakePluginKernel(
+          ctx,
+          onSend: (k, turn) async {
+            void counted(int tokens) =>
+                k.push(OutputReported(k.nextSeq, TurnOutput(tokens: tokens)));
+            counted(0);
+            k.push(
+              ItemUpserted(
+                k.nextSeq,
+                'th1',
+                const ThinkingItem(text: '', tokens: 0),
+                streaming: true,
+              ),
+            );
+            await Future<void>.delayed(const Duration(milliseconds: 1100));
+            k.push(TextDelta(k.nextSeq, 'txt1', 0, 'Done.'));
+            counted(2200);
+            k.push(TurnEnded(k.nextSeq, turn.id));
+            // Of no turn any more.
+            counted(9000);
+          },
+        ),
+      );
+      addTearDown(transport.close);
+      var seq = 0;
+      final written = <TurnOutput>[];
+      final translator = ClaudeTranslator(
+        emit: (event) {
+          if (event is OutputReported) written.add(event.output);
+        },
+        nextSeq: () => ++seq,
+      )..begin();
+      final sub = transport.messages.listen(translator.translate);
+      addTearDown(sub.cancel);
+      final done = transport.messages.firstWhere((m) => m['type'] == 'result');
+      transport.write({
+        'type': 'user',
+        'uuid': 'turn-1',
+        'message': {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'Think'},
+          ],
+        },
+      });
+      await done;
+      await Future<void>.delayed(Duration.zero);
+      expect(written.first.tokens, 0);
+      expect(written.last.tokens, 2200);
+      expect(written.last.tokensPerSecond, inInclusiveRange(1000, 2000));
+      expect(translator.written?.tokens, 2200);
+    });
+
     test('bridges approvals, questions, control requests, error sanitization, and settles orphan tool calls', () async {
       final temp = Directory.systemTemp.createTempSync('plg-ctrl-');
       addTearDown(() => temp.deleteSync(recursive: true));
