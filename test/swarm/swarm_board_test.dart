@@ -233,6 +233,48 @@ void main() {
     });
   });
 
+  test('says who called on whom, by name or as one of all, and how often', () {
+    board
+      ..add(SwarmBoard.coordinator, [
+        (
+          member: SwarmBoardMember('checker'),
+          // For the checker alone, whoever else it names.
+          brief: 'check what @parser and @docs did',
+        ),
+      ])
+      ..post('parser', '@docs and @coordinator look')
+      ..post('parser', '@docs again')
+      ..post('docs', '@all [done]')
+      ..post(SwarmBoard.user, '@parser hurry');
+    expect(board.calls(), {
+      ('coordinator', 'parser'): (named: 1, all: 0),
+      ('coordinator', 'docs'): (named: 1, all: 0),
+      ('coordinator', 'checker'): (named: 1, all: 0),
+      ('parser', 'docs'): (named: 2, all: 0),
+      ('parser', 'coordinator'): (named: 1, all: 0),
+      ('docs', 'coordinator'): (named: 0, all: 1),
+      ('docs', 'parser'): (named: 0, all: 1),
+      ('docs', 'checker'): (named: 0, all: 1),
+    });
+    // As it was, two posts in.
+    expect(board.calls(2), {
+      ('coordinator', 'parser'): (named: 1, all: 0),
+      ('coordinator', 'docs'): (named: 1, all: 0),
+    });
+    // One who came after it was not called on.
+    board.add(SwarmBoard.coordinator, [
+      (member: SwarmBoardMember('late'), brief: 'help out'),
+    ]);
+    expect(board.calls().keys, isNot(contains(('docs', 'late'))));
+  });
+
+  test('sums a post up in plain words, without whom it calls on', () {
+    final post = board
+        .post('docs', '@parser ## Found\n- one   leak\n2. **two** more')
+        .post;
+    expect(post.summary, 'Found one leak **two** more');
+  });
+
   test('a message sent one tells of what is unread, once per post', () {
     sleeps('parser');
     board.post('docs', 'for whoever reads');
@@ -433,6 +475,26 @@ void main() {
       expect(again.goOn(), isEmpty);
       expect(again.goOn(only: 'docs'), [(name: 'docs', post: null)]);
     });
+  });
+
+  test('the lead paused alone is woken for nothing, and that is no stall, nor '
+      'the monitor\'s to see to; then it is rung for what came', () {
+    final lead = of(SwarmBoard.coordinator)..held = true;
+    final (:post, :rings, warnings: _) = board.post(
+      'parser',
+      '@coordinator finished',
+    );
+    expect(rings, isEmpty);
+    sleeps('parser');
+    sleeps('docs');
+    expect(board.stall(), isNull);
+    expect(board.readyForMonitor, isFalse);
+    lead.held = false;
+    expect(board.readyForMonitor, isTrue);
+    lead.held = true;
+    expect(board.goOn(only: SwarmBoard.coordinator), [
+      (name: SwarmBoard.coordinator, post: post),
+    ]);
   });
 
   test('closed on in the middle of it: theirs to have go on, and nobody by '

@@ -8,6 +8,7 @@ import 'package:baocode/chat/chat_session.dart';
 import 'package:baocode/chat/session_links.dart';
 import 'package:baocode/chat/side_panel/side_panel_pages.dart';
 import 'package:baocode/chat/turn_notes.dart';
+import 'package:baocode/chat/widgets/pixel_loader.dart';
 import 'package:baocode/kernel/agent_kernel.dart';
 import 'package:baocode/kernel/claude_code/claude_code_kernel.dart';
 import 'package:baocode/kernel/claude_code/claude_code_transport.dart';
@@ -183,6 +184,8 @@ void main() {
       runtime.setAutoLaunch(true);
       agentOf(lead).reply('Please confirm');
       await until(() => !lead.session.isStreaming);
+      // Paused or not: the user writes to it.
+      runtime.pause(it, SwarmBoard.coordinator);
       runtime.sendBackDraft(it, 'Review only the lexer');
       await until(() => agentOf(lead).heard.length == 2);
       final response = await propose('lexer');
@@ -1095,6 +1098,65 @@ void main() {
     expect(member.held, isFalse);
   });
 
+  test('the lead paused alone: the workers go on, the user is told as the '
+      'last is done, and it goes on with what they posted', () async {
+    final (lead, [parser, docs]) = await swarmOf(['parser', 'docs']);
+    final it = runtime.swarms[lead.id]!;
+    final member = it.board.members[SwarmBoard.coordinator]!;
+    bool quiet(AgentThread thread) => workspace.endsQuietly!(thread);
+    runtime.pause(it, SwarmBoard.coordinator);
+    expect(
+      await post(parser.id, '@coordinator [done] parser'),
+      contains('@coordinator will not read it until the user'),
+    );
+    agentOf(parser).reply('Done.');
+    await until(() => !parser.session.isStreaming);
+    expect(quiet(parser), isTrue, reason: 'docs is still at it');
+    agentOf(docs).reply('Done.');
+    await until(() => !docs.session.isStreaming);
+    expect(quiet(docs), isFalse, reason: 'the lead does not hear of it');
+    await while_();
+    expect(agentOf(lead).heard, hasLength(1));
+
+    runtime.goOn(it, only: SwarmBoard.coordinator);
+    await until(() => agentOf(lead).heard.length == 2);
+    expect(agentOf(lead).heard.last, contains('new board message #3'));
+    expect(quiet(docs), isTrue);
+
+    // In the middle of a turn; and written to, it goes on.
+    await until(() => lead.session.isStreaming);
+    runtime.post(it, SwarmBoard.coordinator, '@docs once more');
+    await until(() => docs.session.isStreaming);
+    runtime.pause(it, SwarmBoard.coordinator);
+    await until(() => !lead.session.isStreaming);
+    expect(member.held, isTrue);
+    // One the user stops too is no news to them.
+    runtime.pause(it, 'docs');
+    await until(() => !docs.session.isStreaming);
+    expect(quiet(docs), isTrue);
+    await while_();
+    lead.session.send(const ComposerMessage(text: 'sum it up'));
+    await until(() => agentOf(lead).heard.length == 3);
+    expect(member.held, isFalse);
+  });
+
+  test('the lead, woken once more after it ended the last worker, comes to '
+      'rest', () async {
+    final (lead, [parser]) = await swarmOf(['parser']);
+    await post(parser.id, '@coordinator look');
+    await until(() => agentOf(lead).heard.length == 2);
+    // At work, it is not told of this one until its turn is over.
+    await post(parser.id, '@coordinator [done] it');
+    await swarm(lead.id, {'action': 'kill', 'name': 'parser'});
+    agentOf(lead).reply('That is all.');
+    await until(() => agentOf(lead).heard.length == 3, 'for the last post');
+    agentOf(lead).reply('Nothing new.');
+    await until(() => !lead.session.isStreaming);
+    await while_();
+    final board = runtime.swarms[lead.id]!.board;
+    expect(board.members[SwarmBoard.coordinator]!.asleep, isTrue);
+  });
+
   test('one stopped does not go on by itself, as a command it left running is '
       'over', () async {
     final (lead, [parser, docs]) = await swarmOf(['parser', 'docs']);
@@ -1523,11 +1585,19 @@ void main() {
       ),
     );
     await tester.pump();
-    final model = parser.session.models!.options
+    final sonnet = parser.session.models!.options
         .firstWhere((option) => option.id == 'sonnet')
         .label;
-    expect(find.text('3 workers, 2 working'), findsOneWidget);
-    expect(find.text('Asleep · Lead'), findsOneWidget);
+    // With how hard it thinks.
+    final model = '$sonnet · High';
+    Future<void> open(String tab) async {
+      await tester.tap(find.byKey(ValueKey('swarm-tab-$tab')));
+      await tester.pump();
+    }
+
+    await open('overview');
+    expect(find.text('2 working'), findsOneWidget);
+    expect(find.text('Asleep · $model'), findsOneWidget);
     expect(find.text('Working · $model'), findsOneWidget);
     expect(find.text('Stopped on an error · $model'), findsOneWidget);
     expect(find.text('Waits on you · $model'), findsOneWidget);
@@ -1573,6 +1643,41 @@ void main() {
     await tester.pump();
     expect(find.text('1 paused'), findsNothing);
     expect(find.text('Working · $model'), findsNWidgets(2));
+
+    // The lead alone, from the header.
+    await tester.tap(find.text('Pause lead'));
+    await tester.pump();
+    expect(find.text('Paused · $model'), findsOneWidget);
+    expect(find.text('Working · $model'), findsNWidgets(2));
+    await tester.tap(find.text('Lead, go on'));
+    await tester.pump();
+    expect(find.text('Paused · $model'), findsNothing);
+    expect(find.text('Pause lead'), findsOneWidget);
+
+    // The same on the graph's cards, but the one here opens nothing.
+    await open('graph');
+    Finder card(String name, [Type? part]) {
+      final card = find.byKey(ValueKey('swarm-card-$name'));
+      return part == null
+          ? card
+          : find.descendant(of: card, matching: find.byType(part));
+    }
+
+    expect(card('parser', PixelLoader), findsOneWidget);
+    expect(card('docs', PixelLoader), findsNothing);
+    expect(card('old', Opacity), findsOneWidget);
+    await tester.tap(card('coordinator'));
+    await tester.tap(card('parser'));
+    expect(opened.ids, [lexer.id, parser.id]);
+    // One comes to rest, and is at work again.
+    runtime.pause(it, 'parser');
+    await tester.runAsync(() => until(() => !parser.session.isStreaming));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(card('parser', PixelLoader), findsNothing);
+    runtime.goOn(it, only: 'parser');
+    await tester.runAsync(() => until(() => parser.session.isStreaming));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(card('parser', PixelLoader), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

@@ -72,6 +72,13 @@ class SwarmPost {
 
   bool get isBrief => kind == brief;
 
+  /// [text] in plain words on one line, without whom it calls on first.
+  String get summary => text
+      .replaceFirst(RegExp(r'^\s*@[a-z0-9][a-z0-9_-]*\s*'), '')
+      .replaceAll(RegExp(r'(^|\n)\s*(?:#{1,6}\s+|[-*•]\s+|\d+\.\s+)'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
   /// Starts with `[done]`, whoever it calls on aside.
   bool get isDone => _done.hasMatch(text);
   static final _done = RegExp(
@@ -199,8 +206,8 @@ class SwarmBoardMember {
   /// at is not finished, and nothing but a post or the user moves it.
   bool cutOff = false;
 
-  /// The user paused it alone: the others go on, and it is woken for nothing
-  /// until they have it go on, or write to it.
+  /// The user paused it alone, a worker or the lead: the others go on, and it
+  /// is woken for nothing until they have it go on, or write to it.
   bool held = false;
 
   bool _posted = false;
@@ -284,7 +291,8 @@ class SwarmBoard {
   Iterable<SwarmBoardMember> get authors =>
       liveWorkers.where((m) => m.support == null);
 
-  bool get monitorPaused => held || authors.any((member) => member.held);
+  bool get monitorPaused =>
+      held || live.any((member) => member.support == null && member.held);
 
   bool get readyForMonitor =>
       !monitorPaused &&
@@ -573,13 +581,49 @@ class SwarmBoard {
   }
 
   /// Whom [post] calls on, as shown: not its own author, who may name
-  /// itself in it.
+  /// itself in it. A brief is for the one it starts with, whoever else it
+  /// names.
   List<String> calledOn(SwarmPost post) {
+    if (post.isBrief) {
+      final name = _called.firstMatch(post.text)?[1];
+      if (members.containsKey(name)) return [name!];
+    }
     final (:mentions, channels: _, :isAll) = parseMentions(
       _spoken(post.text),
       members.keys.toSet(),
     );
     return [if (isAll) 'all', ...mentions.where((name) => name != post.agent)];
+  }
+
+  /// Whom [post] called on, each by name: with `@all`, all who were in the
+  /// swarm by then.
+  Set<String> reached(SwarmPost post) {
+    final called = calledOn(post).toSet();
+    if (called.remove('all')) {
+      called.add(coordinator);
+      for (final brief in posts.takeWhile((earlier) => earlier != post)) {
+        if (brief.isBrief) called.addAll(calledOn(brief));
+      }
+    }
+    return called..remove(post.agent);
+  }
+
+  /// Who called on whom, and how often, by name and as one of `@all`: in the
+  /// first [count] posts, or in all. The user is no member.
+  Map<(String, String), ({int named, int all})> calls([int? count]) {
+    final calls = <(String, String), ({int named, int all})>{};
+    for (final post in posts.take(count ?? posts.length)) {
+      if (!members.containsKey(post.agent)) continue;
+      final named = calledOn(post);
+      for (final name in reached(post)) {
+        final (named: before, :all) =
+            calls[(post.agent, name)] ?? (named: 0, all: 0);
+        calls[(post.agent, name)] = named.contains(name)
+            ? (named: before + 1, all: all)
+            : (named: before, all: all + 1);
+      }
+    }
+    return calls;
   }
 
   bool _wakes(SwarmBoardMember member, SwarmPost post) =>
@@ -806,6 +850,7 @@ class SwarmBoard {
     if (lead == null ||
         // The user stopped it: theirs to have it go on.
         lead.cutOff ||
+        lead.held ||
         held ||
         finished ||
         _stallTold == head ||

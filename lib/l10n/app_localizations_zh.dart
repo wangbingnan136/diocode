@@ -14600,10 +14600,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get swarmHeld => '已全部停下：在你点“继续”之前，谁也不会被叫醒。';
 
   @override
-  String get swarmMembers => '成员';
+  String get swarmTabOverview => '总览';
 
   @override
   String get swarmBoard => '留言板';
+
+  @override
+  String get swarmGraph => '关系图';
+
+  @override
+  String get swarmResetView => '复位';
 
   @override
   String get swarmLead => '队长';
@@ -14641,8 +14647,13 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String swarmAlive(int count, int working) {
-    return '$count 个工人，$working 个在干活';
+  String swarmWorkingCount(int count) {
+    return '$count 个在干活';
+  }
+
+  @override
+  String swarmPosts(int count) {
+    return '$count 帖';
   }
 
   @override
@@ -14806,6 +14817,35 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get swarmEndWorker => '结束这个工人';
+
+  @override
+  String get swarmPauseLead => '暂停队长';
+
+  @override
+  String get swarmPauseLeadHint => '只停队长，工人接着干，交差的留言先替它攒着。';
+
+  @override
+  String get swarmLeadGoOn => '队长继续';
+
+  @override
+  String get swarmReplayFirst => '回到开头';
+
+  @override
+  String get swarmReplayBack => '上一条';
+
+  @override
+  String get swarmReplayPlay => '播放';
+
+  @override
+  String get swarmReplayNext => '下一条';
+
+  @override
+  String get swarmReplayNow => '实时';
+
+  @override
+  String swarmReplayStart(int count) {
+    return '开场，后面共 $count 帖';
+  }
 
   @override
   String get swarmBossInputHint => '直接发留言板插话（用 @工人名 点名，未 @ 默认 @all）…';

@@ -13,12 +13,15 @@ import 'package:baocode/l10n/app_localizations.dart';
 import 'package:baocode/swarm/swarm_board.dart';
 import 'package:baocode/swarm/swarm_feature.dart';
 import 'package:baocode/swarm/swarm_files.dart';
+import 'package:baocode/swarm/swarm_graph.dart';
 import 'package:baocode/swarm/swarm_panel.dart';
 import 'package:baocode/swarm/swarm_runtime.dart';
 import 'package:baocode/swarm/swarm_tools.dart';
 import 'package:baocode/theme/codicons.dart';
 import 'package:baocode/workspace/workspace.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -188,6 +191,11 @@ void main() {
       await tester.pump();
     }
 
+    Future<void> open(WidgetTester tester, String tab) async {
+      await tester.tap(find.byKey(ValueKey('swarm-tab-$tab')));
+      await tester.pump();
+    }
+
     /// One led by [id], whose conversations are gone.
     Swarm add(
       String id,
@@ -234,10 +242,180 @@ void main() {
       );
       swarm.board.post('security-remote', '@coordinator [done] reviewed');
       await show(tester, 'a-narrator', size: const Size(520, 760));
-      for (final width in [520.0, 360.0, 320.0, 314.2, 640.0]) {
-        tester.view.physicalSize = Size(width, 760);
+      for (final tab in ['overview', 'board', 'graph']) {
+        await open(tester, tab);
+        for (final width in [520.0, 360.0, 320.0, 314.2, 640.0]) {
+          tester.view.physicalSize = Size(width, 760);
+          await tester.pump();
+        }
+      }
+    });
+
+    test('the graph puts every card in its size, none over another', () {
+      for (final workers in [0, 1, 4, 9, 40]) {
+        for (final view in const [
+          Size(640, 700),
+          Size(1022, 200),
+          Size(400, 700),
+          Size(280, 700),
+        ]) {
+          final SwarmGraphLayout(:cards, :size, :scale) = SwarmGraphLayout(
+            workers,
+            view,
+          );
+          final reason = '$workers in $view';
+          expect(cards, hasLength(workers + 1), reason: reason);
+          expect(scale, inInclusiveRange(0.1, 1), reason: reason);
+          for (final (i, card) in cards.indexed) {
+            expect(
+              card.expandToInclude(Offset.zero & size),
+              Offset.zero & size,
+              reason: reason,
+            );
+            expect(
+              cards.skip(i + 1).any(card.overlaps),
+              isFalse,
+              reason: reason,
+            );
+          }
+        }
+      }
+      // Beside the lead, in one column where there is the height for it…
+      final beside = SwarmGraphLayout(4, const Size(640, 700));
+      expect(beside.scale, 1);
+      expect({
+        for (final card in beside.cards.skip(1)) card.left,
+      }, hasLength(1));
+      expect(beside.cards[1].left, greaterThan(beside.cards[0].right));
+      // …in more where there is not, and under it in a narrow panel.
+      final low = SwarmGraphLayout(4, const Size(1022, 200));
+      expect({for (final card in low.cards.skip(1)) card.left}, hasLength(2));
+      final narrow = SwarmGraphLayout(4, const Size(280, 700));
+      expect(narrow.scale, 1);
+      expect(narrow.cards[1].top, greaterThan(narrow.cards[0].bottom));
+    });
+
+    testWidgets('the graph goes back through what was said, post by post or '
+        'by itself, and back to now', (tester) async {
+      final swarm = add('a', 'Audit', workers: ['bili', 'xhs']);
+      swarm.board
+        ..post('bili', '@xhs look at the cover')
+        ..post('xhs', '@all [done] it is fine')
+        ..kill('xhs');
+      await show(tester, 'a');
+      await open(tester, 'graph');
+      expect(find.byType(Opacity), findsOneWidget);
+      Future<void> press(String button) async {
+        await tester.tap(find.byTooltip(button));
         await tester.pump();
       }
+
+      expect(find.text('4/4'), findsOneWidget);
+      expect(find.text('#4 xhs  → @all  [done] it is fine'), findsOneWidget);
+      expect(find.text('1 post'), findsOneWidget);
+      expect(find.text('@all 1'), findsOneWidget);
+
+      await press('Previous post');
+      expect(find.text('3/4'), findsOneWidget);
+      expect(find.text('#3 bili  → @xhs  look at the cover'), findsOneWidget);
+      // As it was then: xhs had not said anything, nor ended.
+      expect(find.text('@all 1'), findsNothing);
+      expect(find.byType(Opacity), findsNothing);
+      expect(find.text('1 post'), findsOneWidget);
+      expect(find.text('2 posts'), findsOneWidget);
+      // One that comes meanwhile does not take it away from there.
+      swarm.board.post('bili', '@coordinator more');
+      await show(tester, 'a');
+      expect(find.text('3/5'), findsOneWidget);
+
+      await press('Back to the start');
+      expect(find.text('0/5'), findsOneWidget);
+      expect(find.text('The start: 5 posts from here'), findsOneWidget);
+      expect(find.text('2 posts'), findsNothing);
+
+      await press('Play');
+      expect(find.text('1/5'), findsOneWidget);
+      for (var at = 2; at <= 5; at++) {
+        await tester.pump(const Duration(milliseconds: 900));
+        expect(find.text('$at/5'), findsOneWidget);
+      }
+      // At the end it has stopped.
+      expect(find.byTooltip('Play'), findsOneWidget);
+      expect(find.text('#5 bili  → @Lead  more'), findsOneWidget);
+
+      // To any of them, on the track; and by the keys from there.
+      final track = find.byWidgetPredicate(
+        (w) => w is Semantics && (w.properties.slider ?? false),
+      );
+      await tester.tapAt(tester.getRect(track).centerLeft + const Offset(5, 0));
+      await tester.pump();
+      expect(find.text('0/5'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(find.text('1/5'), findsOneWidget);
+      await tester.tap(find.text('Live'));
+      await tester.pump();
+      expect(find.text('5/5'), findsOneWidget);
+    });
+
+    testWidgets('a card is dragged where one wants it, and is still there '
+        'beside another conversation, until it is put back', (tester) async {
+      add('a', 'Audit', workers: ['bili', 'xhs']);
+      await show(tester, 'a');
+      await open(tester, 'graph');
+      final card = find.byKey(const ValueKey('swarm-card-bili'));
+      final other = find.byKey(const ValueKey('swarm-card-xhs'));
+      final (at, others) = (tester.getRect(card), tester.getRect(other));
+      const by = Offset(-70, 90);
+      for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+        final from = tester.getRect(card);
+        await tester.drag(card, by, kind: kind);
+        await tester.pump();
+        expect(tester.getRect(card), rectMoreOrLessEquals(from.shift(by)));
+      }
+      expect(tester.getRect(other), others);
+
+      await tester.pumpWidget(const SizedBox());
+      await show(tester, 'a-xhs');
+      expect(tester.getRect(card), rectMoreOrLessEquals(at.shift(by * 2)));
+      // Never out of reach.
+      final corner = tester.getTopLeft(find.byType(InteractiveViewer));
+      for (final (by, to) in [
+        (const Offset(-5000, -5000), corner),
+        (const Offset(50, 50), corner + const Offset(50, 50)),
+      ]) {
+        await tester.drag(card, by);
+        await tester.pump();
+        expect(tester.getTopLeft(card), offsetMoreOrLessEquals(to));
+      }
+      await tester.tap(find.text('Reset'));
+      await tester.pump();
+      expect(tester.getRect(card), at);
+      expect(find.text('Reset'), findsNothing);
+      // A click is no drag.
+      await tester.tap(card);
+      await tester.pump();
+      expect(find.text('Reset'), findsNothing);
+    });
+
+    testWidgets('the graph is zoomed, and put back', (tester) async {
+      add('a', 'Audit', workers: ['bili', 'xhs']);
+      await show(tester, 'a');
+      await open(tester, 'graph');
+      expect(find.text('100%'), findsOneWidget);
+      expect(find.text('Reset'), findsNothing);
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(find.byType(SwarmGraph)),
+          scrollDelta: const Offset(0, -100),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('100%'), findsNothing);
+      await tester.tap(find.text('Reset'));
+      await tester.pump();
+      expect(find.text('100%'), findsOneWidget);
+      expect(find.text('Reset'), findsNothing);
     });
 
     testWidgets('says how to start one where there is none', (tester) async {
@@ -262,13 +440,16 @@ void main() {
         await show(tester, id);
         expect(find.text('The parser'), findsOneWidget);
         expect(find.text('Another'), findsNothing);
+        await open(tester, 'overview');
         expect(find.text('this conversation'), findsOneWidget);
-        expect(find.text('Its conversation is gone · Lead'), findsOneWidget);
+        expect(find.text('Lead'), findsOneWidget);
+        expect(find.text('Its conversation is gone'), findsOneWidget);
         expect(
           find.text('Its conversation is gone · DeepSeek'),
           findsOneWidget,
         );
         expect(find.text('Ended · DeepSeek'), findsOneWidget);
+        await open(tester, 'board');
         expect(find.text('#3'), findsOneWidget);
         expect(find.text('@coordinator'), findsOneWidget);
         expect(find.text('Done'), findsOneWidget);
@@ -285,6 +466,7 @@ void main() {
         brief: 'Check the cover.\n\nDetailed secret line at bottom.',
       );
       await show(tester, 'a');
+      await open(tester, 'board');
       expect(find.text('Expand'), findsOneWidget);
       expect(find.text('Collapse'), findsNothing);
 
@@ -304,6 +486,7 @@ void main() {
       final swarm = add('a', 'Audit', workers: ['bili', 'xhs']);
       swarm.board.post('bili', '@coordinator frame check ready');
       await show(tester, 'a');
+      await open(tester, 'board');
 
       expect(find.text('All (3)'), findsOneWidget);
       expect(find.text('Updates (1)'), findsOneWidget);
@@ -324,7 +507,6 @@ void main() {
       expect(find.text('@xhs'), findsWidgets);
       expect(find.text('#3'), findsNothing);
 
-      // Narrow layout (< 640px) renders horizontal member ribbon cleanly.
       await show(tester, 'a', size: const Size(480, 700));
       expect(find.text('All members'), findsOneWidget);
       expect(find.text('bili'), findsWidgets);
@@ -490,6 +672,7 @@ void main() {
     ) async {
       final swarm = add('a', 'Audit', workers: ['bili', 'xhs']);
       await show(tester, 'a');
+      await open(tester, 'board');
 
       // A typo keeps the message editable and never posts to @all.
       final field = find.byKey(const ValueKey('swarm-boss-input'));
@@ -514,6 +697,7 @@ void main() {
       expect(swarm.board.posts.last.text, '@bili check first 15 seconds');
 
       // Open xhs control drawer and end only xhs.
+      await open(tester, 'overview');
       await tester.tap(find.byKey(const ValueKey('swarm-menu-xhs')));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('swarm-kill-xhs')));
@@ -522,11 +706,9 @@ void main() {
       expect(swarm.board.members['bili']!.killed, isFalse);
       expect(find.text('Ended (1)'), findsOneWidget);
 
-      // Narrow ribbon (< 640px) also exposes worker controls when selected.
-      await show(tester, 'a', size: const Size(480, 700));
-      await tester.tap(find.text('bili').first);
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('swarm-ribbon-menu-bili')));
+      // A narrow panel has the same.
+      await show(tester, 'a', size: const Size(320, 700));
+      await tester.tap(find.byKey(const ValueKey('swarm-menu-bili')));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('swarm-kill-bili')));
       await tester.pump();
