@@ -153,6 +153,7 @@ SidebarAttentionSnapshot collectSidebarAttention(
     if (thread.archived ||
         workspace.isHidden(thread.project) ||
         !workspace.listsInSidebar(thread) ||
+        !workspace.matchesSidebarTagFilter(thread) ||
         thread.untouched) {
       continue;
     }
