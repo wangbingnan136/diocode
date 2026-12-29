@@ -1225,7 +1225,8 @@ void main() {
       Future<AgentThread> run() async {
         final agent = workspace.startAgent(workspace.projectAt(app));
         agent.session.send(const ComposerMessage(text: 'build it'));
-        for (var i = 0; i < 300 && !agent.session.isStreaming; i++) {
+        bool begun() => agent.session.isStreaming && agent.id != null;
+        for (var i = 0; i < 300 && !begun(); i++) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
         workspace.notifyListeners();
