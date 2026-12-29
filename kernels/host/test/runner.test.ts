@@ -253,6 +253,9 @@ describe("kernels/host runner", () => {
             async select(kind, id) {
               ctx.emit.state({ fallbackModel: kind === "endFallback" && id === "" ? null : id });
             },
+            async steer(turn) {
+              return turn.text !== "/compact";
+            },
             async suggestFiles(q) {
               return [q + ".ts", { path: q + ".md" }];
             },
@@ -319,6 +322,11 @@ describe("kernels/host runner", () => {
       instanceId: "i1",
       turn: { id: "t1", text: "hello" },
     });
+
+    const steer = (text: string) =>
+      harness.request("session/steer", { instanceId: "i1", turn: { id: text, text } });
+    expect(await steer("and this")).toEqual({ steered: true });
+    expect(await steer("/compact")).toEqual({ steered: false });
 
     // Empty string id for endFallback
     expect(

@@ -27,6 +27,7 @@ class PluginKernel
         ReportsUsageLimit,
         RunsBackgroundTasks,
         QueuesMessages,
+        SteersTurns,
         RevertsChanges,
         WatchesEdits,
         RewindsConversation,
@@ -226,6 +227,21 @@ class PluginKernel
         );
         emit(TurnEnded(nextSeq, turn.id, interrupted: true));
       }
+    }
+  }
+
+  @override
+  Future<bool> steer(KernelTurn turn) async {
+    // Sent right after the first, which has it start.
+    if (_disposed || !await _ensureCreated() || _disposed) return false;
+    try {
+      final result = await process.request('session/steer', {
+        'instanceId': instanceId,
+        'turn': PluginEventCodec.encodeTurn(turn),
+      }, const Duration(seconds: 15));
+      return result is Map && result['steered'] == true;
+    } on Object {
+      return false;
     }
   }
 

@@ -159,6 +159,8 @@ v1 (25): `model`, `mode`, `permission`, `effort`, `contextSize`, `fast`, `comman
 
 v2 additions (11): `swarm`, `subagents`, `quota`, `auxiliary`, `remote`, `auth`, `actions`, `statusPanel`, `skills`, `mcpServers`, `claudeStream`.
 
+DioCode's own: `autoApprove` (its approvals have `auto`, by which the agent itself judges what is safe). BaoCode and older versions pass over a name they do not know.
+
 ### Host → Runner Requests
 
 | Method | Params | Result |
@@ -188,6 +190,7 @@ v2 additions (11): `swarm`, `subagents`, `quota`, `auxiliary`, `remote`, `auth`,
 | `session/dispose` | `{ instanceId }` | `{ ok: true }` |
 | `session/restart` | `{ instanceId }` | `{ ok: true }` |
 | `session/send` | `{ instanceId, turn }` | `{ ok: true }` |
+| `session/steer` | `{ instanceId, turn }` | `{ steered: boolean }` (DioCode's own: has the turn under way take up a message; false where the plugin cannot, and the app sends it once the turn is over) |
 | `session/cancel` | `{ instanceId }` | `{ ok: true }` |
 | `session/answer` | `{ instanceId, requestId, answer }` | `{ ok: true }` |
 | `session/select` | `{ instanceId, kind, id, model? }` | `{ ok: true }` |

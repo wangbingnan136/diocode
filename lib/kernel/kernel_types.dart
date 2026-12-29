@@ -639,10 +639,15 @@ class KernelGoal {
     this.setAt,
     this.duration,
     this.tokens,
+    this.paused = false,
   });
 
   final String condition;
   final GoalState state;
+
+  /// Still the goal, but the agent does not go on toward it until told to
+  /// (Codex's `/goal pause`).
+  final bool paused;
 
   /// How many times it was checked and found not met yet.
   final int checks;
@@ -684,7 +689,8 @@ class KernelGoal {
       other.lastReason == lastReason &&
       other.setAt == setAt &&
       other.duration == duration &&
-      other.tokens == tokens;
+      other.tokens == tokens &&
+      other.paused == paused;
 
   @override
   int get hashCode => Object.hash(
@@ -695,6 +701,7 @@ class KernelGoal {
     setAt,
     duration,
     tokens,
+    paused,
   );
 }
 

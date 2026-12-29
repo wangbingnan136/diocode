@@ -1104,6 +1104,16 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   void clearGoal() =>
       send(const ComposerMessage(text: '/goal clear'), now: true);
 
+  /// Has the agent leave the goal there is for now, at once, or go on toward
+  /// it; null where it has no such command (Codex has).
+  VoidCallback? get pauseGoal => _goalCommand('pause');
+  VoidCallback? get resumeGoal => _goalCommand('resume');
+
+  VoidCallback? _goalCommand(String word) =>
+      commands.any((c) => c.name == 'goal' && c.argumentHint.contains(word))
+      ? () => send(ComposerMessage(text: '/goal $word'), now: true)
+      : null;
+
   /// The project's directory, which [fileChanges]' paths are in (on its
   /// host, for a remote one).
   String? get root =>

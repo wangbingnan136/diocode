@@ -2694,6 +2694,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get goalNeedsYou => '等你回复';
 
   @override
+  String get goalPaused => '已暂停';
+
+  @override
+  String get goalPause => '暂停，并停下当前这一轮';
+
+  @override
+  String get goalResume => '继续朝目标做';
+
+  @override
   String get goalMet => '已达成';
 
   @override
@@ -15483,6 +15492,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pluginsCapPermission => '权限';
+
+  @override
+  String get pluginsCapAutoApprove => '自动审批';
 
   @override
   String get pluginsCapEffort => '推理强度';

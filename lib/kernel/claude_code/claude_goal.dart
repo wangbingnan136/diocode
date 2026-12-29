@@ -80,6 +80,10 @@ KernelGoal? keptGoal(List<Map<String, Object?>> records, {int seen = 0}) {
               );
         continue;
       }
+      if (record['paused'] == true) {
+        goal = KernelGoal(condition, setAt: known?.setAt, paused: true);
+        continue;
+      }
       // Checked, not met yet.
       final base = known ?? KernelGoal(condition);
       goal = base.copyWith(checks: base.checks + 1, lastReason: reason);

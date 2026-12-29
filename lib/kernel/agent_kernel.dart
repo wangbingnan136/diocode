@@ -84,6 +84,9 @@ enum KernelCapability {
   model,
   mode,
   permission,
+
+  /// Its approvals have `auto`: the agent itself judges what is safe.
+  autoApprove,
   effort,
   contextSize,
   fast,
@@ -346,6 +349,12 @@ abstract interface class RunsBackgroundTasks {
 
   /// Whether [AgentKernel.cancel] also stops running background tasks.
   bool get interruptStopsBackgroundTasks;
+}
+
+/// Can have the turn it is at take up a message, without stopping it.
+abstract interface class SteersTurns {
+  /// False where [turn] has to wait for the end of the one running.
+  Future<bool> steer(KernelTurn turn);
 }
 
 /// Takes messages while busy, and runs them in turn.

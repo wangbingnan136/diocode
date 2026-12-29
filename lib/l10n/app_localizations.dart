@@ -4982,6 +4982,24 @@ abstract class AppLocalizations {
   /// **'Waiting for you'**
   String get goalNeedsYou;
 
+  /// No description provided for @goalPaused.
+  ///
+  /// In en, this message translates to:
+  /// **'Paused'**
+  String get goalPaused;
+
+  /// Button on the goal above the composer, for an agent that can leave a goal for now (Codex's /goal pause).
+  ///
+  /// In en, this message translates to:
+  /// **'Pause, and stop this turn'**
+  String get goalPause;
+
+  /// Button on a goal that is paused, or that the agent stopped working toward: has it go on.
+  ///
+  /// In en, this message translates to:
+  /// **'Go on toward it'**
+  String get goalResume;
+
   /// No description provided for @goalMet.
   ///
   /// In en, this message translates to:
@@ -26640,6 +26658,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Permissions'**
   String get pluginsCapPermission;
+
+  /// No description provided for @pluginsCapAutoApprove.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic approval'**
+  String get pluginsCapAutoApprove;
 
   /// No description provided for @pluginsCapEffort.
   ///

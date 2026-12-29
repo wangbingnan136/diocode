@@ -628,6 +628,17 @@ async function main() {
     }
     return entry;
   }
+  function turnOf(params) {
+    const raw = asRecord(params.turn);
+    return {
+      id: requireString(raw, "id"),
+      text: typeof raw.text === "string" ? raw.text : "",
+      mentions: Array.isArray(raw.mentions) ? raw.mentions.filter((m) => typeof m === "string") : undefined,
+      images: Array.isArray(raw.images) ? raw.images : undefined,
+      now: typeof raw.now === "boolean" ? raw.now : undefined,
+      notes: Array.isArray(raw.notes) ? raw.notes.filter((n) => typeof n === "string") : undefined
+    };
+  }
   async function resolveSessionAccount(opts) {
     if (!plugin.accounts) {
       return { accountId: null };
@@ -1140,16 +1151,8 @@ async function main() {
       }
       case "session/send": {
         const entry = getSession(params);
-        const turnRaw = asRecord(params.turn);
-        const turnId = requireString(turnRaw, "id");
-        const turn = {
-          id: turnId,
-          text: typeof turnRaw.text === "string" ? turnRaw.text : "",
-          mentions: Array.isArray(turnRaw.mentions) ? turnRaw.mentions.filter((m) => typeof m === "string") : undefined,
-          images: Array.isArray(turnRaw.images) ? turnRaw.images : undefined,
-          now: typeof turnRaw.now === "boolean" ? turnRaw.now : undefined,
-          notes: Array.isArray(turnRaw.notes) ? turnRaw.notes.filter((n) => typeof n === "string") : undefined
-        };
+        const turn = turnOf(params);
+        const turnId = turn.id;
         try {
           await entry.session.send(turn, entry.emit);
         } catch (err) {
@@ -1164,6 +1167,11 @@ async function main() {
           throw err;
         }
         return { ok: true };
+      }
+      case "session/steer": {
+        const entry = getSession(params);
+        const steered = await entry.session.steer?.(turnOf(params));
+        return { steered: steered === true };
       }
       case "session/cancel": {
         const entry = getSession(params);

@@ -1555,6 +1555,15 @@
   "goalWorking": "In progress",
   "goalWaiting": "Waiting",
   "goalNeedsYou": "Waiting for you",
+  "goalPaused": "Paused",
+  "goalPause": "Pause, and stop this turn",
+  "@goalPause": {
+    "description": "Button on the goal above the composer, for an agent that can leave a goal for now (Codex's /goal pause)."
+  },
+  "goalResume": "Go on toward it",
+  "@goalResume": {
+    "description": "Button on a goal that is paused, or that the agent stopped working toward: has it go on."
+  },
   "goalMet": "Met",
   "goalFailed": "Can't be met",
   "goalChecks": "{count, plural, =1{checked once} other{checked {count} times}}",
@@ -10210,6 +10219,7 @@
   "pluginsCapModel": "Models",
   "pluginsCapMode": "Modes",
   "pluginsCapPermission": "Permissions",
+  "pluginsCapAutoApprove": "Automatic approval",
   "pluginsCapEffort": "Reasoning effort",
   "pluginsCapContextSize": "Context size",
   "pluginsCapFast": "Fast mode",

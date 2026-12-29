@@ -778,6 +778,10 @@ class ClaudeCodeKernel
   /// says (`interrupt_send_now_v1`).
   bool _sendsNow = false;
 
+  /// Whether a message sent now is given a plugin's agent at work, which takes
+  /// it up in its turn, or has that stopped for it.
+  bool get _givenNow => _onPlugin && _sendsNow;
+
   /// Whether a plain `interrupt` stops only the running turn and leaves
   /// background tasks running, as its init says
   /// (`interrupt_spares_background_v1`).
@@ -1681,11 +1685,11 @@ class ClaudeCodeKernel
       _agentTurn ??= turn.id;
       // Queued to go now, with tasks in the background: the CLI's interrupt
       // ends those too, so the CLI stops the turn for it itself, once the
-      // call under way is done.
+      // call under way is done. A plugin's agent may take it up as it goes.
       final spareBackground =
           turn.now &&
           _queued.contains(turn.id) &&
-          _translator.workingInBackground;
+          (_translator.workingInBackground || _givenNow);
       _results.mark(turn.id);
       final prompt = _startOf(turn);
       final expanded =
@@ -2036,8 +2040,9 @@ class ClaudeCodeKernel
     // The only one in the CLI, the others held: next anyway, only the turn
     // running is in the way. Not with tasks in the background, which an
     // interrupt ends too: it is sent again to be taken up next (see
-    // [_write]).
-    if (!_translator.workingInBackground &&
+    // [_write]). A plugin's agent may take it up without being stopped.
+    if (!_givenNow &&
+        !_translator.workingInBackground &&
         !_held.containsKey(turnId) &&
         others.every(_held.containsKey)) {
       cancel();
@@ -2627,7 +2632,7 @@ class ClaudeCodeKernel
         ];
         interaction = QuestionRequest(
           id: requestId,
-          title: 'Claude has a question',
+          title: '${_plugin?.record.manifest.label ?? 'Claude'} has a question',
           questions: [
             for (final q in raw)
               if (q is Map)
@@ -2766,6 +2771,8 @@ class ClaudeCodeKernel
     final parts = <String>[];
     for (final raw in suggestions) {
       if (raw is! Map) continue;
+      // A plugin's agent has its own words for it.
+      if (raw['label'] case final String label) return label;
       switch (raw['type']) {
         case 'setMode':
           parts.add(switch (raw['mode']) {
@@ -5723,6 +5730,16 @@ class ClaudeCodeKernel
   bool get _classifies =>
       !_onPlugin && _custom == null && (_currentModel?.supportsAuto ?? true);
 
+  /// Whether `auto` can be picked: by the classifier, or a plugin's agent
+  /// that judges for itself, but not on another machine, where the app is
+  /// asked about each of its tools.
+  bool get _offersAuto => switch (_plugin) {
+    (:final record, modelId: _) =>
+      _remoteHost == null &&
+          record.manifest.capabilities.contains(KernelCapability.autoApprove),
+    null => _classifies,
+  };
+
   /// Tells a running CLI what is picked now.
   void _applyMode() {
     _applyPlanReview();
@@ -5791,7 +5808,7 @@ class ClaudeCodeKernel
   late final KernelChoiceSource permission = _Choice(
     options: () => [
       for (final option in _approvals)
-        if (option.id != 'auto' || _classifies) option,
+        if (option.id != 'auto' || _offersAuto) option,
     ],
     selected: () => _approval,
     select: (id) {
