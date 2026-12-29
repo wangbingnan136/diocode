@@ -1762,6 +1762,8 @@ class WorkspaceBridge {
     // Check normalized segment-level sensitive directories.
     const sensitiveSegments = [
       '/.ssh/',
+      '/.diocode-release/',
+      '/.baocode-release/',
       '/.gnupg/',
       '/.aws/',
       '/.kube/',
@@ -1786,7 +1788,10 @@ class WorkspaceBridge {
     final matchBase = RegExp(r'^[a-z]:[^/]').hasMatch(candidate)
         ? '${candidate.substring(0, 2)}/${candidate.substring(2)}'
         : candidate;
-    final padded = '$matchBase/';
+    // Both the fork and the upstream app keep private data in these folders.
+    final padded = '$matchBase/'
+        .replaceAll('/diocode/', '/baocode/')
+        .replaceAll('/.diocode/', '/.baocode/');
     for (final segment in sensitiveSegments) {
       if (padded.contains(segment)) return true;
     }

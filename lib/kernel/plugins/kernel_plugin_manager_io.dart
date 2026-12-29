@@ -552,7 +552,8 @@ class IoKernelPluginManager extends KernelPluginManager {
           UpdateMode.automatic;
 
   @override
-  String? latestVersionOf(String id) => _latestVersions[_canonicalId(id)];
+  String? latestVersionOf(String id) =>
+      _latestVersions[updateSourceOf(id)?.canonical];
 
   @override
   Future<void> checkUpdate(String id) async {
@@ -560,7 +561,7 @@ class IoKernelPluginManager extends KernelPluginManager {
     if (updateSourceOf(id) case final GitHubPluginSource source) {
       final latest = await _installer.fetchLatestVersion(source);
       if (_disposed) return;
-      _latestVersions[_canonicalId(id)] = latest;
+      _latestVersions[source.canonical] = latest;
       _notify();
     }
   }

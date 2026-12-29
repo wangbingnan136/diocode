@@ -72,7 +72,9 @@ class RemoteCommandProxy {
     Future<void> cancel,
   ) async {
     final binary = spec.binary;
-    if (command.startsWith('$binary ') || command.contains('\x00')) {
+    if (ToolPlugins.remoteTools[binary] != spec ||
+        command.startsWith('$binary ') ||
+        command.contains('\x00')) {
       return command;
     }
     final result = await _run(
@@ -84,7 +86,8 @@ class RemoteCommandProxy {
     if (result.code == 2 && result.text.isNotEmpty) {
       throw StateError(result.text);
     }
-    if ((result.code == 0 || result.code == 3) &&
+    if (ToolPlugins.remoteTools[binary] == spec &&
+        (result.code == 0 || result.code == 3) &&
         result.text == '$binary $command') {
       return '$binary $command';
     }

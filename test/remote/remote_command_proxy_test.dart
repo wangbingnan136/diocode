@@ -78,6 +78,9 @@ void main() {
     await expectLater(rewrite(), throwsStateError);
     final count = host.calls.length;
     expect(await proxy.rewrite('rtk ls', '/project', stop.future), 'rtk ls');
+    ToolPlugins.remoteTools.clear();
+    host.response = const IdeGitOutput(0, 'rtk git status');
+    expect(await rewrite(), 'git status');
     expect(host.calls.length, count);
     stop.complete();
   });

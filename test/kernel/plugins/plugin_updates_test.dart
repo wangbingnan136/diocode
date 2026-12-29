@@ -220,6 +220,17 @@ void main() {
     expect(manager.updateCount, 0);
   });
 
+  test('switching a plugin source drops the previous update offer', () async {
+    final (manager, _) = await start(
+      [_record('codex', '0.2.9', '$_repo/codex')],
+      latest: {'$_repo/codex': '0.2.13', 'github:alice/codex': '0.1.0'},
+    );
+    expect(manager.updateCount, 1);
+    await manager.install(PluginSource.parse('github:alice/codex'));
+    expect(manager.latestVersionOf('codex'), isNull);
+    expect(manager.updateCount, 0);
+  });
+
   test('looks by itself only where the app does for its own updates', () async {
     final settings = UserSettings(p.join(temp.path, 'settings.json'));
     await settings.update(UpdateMode.settingKey, UpdateMode.manual.value);
