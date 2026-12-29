@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:bao_agent/bao_agent.dart' show SessionStore;
 import 'package:baocode/chat/chat_models.dart';
+import 'package:baocode/chat/chat_session.dart';
 import 'package:baocode/chat/widgets/kernel_switch_block.dart';
 import 'package:baocode/kernel/agent_kernel.dart';
 import 'package:baocode/kernel/claude_code/claude_code_kernel.dart';
@@ -18,6 +19,7 @@ import 'package:baocode/kernel/plugins/plugin_claude_transport.dart';
 import 'package:baocode/kernel/transcript.dart';
 import 'package:baocode/models/model_providers.dart' show ModelProviders;
 import 'package:baocode/remote/remote_plugin_setup_card.dart';
+import 'package:baocode/usage/usage_ledger.dart';
 import 'package:flutter/material.dart' show Icons;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -3967,4 +3969,224 @@ void main() {
       ]);
     });
   });
+
+  test(
+    'what a text is guessed to have written stays as it is closed',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('pct-count-');
+      addTearDown(() => temp.delete(recursive: true));
+      late _FakePluginKernel plugin;
+      final kernel = ClaudeCodeKernel(
+        KernelRegistry.all.first,
+        KernelContext(
+          cwd: temp.path,
+          settings: const {'model': '@plugin:demo/default'},
+        ),
+        providers: ModelProviders.memory(),
+        start: (launch) => PluginClaudeTransport.start(
+          launch,
+          pluginId: 'demo',
+          label: 'Demo Plugin',
+          store: SessionStore(sessionId: 'count', cwd: temp.path),
+          createKernel: (kctx) => plugin = _FakePluginKernel(kctx),
+        ),
+      );
+      addTearDown(kernel.dispose);
+      var written = 0;
+      kernel.events.listen((event) {
+        if (event is OutputReported) written = event.output.tokens;
+      });
+      Future<void> pump() =>
+          Future<void>.delayed(const Duration(milliseconds: 40));
+
+      kernel.send(const KernelTurn(id: 'u1', text: 'two texts'));
+      await pump();
+      Future<int> write(String id) async {
+        const words = 'as many words in each of the two of them, ';
+        plugin.push(
+          ItemUpserted(
+            plugin.nextSeq,
+            id,
+            const AssistantTextItem(''),
+            streaming: true,
+          ),
+        );
+        for (var i = 0; i < 6; i++) {
+          plugin.push(TextDelta(plugin.nextSeq, id, i * words.length, words));
+          await pump();
+        }
+        // A step after it closes it.
+        plugin
+          ..push(ItemCompleted(plugin.nextSeq, id))
+          ..push(
+            ItemUpserted(
+              plugin.nextSeq,
+              'step-$id',
+              const TerminalItem(command: 'ls', output: ''),
+            ),
+          );
+        await pump();
+        return written;
+      }
+
+      final one = await write('t1');
+      expect(one, greaterThan(20));
+      expect(await write('t2'), closeTo(one * 2, 2));
+    },
+  );
+
+  group(
+    'a message sent right after a stop, the stopped turn at its end still',
+    () {
+      late _FakePluginKernel plugin;
+      late ChatSession session;
+      late UsageLedger ledger;
+
+      Future<void> pump() =>
+          Future<void>.delayed(const Duration(milliseconds: 40));
+
+      List<String> said() => [
+        for (var i = 0; i < session.itemCount; i++)
+          if (session.itemAt(i) case AssistantTextItem(:final text)) text,
+      ];
+
+      void answer(String id, String text) => plugin
+        ..push(
+          ItemUpserted(
+            plugin.nextSeq,
+            id,
+            const AssistantTextItem(''),
+            streaming: true,
+          ),
+        )
+        ..push(TextDelta(plugin.nextSeq, id, 0, text))
+        ..push(
+          ItemCompleted(plugin.nextSeq, id, item: AssistantTextItem(text)),
+        );
+
+      setUp(() async {
+        final temp = await Directory.systemTemp.createTemp('pct-stopped-');
+        addTearDown(() => temp.delete(recursive: true));
+        final previous = UsageLedger.current;
+        ledger = UsageLedger.current = UsageLedger(MemoryUsageStorage());
+        addTearDown(() {
+          UsageLedger.current = previous;
+          ledger.dispose();
+        });
+        final manager = _FakePluginManager(installed: [_record('demo')]);
+        final previousManager = KernelPluginManager.current;
+        KernelPluginManager.current = manager;
+        addTearDown(() {
+          KernelPluginManager.current = previousManager;
+          manager.dispose();
+        });
+        late final KernelDescriptor descriptor;
+        descriptor = KernelDescriptor(
+          id: 'claude-code',
+          label: 'Claude Code',
+          icon: Icons.auto_awesome_rounded,
+          description: '',
+          create: (ctx) => ClaudeCodeKernel(
+            descriptor,
+            ctx,
+            providers: ModelProviders.memory(),
+            start: (launch) => PluginClaudeTransport.start(
+              launch,
+              pluginId: 'demo',
+              label: 'Demo Plugin',
+              store: SessionStore(sessionId: 'stopped', cwd: temp.path),
+              createKernel: (kctx) => plugin = _FakePluginKernel(kctx),
+            ),
+          ),
+        );
+        session = ChatSession(
+          kernel: descriptor,
+          kernels: [descriptor],
+          kernelContext: KernelContext(
+            cwd: temp.path,
+            settings: const {'model': '@plugin:demo/default'},
+          ),
+          historyCount: 0,
+        );
+        addTearDown(session.dispose);
+        session.send(const ComposerMessage(text: 'first'));
+        await pump();
+        session.stop();
+        await pump();
+        expect(session.isStreaming, isFalse);
+      });
+
+      test('goes on as that one ends, with its own words and usage', () async {
+        final first = plugin.sentTurns.single.id;
+        session.send(const ComposerMessage(text: 'second'));
+        await pump();
+        // What the plugin still had to say of the first.
+        plugin.push(TurnStarted(plugin.nextSeq, first));
+        answer('a1', 'the rest of the first');
+        await pump();
+        expect(said(), isEmpty);
+        plugin.push(
+          TurnEnded(
+            plugin.nextSeq,
+            first,
+            interrupted: true,
+            usage: const TurnUsage(inputTokens: 10, outputTokens: 5),
+          ),
+        );
+        await pump();
+        expect(plugin.sentTurns, hasLength(2));
+        expect(session.isStreaming, isTrue);
+
+        answer('b1', 'the second');
+        plugin.push(
+          TurnEnded(
+            plugin.nextSeq,
+            plugin.sentTurns.last.id,
+            usage: const TurnUsage(inputTokens: 120, outputTokens: 45),
+          ),
+        );
+        await pump();
+        expect(session.isStreaming, isFalse);
+        expect(session.lastTurnInterrupted, isFalse);
+        expect(said(), ['the second']);
+        expect(
+          [
+            for (final call in await ledger.ofSession('stopped'))
+              (call.input, call.output),
+          ],
+          [(10, 5), (120, 45)],
+        );
+      });
+
+      test('is not given to the plugin when it is stopped too', () async {
+        final first = plugin.sentTurns.single.id;
+        session.send(const ComposerMessage(text: 'second'));
+        await pump();
+        session.stop();
+        await pump();
+        plugin.push(TurnEnded(plugin.nextSeq, first, interrupted: true));
+        await pump();
+        expect(plugin.sentTurns, hasLength(1));
+        expect(session.isStreaming, isFalse);
+
+        session.send(const ComposerMessage(text: 'third'));
+        await pump();
+        expect(plugin.sentTurns, hasLength(2));
+        expect(session.isStreaming, isTrue);
+      });
+
+      test(
+        'nothing is sent: the plugin still at work begins no turn',
+        () async {
+          final first = plugin.sentTurns.single.id;
+          plugin.push(TurnStarted(plugin.nextSeq, first));
+          await pump();
+          expect(session.isStreaming, isFalse);
+          plugin.push(TurnEnded(plugin.nextSeq, first, interrupted: true));
+          await pump();
+          expect(session.isStreaming, isFalse);
+        },
+      );
+    },
+  );
 }

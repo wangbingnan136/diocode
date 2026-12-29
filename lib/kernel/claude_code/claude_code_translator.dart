@@ -1116,11 +1116,13 @@ class ClaudeTranslator {
       // Cut off before its count: as guessed.
       tokens: _messageCounted ? output : null,
       // Its text's and calls', told apart from its thoughts'.
-      written: switch (_messageThinking) {
-        final thinking? => output - thinking,
-        null when !_messageThought => output,
-        null => null,
-      },
+      written: !_messageCounted
+          ? null
+          : switch (_messageThinking) {
+              final thinking? => output - thinking,
+              null when !_messageThought => output,
+              null => null,
+            },
     );
     _messageUsage = {};
     _messageCounted = false;

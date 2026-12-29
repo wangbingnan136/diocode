@@ -435,6 +435,17 @@ class ClaudeCodeKernel
   /// Turns stopped here: the CLI's word that it took one up (sent just
   /// before, it may not have yet) does not start it again.
   final Set<String> _stoppedTurns = {};
+
+  /// The turn the agent is at, until the result of it: the one given to it
+  /// while idle, then as it says.
+  String? _agentTurn;
+
+  /// Whether the agent is at the end still of a turn the user stopped, the
+  /// next begun here since: what it says is not of that one.
+  bool get _endingStopped =>
+      _turn != null &&
+      _agentTurn != _turn &&
+      _stoppedTurns.contains(_agentTurn);
   final Map<String, _Permission> _permissions = {};
   String? _pendingTitle;
 
@@ -1300,6 +1311,7 @@ class ClaudeCodeKernel
     _interruptSparesBackground = false;
     _cliWorking = false;
     _releaseWanted = false;
+    _agentTurn = null;
   }
 
   /// Runs [write] once ready and after the writes before it; a failure to
@@ -1648,6 +1660,7 @@ class ClaudeCodeKernel
     final askEnded = _inAsk && !ask;
     _inAsk = ask;
     _whenReady((transport) {
+      _agentTurn ??= turn.id;
       // Queued to go now, with tasks in the background: the CLI's interrupt
       // ends those too, so the CLI stops the turn for it itself, once the
       // call under way is done.
@@ -1886,6 +1899,13 @@ class ClaudeCodeKernel
   void cancel() {
     final turn = _turn;
     if (turn == null) return;
+    // Behind one stopped before it, not taken up yet: the interrupt is for
+    // that one, and this would run once it is over.
+    if (_endingStopped) {
+      _control?.request('cancel_async_message', {
+        'message_uuid': turn,
+      }).ignore();
+    }
     _stoppedTurns.add(turn);
     _interrupt();
     _endTurn(interrupted: true);
@@ -2824,8 +2844,11 @@ class ClaudeCodeKernel
         }
         // The model asked with no turn under way here: the CLI took up a
         // prompt of its own (a background task's notice, a scheduled one).
-        // It is at work all the same: shown, and stopped, as any turn.
-        if (message['status'] == 'requesting' && _turn == null) {
+        // It is at work all the same: shown, and stopped, as any turn. Not
+        // while a stop waits to be done: that is the turn stopped.
+        if (message['status'] == 'requesting' &&
+            _turn == null &&
+            _stopWatch == null) {
           _scheduled.woke();
           final continues = _pendingTaskNotification ? _lastPromptTurnId : null;
           _beginTurn(
@@ -2833,6 +2856,7 @@ class ClaudeCodeKernel
             unprompted: true,
             continuesTurnId: continues,
           );
+          _agentTurn = _turn;
         }
         _translator.translate(message);
       case 'system' when message['subtype'] == 'compact_boundary':
@@ -2849,6 +2873,7 @@ class ClaudeCodeKernel
         _translator.translate(message);
       case 'system' when message['subtype'] == 'session_state_changed':
         _cliWorking = message['state'] != 'idle';
+        if (!_cliWorking) _agentTurn = null;
         if (!_cliWorking) _clearStopWatch();
         // A turn's checks of the goal are all kept by now.
         if (!_cliWorking) _syncGoal();
@@ -2930,7 +2955,11 @@ class ClaudeCodeKernel
           _limitSaid(message['message']);
           _accountsLimited();
         }
+        if (_endingStopped && message['parent_tool_use_id'] == null) break;
         _translator.translate(message);
+      case 'stream_event'
+          when _endingStopped && message['parent_tool_use_id'] == null:
+        break;
       case 'result':
         _result(message);
       case 'rate_limit_event':
@@ -3201,6 +3230,7 @@ class ClaudeCodeKernel
     if (id == null) return;
     switch (message['state']) {
       case 'started':
+        _agentTurn = id;
         if (!_stoppedTurns.contains(id)) _clearStopWatch();
         if (_queued.remove(id)) {
           emit(
@@ -3224,6 +3254,8 @@ class ClaudeCodeKernel
 
   void _result(Map<String, Object?> message) {
     _clearStopWatch();
+    final ofStopped = _endingStopped;
+    _agentTurn = null;
     // The session's cost so far: the turn's is what it grew by (all of it
     // when it fell, the CLI having started over).
     double? turnCost;
@@ -3232,6 +3264,11 @@ class ClaudeCodeKernel
       _cost = cost.toDouble();
       turnCost = _cost! >= before ? _cost! - before : _cost;
       _reportStats();
+    }
+    if (ofStopped) {
+      // The turn begun since is counted from here.
+      _usage?.requested();
+      return;
     }
     if (_onPlugin) {
       if (message['turn_cost_usd'] case final num cost

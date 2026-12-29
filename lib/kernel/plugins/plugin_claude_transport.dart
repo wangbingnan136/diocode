@@ -2333,7 +2333,6 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
     _emitStreamEvent({
       'type': 'message_delta',
       'delta': {'stop_reason': stopReason, 'stop_sequence': null},
-      'usage': const {'output_tokens': 0},
     });
     _emitStreamEvent({'type': 'message_stop'});
     final allContent = <Map<String, Object?>>[
