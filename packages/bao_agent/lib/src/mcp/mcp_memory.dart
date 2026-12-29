@@ -13,16 +13,48 @@ import 'mcp_manager.dart';
 /// its server is asked as if it were new.
 class McpMemory {
   McpMemory(String base, String cwd, List<String> roots, this._environment)
-    : folder = p.join(base, _digest([cwd, roots]));
+    : _base = base,
+      folder = p.join(base, _digest([cwd, roots]));
 
   static String _digest(Object value) =>
       sha256.convert(utf8.encode(jsonEncode(value))).toString();
 
+  final String _base;
   final String folder;
   final Map<String, String> _environment;
 
-  File _fileOf(McpServer server) =>
-      File(p.join(folder, '${mcpNormalize(server.name)}.json'));
+  bool _isSharedRemote(McpServer server) {
+    if (server.scope != 'user') return false;
+    final type = server.type;
+    if (type != 'http' && type != 'streamable-http' && type != 'sse') {
+      return false;
+    }
+    final uri = server.urlIn(_environment);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    final host = uri.host.toLowerCase().replaceFirst(RegExp(r'\.$'), '');
+    if (host.isEmpty || host == 'localhost' || host.endsWith('.localhost')) {
+      return false;
+    }
+    final address = InternetAddress.tryParse(host);
+    if (address == null) return !host.startsWith('127.');
+    if (address.isLoopback || address.isLinkLocal) return false;
+    // Keep IPv4-mapped loopback addresses local too.
+    final bytes = address.rawAddress;
+    return !(bytes.length == 16 &&
+        bytes.take(10).every((byte) => byte == 0) &&
+        bytes[10] == 255 &&
+        bytes[11] == 255 &&
+        bytes[12] == 127);
+  }
+
+  File _fileOf(McpServer server) => File(
+    p.join(
+      _isSharedRemote(server) ? p.join(_base, 'global') : folder,
+      '${mcpNormalize(server.name)}.json',
+    ),
+  );
 
   /// One set up another way since (its command, address or token) is not the
   /// one remembered. A hash, as the setup may hold secrets.
@@ -43,11 +75,12 @@ class McpMemory {
   }
 
   Future<void> write(McpServer server, Map<String, Object?> said) async {
-    final path = _fileOf(server).path;
+    final file = _fileOf(server);
+    final path = file.path;
     // Renamed over it: another conversation may be reading.
     final temp = File('$path.${DateTime.now().microsecondsSinceEpoch}.tmp');
     try {
-      await Directory(folder).create(recursive: true);
+      await file.parent.create(recursive: true);
       await temp.writeAsString(
         jsonEncode({...said, 'setup': _setupOf(server)}),
       );
