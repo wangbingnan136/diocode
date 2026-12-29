@@ -16456,7 +16456,37 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pluginsMoreInfoHeading => 'More info';
 
   @override
-  String get pluginsInfoVersion => 'Version';
+  String get pluginsSelfHeading => 'Plugin';
+
+  @override
+  String get pluginsSelfVersion => 'Plugin version';
+
+  @override
+  String get pluginsUpdateSource => 'Updates from';
+
+  @override
+  String pluginsInstalledFrom(String source) {
+    return 'This copy was installed from $source';
+  }
+
+  @override
+  String pluginsUpdateOut(String version) {
+    return 'v$version is out';
+  }
+
+  @override
+  String get pluginsUpToDate => 'Up to date';
+
+  @override
+  String pluginsUpdatesSidebar(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count plugins have updates',
+      one: '1 plugin has an update',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get pluginsInfoSource => 'Source';

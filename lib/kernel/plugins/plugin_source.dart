@@ -71,15 +71,20 @@ sealed class PluginSource {
     throw FormatException('Unsupported plugin source: "$trimmed".');
   }
 
-  /// Whether this source comes from the official BaoCode distribution.
+  /// Whether this source is [officialPluginsRepo], or came with the app.
   bool get isOfficial => switch (this) {
     BundledPluginSource() => true,
     GitHubPluginSource(:final owner, :final repo) =>
-      (owner.toLowerCase() == 'baocode-dev' &&
-              repo.toLowerCase() == 'baocode') ||
-          (owner.toLowerCase() == officialPluginsOwner.toLowerCase() &&
-              repo.toLowerCase() == officialPluginsRepo),
+      owner.toLowerCase() == officialPluginsOwner.toLowerCase() &&
+          repo.toLowerCase() == officialPluginsRepo,
     NpmPluginSource() || LocalPluginSource() => false,
+  };
+
+  /// Whether this source is upstream BaoCode's repository, no ref chosen.
+  bool get isUpstream => switch (this) {
+    GitHubPluginSource(:final owner, :final repo, ref: null) =>
+      owner.toLowerCase() == 'baocode-dev' && repo.toLowerCase() == 'baocode',
+    _ => false,
   };
 
   /// Canonical string stored in `installed.json` and passed back to [parse].

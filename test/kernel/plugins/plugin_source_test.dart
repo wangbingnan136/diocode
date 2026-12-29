@@ -123,20 +123,21 @@ void main() {
       expect(bundled.canonical, 'bundled:codex');
       expect(PluginSource.parse(bundled.canonical), bundled);
 
-      const officialGh = GitHubPluginSource(
+      // Upstream's own plugins are another's here.
+      const upstream = GitHubPluginSource(
         'baocode-dev',
         'baocode',
         ref: 'main',
         subdir: 'kernels/plugins/codex',
       );
-      expect(officialGh.isOfficial, isTrue);
+      expect(upstream.isOfficial, isFalse);
       expect(
-        officialGh.canonical,
+        upstream.canonical,
         'github:baocode-dev/baocode/kernels/plugins/codex#main',
       );
-      expect(PluginSource.parse(officialGh.canonical), officialGh);
+      expect(PluginSource.parse(upstream.canonical), upstream);
       expect(
-        officialGh.displayLabel,
+        upstream.displayLabel,
         'baocode-dev/baocode/kernels/plugins/codex',
       );
 

@@ -49,6 +49,7 @@ class PluginInstaller {
     Future<Map<String, String>> Function()? proxyEnvironment,
     String githubApiBaseUrl = 'https://api.github.com',
     String githubCodeloadBaseUrl = 'https://codeload.github.com',
+    String githubRawBaseUrl = 'https://raw.githubusercontent.com',
     AppVersion? appVersion,
     this.hostApi = pluginHostApi,
     this.timeout = const Duration(seconds: 60),
@@ -63,6 +64,7 @@ class PluginInstaller {
            proxyEnvironment ?? NetworkProxy.instance.environment,
        _githubApiBaseUrl = _stripTrailingSlash(githubApiBaseUrl),
        _githubCodeloadBaseUrl = _stripTrailingSlash(githubCodeloadBaseUrl),
+       _githubRawBaseUrl = _stripTrailingSlash(githubRawBaseUrl),
        _appVersion = appVersion ?? currentAppVersion,
        _clock = clock ?? DateTime.now;
 
@@ -81,6 +83,7 @@ class PluginInstaller {
   final Future<Map<String, String>> Function() _proxyEnvironment;
   final String _githubApiBaseUrl;
   final String _githubCodeloadBaseUrl;
+  final String _githubRawBaseUrl;
   final AppVersion _appVersion;
   final int hostApi;
   final Duration timeout;
@@ -486,6 +489,39 @@ class PluginInstaller {
     } finally {
       await deleteTemporaryPluginDirectory(stagingDir);
     }
+  }
+
+  /// The version [source]'s repository has now; throws where this app is too
+  /// old for it, as installing it would.
+  Future<String> fetchLatestVersion(GitHubPluginSource source) async {
+    final path = [
+      source.owner,
+      source.repo,
+      source.ref ?? 'HEAD',
+      ?source.subdir,
+      'package.json',
+    ].join('/').split('/').map(Uri.encodeComponent).join('/');
+    final download = await _tryDownloadBytes(
+      Uri.parse('$_githubRawBaseUrl/$path'),
+    );
+    if (download.bytes == null) {
+      throw PluginInstallException(
+        'Could not read the version of ${source.displayLabel} '
+        '(HTTP ${download.statusCode}).',
+      );
+    }
+    final package = jsonDecode(utf8.decode(download.bytes!));
+    if (package case {'baocode': {'minAppVersion': final String min}}) {
+      final needed = AppVersion.tryParse(min);
+      if (needed == null || _appVersion.compareTo(needed) < 0) {
+        throw PluginInstallException(
+          'The newest ${source.displayLabel} requires DioCode $min or newer '
+          '(current: ${_appVersion.marketing}).',
+        );
+      }
+    }
+    if (package case {'version': final String version}) return version;
+    throw PluginInstallException('No version found in ${source.displayLabel}.');
   }
 
   Future<({String packageDir, String? resolvedRef})> _fetchGitHub(

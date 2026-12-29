@@ -10247,7 +10247,34 @@
     }
   },
   "pluginsMoreInfoHeading": "More info",
-  "pluginsInfoVersion": "Version",
+  "pluginsSelfHeading": "Plugin",
+  "pluginsSelfVersion": "Plugin version",
+  "pluginsUpdateSource": "Updates from",
+  "pluginsInstalledFrom": "This copy was installed from {source}",
+  "@pluginsInstalledFrom": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsUpdateOut": "v{version} is out",
+  "@pluginsUpdateOut": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginsUpToDate": "Up to date",
+  "pluginsUpdatesSidebar": "{count, plural, =1{1 plugin has an update} other{{count} plugins have updates}}",
+  "@pluginsUpdatesSidebar": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "pluginsInfoSource": "Source",
   "pluginsInfoHomepage": "Homepage",
   "pluginsDefaultPathHint": "Defaults to searching PATH",

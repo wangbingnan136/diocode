@@ -15560,7 +15560,36 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginsMoreInfoHeading => '更多信息';
 
   @override
-  String get pluginsInfoVersion => '版本';
+  String get pluginsSelfHeading => '插件';
+
+  @override
+  String get pluginsSelfVersion => '插件版本';
+
+  @override
+  String get pluginsUpdateSource => '更新源';
+
+  @override
+  String pluginsInstalledFrom(String source) {
+    return '当前这份装自 $source';
+  }
+
+  @override
+  String pluginsUpdateOut(String version) {
+    return '有新版 v$version';
+  }
+
+  @override
+  String get pluginsUpToDate => '已是最新';
+
+  @override
+  String pluginsUpdatesSidebar(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个插件有新版',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get pluginsInfoSource => '来源';

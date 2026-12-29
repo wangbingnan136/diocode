@@ -215,6 +215,8 @@ class IoKernelPluginManager extends KernelPluginManager {
   /// started it is tried again, each time in turn; then no more.
   final List<Duration> catalogRetries;
   Timer? _catalogRetry;
+  Timer? _catalogTimer;
+  final Map<String, String> _latestVersions = {};
   Future<void>? _initializing;
   int _lastRegistryGeneration = 0;
   int _proxyPushGeneration = 0;
@@ -401,6 +403,7 @@ class IoKernelPluginManager extends KernelPluginManager {
   void dispose() {
     _disposed = true;
     _catalogRetry?.cancel();
+    _catalogTimer?.cancel();
     _proxyRouteChanges.removeListener(_onProxyRouteChanged);
     _registryCheckTimer?.cancel();
     _registryCheckTimer = null;
@@ -506,6 +509,11 @@ class IoKernelPluginManager extends KernelPluginManager {
     _notify();
     _downloadCatalog();
     if (!_disposed) {
+      // An app left open for days hears of new versions too.
+      _catalogTimer = Timer.periodic(
+        _registryCheckInterval,
+        (_) => _downloadCatalog(),
+      );
       unawaited(probeClis().catchError((Object _) {}));
     }
     if (_autoCheckRegistry && !_disposed) {
@@ -522,9 +530,13 @@ class IoKernelPluginManager extends KernelPluginManager {
   /// ([catalogRetries]) where it could not be had: a slow network times one
   /// try out, and nothing else asks again before the next start but the
   /// user (the Plugins page's refresh), who is not told that it failed.
+  /// Had, it is followed by a look for newer versions of what is installed.
   void _downloadCatalog([int tried = 0]) {
     unawaited(
       refreshCatalog().then((had) {
+        if (had && !_disposed && _looksForUpdatesItself) {
+          unawaited(checkUpdates());
+        }
         if (had || _disposed || tried >= catalogRetries.length) return;
         _catalogRetry = Timer(
           catalogRetries[tried],
@@ -532,6 +544,25 @@ class IoKernelPluginManager extends KernelPluginManager {
         );
       }),
     );
+  }
+
+  bool get _looksForUpdatesItself =>
+      _settings == null ||
+      UpdateMode.parse(_settings[UpdateMode.settingKey]) ==
+          UpdateMode.automatic;
+
+  @override
+  String? latestVersionOf(String id) => _latestVersions[_canonicalId(id)];
+
+  @override
+  Future<void> checkUpdate(String id) async {
+    // shortcut: npm packages are not asked, add them once one is in use
+    if (updateSourceOf(id) case final GitHubPluginSource source) {
+      final latest = await _installer.fetchLatestVersion(source);
+      if (_disposed) return;
+      _latestVersions[_canonicalId(id)] = latest;
+      _notify();
+    }
   }
 
   Future<bool>? _refreshingCatalog;
@@ -1216,7 +1247,8 @@ class IoKernelPluginManager extends KernelPluginManager {
       await _stopAndDropProcess(id, reason: 'Plugin "$id" was updated.');
     }
 
-    final parsedSource = PluginSource.parse(existing.source);
+    final parsedSource =
+        updateSourceOf(existing.id) ?? PluginSource.parse(existing.source);
     final isLegacyOfficial =
         !existing.isLinked &&
         (_findCatalog(existing.id)?.bundled ?? false) &&
