@@ -13,16 +13,40 @@ import 'mcp_manager.dart';
 /// its server is asked as if it were new.
 class McpMemory {
   McpMemory(String base, String cwd, List<String> roots, this._environment)
-    : folder = p.join(base, _digest([cwd, roots]));
+    : _base = base,
+      folder = p.join(base, _digest([cwd, roots]));
 
   static String _digest(Object value) =>
       sha256.convert(utf8.encode(jsonEncode(value))).toString();
 
+  final String _base;
   final String folder;
   final Map<String, String> _environment;
 
-  File _fileOf(McpServer server) =>
-      File(p.join(folder, '${mcpNormalize(server.name)}.json'));
+  bool _isSharedRemote(McpServer server) {
+    if (server.scope != 'user') return false;
+    final type = server.type;
+    if (type != 'http' && type != 'streamable-http' && type != 'sse') {
+      return false;
+    }
+    final uri = server.urlIn(_environment);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    final host = uri.host.toLowerCase();
+    return host.isNotEmpty &&
+        host != 'localhost' &&
+        host != '127.0.0.1' &&
+        host != '::1' &&
+        !host.endsWith('.localhost');
+  }
+
+  File _fileOf(McpServer server) => File(
+    p.join(
+      _isSharedRemote(server) ? p.join(_base, 'global') : folder,
+      '${mcpNormalize(server.name)}.json',
+    ),
+  );
 
   /// One set up another way since (its command, address or token) is not the
   /// one remembered. A hash, as the setup may hold secrets.
@@ -43,11 +67,12 @@ class McpMemory {
   }
 
   Future<void> write(McpServer server, Map<String, Object?> said) async {
-    final path = _fileOf(server).path;
+    final file = _fileOf(server);
+    final path = file.path;
     // Renamed over it: another conversation may be reading.
     final temp = File('$path.${DateTime.now().microsecondsSinceEpoch}.tmp');
     try {
-      await Directory(folder).create(recursive: true);
+      await file.parent.create(recursive: true);
       await temp.writeAsString(
         jsonEncode({...said, 'setup': _setupOf(server)}),
       );
