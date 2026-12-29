@@ -26791,11 +26791,47 @@ abstract class AppLocalizations {
   /// **'More info'**
   String get pluginsMoreInfoHeading;
 
-  /// No description provided for @pluginsInfoVersion.
+  /// No description provided for @pluginsSelfHeading.
   ///
   /// In en, this message translates to:
-  /// **'Version'**
-  String get pluginsInfoVersion;
+  /// **'Plugin'**
+  String get pluginsSelfHeading;
+
+  /// No description provided for @pluginsSelfVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Plugin version'**
+  String get pluginsSelfVersion;
+
+  /// No description provided for @pluginsUpdateSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Updates from'**
+  String get pluginsUpdateSource;
+
+  /// No description provided for @pluginsInstalledFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'This copy was installed from {source}'**
+  String pluginsInstalledFrom(String source);
+
+  /// No description provided for @pluginsUpdateOut.
+  ///
+  /// In en, this message translates to:
+  /// **'v{version} is out'**
+  String pluginsUpdateOut(String version);
+
+  /// No description provided for @pluginsUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Up to date'**
+  String get pluginsUpToDate;
+
+  /// No description provided for @pluginsUpdatesSidebar.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 plugin has an update} other{{count} plugins have updates}}'**
+  String pluginsUpdatesSidebar(int count);
 
   /// No description provided for @pluginsInfoSource.
   ///

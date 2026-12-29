@@ -45,6 +45,8 @@ final _repoRoot = Directory.current.path;
 final _hostDir = p.join(_repoRoot, 'test', 'fixtures', 'plugin_catalog');
 final _pluginsSourceDir = p.join(_hostDir, 'plugins');
 
+const _twoPlugins = ['antigravity', 'codex'];
+
 bool _fontsLoaded = false;
 
 Future<void> _loadFonts(WidgetTester tester) async {
@@ -264,6 +266,7 @@ class _ShotPluginManager extends KernelPluginManager {
     Set<String> loaded = const {},
     Map<String, PluginStatusPanel> statuses = const {},
     Map<String, PluginQuotaSnapshot> quotas = const {},
+    this.latest = const {},
   }) : _configs = {
          for (final entry in configs.entries) entry.key: Map.of(entry.value),
        },
@@ -287,6 +290,7 @@ class _ShotPluginManager extends KernelPluginManager {
   final Set<String> _loaded;
   final Map<String, PluginStatusPanel> _statuses;
   final Map<String, PluginQuotaSnapshot> _quotas;
+  final Map<String, String> latest;
   final ChangeNotifier _quotaNotifier = ChangeNotifier();
   final Future<PluginHealthCheck> Function(String id)? healthCheck;
 
@@ -298,6 +302,8 @@ class _ShotPluginManager extends KernelPluginManager {
 
   @override
   Listenable get quotaChanges => _quotaNotifier;
+  @override
+  String? latestVersionOf(String id) => latest[id];
   @override
   PluginStatusPanel? statusOf(String id, {String? host}) => _statuses[id];
   @override
@@ -417,7 +423,7 @@ InstalledPluginRecord _loadRealRecord(String id) {
     id: manifest.id,
     name: manifest.name,
     version: manifest.version,
-    source: 'bundled:$id',
+    source: 'github:$officialPluginsOwner/$officialPluginsRepo/$id',
     enabled: true,
     installedAt: DateTime.utc(2026, 6, 1),
     manifest: manifest,
@@ -568,6 +574,7 @@ _ShotPluginManager _buildPluginsViewManager(
       version: id == 'codex' ? 'codex-cli 0.145.0' : '1.5.31',
       message: 'CLI ready',
     ),
+    latest: const {'codex': '99.0.0'},
   );
 }
 
@@ -619,6 +626,7 @@ Future<void> _shootPluginsView(
   expect(find.text('context7'), findsOneWidget);
   expect(find.text('在对话中创建'), findsOneWidget);
   expect(find.text('安装插件'), findsOneWidget);
+  expect(find.text('有新版 v99.0.0'), findsOneWidget);
   _expectNoForbiddenTerms(tester);
   _expectNoErrors(tester, errors);
   await _capture(tester, key, fileName);
@@ -847,6 +855,14 @@ void main() {
       final errors = _captureFlutterErrors();
       await _setTheme(tester, 'Bao Dark');
       final workspace = Workspace.mock();
+      final manager = _ShotPluginManager(
+        installed: [for (final id in _twoPlugins) _loadRealRecord(id)],
+        catalog: const [],
+        catalogIconDir: null,
+        installDirs: const {},
+        latest: {for (final id in _twoPlugins) id: '99.0.0'},
+      );
+      addTearDown(manager.dispose);
 
       final key = await _pumpApp(
         tester,
@@ -857,7 +873,7 @@ void main() {
             workspace: workspace,
             onCollapse: () {},
             onPlugins: () {},
-            pluginsOpen: true,
+            pluginManager: manager,
             onSearch: () {},
             onCustomize: () {},
             onStash: () {},
@@ -876,6 +892,8 @@ void main() {
       expect(pluginsY, lessThan(searchY));
       expect(searchY, lessThan(customizeY));
       expect(customizeY, lessThan(stashY));
+      // Both have a newer version out.
+      expect(find.text('2'), findsOneWidget);
       _expectNoErrors(tester, errors);
       await _capture(tester, key, '01_sidebar_plugins_dark.png');
     },
@@ -1222,12 +1240,12 @@ void main() {
           ),
           rows: [
             PluginStatusRow(
-              label: LocalizedText({'en': 'Version', 'zh': '版本'}),
+              label: LocalizedText({'en': 'CLI version', 'zh': 'CLI 版本'}),
               value: LocalizedText.plain('1.5.31'),
               monospace: true,
             ),
             PluginStatusRow(
-              label: LocalizedText({'en': 'Latest', 'zh': '最新版本'}),
+              label: LocalizedText({'en': 'Latest CLI', 'zh': 'CLI 最新版本'}),
               value: LocalizedText({
                 'en': 'Version 1.5.32 is out',
                 'zh': '有新版本 1.5.32',
@@ -1309,19 +1327,19 @@ void main() {
       ],
     );
 
-    const installedIds = ['antigravity', 'codex'];
     final manager = _ShotPluginManager(
-      installed: [for (final id in installedIds) _loadRealRecord(id)],
+      installed: [for (final id in _twoPlugins) _loadRealRecord(id)],
       catalog: catalog,
       catalogIconDir: iconDir,
       installDirs: {
-        for (final id in installedIds) id: p.join(_pluginsSourceDir, id),
+        for (final id in _twoPlugins) id: p.join(_pluginsSourceDir, id),
       },
       configs: const {
         'antigravity': {'binaryPath': '', 'autoWarm': true},
       },
       statuses: {'antigravity': panel},
       quotas: {'antigravity': quota},
+      latest: const {'antigravity': '0.2.0'},
       healthCheck: (_) async => const PluginHealthCheck(
         status: KernelHealthStatus.ready,
         version: '1.5.31',
@@ -1349,6 +1367,7 @@ void main() {
 
     expect(find.text('Antigravity'), findsWidgets);
     expect(find.text('有新版本'), findsOneWidget);
+    expect(find.text('有新版 v0.2.0'), findsOneWidget);
     expect(find.text('le***un@gmail.com'), findsOneWidget);
     expect(find.text('套餐用量'), findsOneWidget);
     expect(find.text('Gemini Models'), findsOneWidget);

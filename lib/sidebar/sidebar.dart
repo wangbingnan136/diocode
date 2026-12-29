@@ -33,6 +33,7 @@ import '../ide/ide_list.dart';
 import '../ide/ide_speed_search.dart';
 import '../ide/ide_spinning.dart';
 import '../kernel/agent_kernel.dart' show KernelChoiceKind;
+import '../kernel/plugins/kernel_plugin_manager.dart' show KernelPluginManager;
 import '../keybindings/chat_keybindings.dart';
 import '../keybindings/default_keybindings.dart' show openSettingsCommandId;
 import '../keybindings/keybinding_service.dart';
@@ -250,6 +251,7 @@ class Sidebar extends StatefulWidget {
     this.onOpenSettings,
     this.onPlugins,
     this.pluginsOpen = false,
+    this.pluginManager,
     this.onSearch,
     this.onCustomize,
     this.customizing = false,
@@ -343,6 +345,9 @@ class Sidebar extends StatefulWidget {
 
   /// It shows: the Plugins row is selected.
   final bool pluginsOpen;
+
+  /// Whose plugins' newer versions the Plugins row counts.
+  final KernelPluginManager? pluginManager;
 
   /// Opens the search palette (agents, what was said in them, files,
   /// actions); no Search row without it.
@@ -1515,11 +1520,19 @@ class _SidebarState extends State<Sidebar>
                 onTap: open,
               ),
             if (widget.onPlugins case final plugins?)
-              _NavRow(
-                icon: Codicons.extensions,
-                label: context.l10n.sidebarPlugins,
-                selected: widget.pluginsOpen,
-                onTap: plugins,
+              ListenableBuilder(
+                listenable: Listenable.merge([widget.pluginManager]),
+                builder: (context, _) {
+                  final updates = widget.pluginManager?.updateCount ?? 0;
+                  return _NavRow(
+                    icon: Codicons.extensions,
+                    label: context.l10n.sidebarPlugins,
+                    selected: widget.pluginsOpen,
+                    badge: updates,
+                    badgeHover: context.l10n.pluginsUpdatesSidebar(updates),
+                    onTap: plugins,
+                  );
+                },
               ),
             if (widget.onSearch case final search?)
               _NavRow(

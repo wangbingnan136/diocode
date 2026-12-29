@@ -7,7 +7,8 @@ import 'package:flutter/material.dart'
         LinearProgressIndicator,
         Material,
         MaterialType,
-        SelectableText;
+        SelectableText,
+        SelectionArea;
 import 'package:flutter/services.dart'
     show
         Clipboard,
@@ -345,6 +346,7 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
     var refreshed = false;
     try {
       refreshed = await manager.refreshCatalog();
+      if (refreshed) await manager.checkUpdates();
     } on Object catch (error) {
       debugPrint('Plugin catalog refresh failed: $error');
     }
@@ -838,11 +840,14 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
 
               Widget installedCard(InstalledPluginRecord record) {
                 final label = record.manifest.labelFor(locale);
-                final description = record.manifest.descriptionFor(locale);
+                final update = manager?.updateOf(record.id);
                 return PluginGridCard(
                   key: ValueKey('installed-row:${record.id}'),
                   title: label,
-                  description: description,
+                  description: update == null
+                      ? record.manifest.descriptionFor(locale)
+                      : l10n.pluginsUpdateOut(update),
+                  descriptionColor: update == null ? null : AppColors.caution,
                   iconBuilder: buildPluginIcon(
                     record.manifest.icon,
                     packageDir: manager?.installDirOf(record.id),
@@ -2995,6 +3000,23 @@ class _InstalledPluginDetailState extends State<_InstalledPluginDetail> {
     }
   }
 
+  Future<void> _checkUpdate() async {
+    if (_busy) return;
+    widget.onClearExternalError();
+    setState(() {
+      _error = null;
+      _busyLabel = context.l10n.updateChecking;
+      _busyProgress = null;
+    });
+    try {
+      await widget.manager.checkUpdate(widget.record.id);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = _formatError(context.l10n, error));
+    } finally {
+      if (mounted) setState(() => _busyLabel = null);
+    }
+  }
+
   Future<void> _update() async {
     if (_busy) return;
     final l10n = context.l10n;
@@ -3143,10 +3165,6 @@ class _InstalledPluginDetailState extends State<_InstalledPluginDetail> {
       manifest.icon,
       packageDir: widget.manager.installDirOf(record.id),
     );
-    final versionText = _formatVersion(record.version);
-    final sourceText = parsedSource == null
-        ? null
-        : _sourceLabel(l10n, parsedSource, isLinked: record.isLinked);
     final health = _health;
     final displayError = _error ?? widget.externalError;
 
@@ -3175,6 +3193,14 @@ class _InstalledPluginDetailState extends State<_InstalledPluginDetail> {
         _actionBanner != null;
 
     final sections = <Widget>[
+      _PluginVersionSection(
+        manager: widget.manager,
+        record: record,
+        busy: _busy,
+        onCheck: () => unawaited(_checkUpdate()),
+        onUpdate: () => unawaited(_update()),
+        openUrl: widget.openUrl,
+      ),
       if (showStatusSection)
         ListenableBuilder(
           listenable: widget.manager.quotaChanges,
@@ -3268,8 +3294,6 @@ class _InstalledPluginDetailState extends State<_InstalledPluginDetail> {
     ];
 
     final hasMoreInfo =
-        versionText != null ||
-        sourceText != null ||
         (homepage != null && _isHttpUrl(homepage)) ||
         manifest.skillsDir != null ||
         manifest.mcpServers.isNotEmpty ||
@@ -3341,12 +3365,10 @@ class _InstalledPluginDetailState extends State<_InstalledPluginDetail> {
           section,
         ],
         if (hasMoreInfo) ...[
-          SizedBox(height: sections.isEmpty ? 0 : 18),
+          const SizedBox(height: 18),
           _MoreInfoSection(
             open: _aboutOpen,
             onToggle: () => setState(() => _aboutOpen = !_aboutOpen),
-            version: record.version,
-            source: sourceText,
             homepage: homepage != null && _isHttpUrl(homepage)
                 ? homepage
                 : null,
@@ -3886,15 +3908,12 @@ class _CatalogDetailStatefulState extends State<_CatalogDetailStateful> {
       spinning: active != null,
       onTap: active != null ? null : widget.onInstall,
     );
-    final parsedSource = _tryParseSource(widget.entry.source);
-    final sourceText = widget.entry.bundled
-        ? l10n.pluginsSourceOfficial
-        : parsedSource == null
-        ? null
-        : _sourceLabel(l10n, parsedSource, isLinked: false);
+    final source = widget.entry.bundled
+        ? BundledPluginSource(widget.entry.id)
+        : _tryParseSource(widget.entry.source);
     final hasMoreInfo =
         widget.homepage != null ||
-        sourceText != null ||
+        source != null ||
         widget.entry.capabilities.isNotEmpty;
 
     return PluginDetailFrame(
@@ -3940,7 +3959,7 @@ class _CatalogDetailStatefulState extends State<_CatalogDetailStateful> {
           _MoreInfoSection(
             open: _aboutOpen,
             onToggle: () => setState(() => _aboutOpen = !_aboutOpen),
-            source: sourceText,
+            source: source,
             homepage: widget.homepage,
             capabilities: widget.entry.capabilities,
             openUrl: widget.openUrl,
@@ -4218,7 +4237,6 @@ class _MoreInfoSection extends StatelessWidget {
     required this.open,
     required this.onToggle,
     required this.openUrl,
-    this.version,
     this.source,
     this.homepage,
     this.skillsDir,
@@ -4229,8 +4247,7 @@ class _MoreInfoSection extends StatelessWidget {
   final bool open;
   final VoidCallback onToggle;
   final Future<void> Function(String url) openUrl;
-  final String? version;
-  final String? source;
+  final PluginSource? source;
   final String? homepage;
   final String? skillsDir;
   final List<String> mcpServerNames;
@@ -4239,8 +4256,6 @@ class _MoreInfoSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final formattedVersion = _formatVersion(version);
-    final summary = [?formattedVersion, ?source].join(' · ');
     final sortedCaps = capabilities.toList()
       ..sort((a, b) => a.index.compareTo(b.index));
     final capLine = [for (final cap in sortedCaps) _capabilityLabel(l10n, cap)]
@@ -4253,20 +4268,10 @@ class _MoreInfoSection extends StatelessWidget {
     ].join(' · ');
 
     final rows = <Widget>[
-      if (formattedVersion != null)
-        SettingsRow(
-          label: l10n.pluginsInfoVersion,
-          trailing: Text(
-            formattedVersion,
-            style: SettingsText.path.copyWith(
-              color: SettingsColors.textSecondary,
-            ),
-          ),
-        ),
-      if (source != null)
+      if (source case final source?)
         SettingsRow(
           label: l10n.pluginsInfoSource,
-          trailing: Text(source!, style: SettingsText.description),
+          trailing: _SourceAddress(source: source, openUrl: openUrl),
         ),
       if (homepage case final url?)
         SettingsRow(
@@ -4283,12 +4288,14 @@ class _MoreInfoSection extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final capWidget = SelectableText(
-                capLine,
-                textAlign: constraints.maxWidth < 480
-                    ? TextAlign.start
-                    : TextAlign.end,
-                style: SettingsText.description.copyWith(height: 1.65),
+              final capWidget = SelectionArea(
+                child: Text(
+                  capLine,
+                  textAlign: constraints.maxWidth < 480
+                      ? TextAlign.start
+                      : TextAlign.end,
+                  style: SettingsText.description.copyWith(height: 1.65),
+                ),
               );
               if (constraints.maxWidth < 480) {
                 return Column(
@@ -4321,7 +4328,10 @@ class _MoreInfoSection extends StatelessWidget {
 
     return SettingsFolding(
       title: l10n.pluginsMoreInfoHeading,
-      summary: summary.isEmpty ? null : summary,
+      summary: switch (source) {
+        final source? => _sourceLabel(l10n, source, isLinked: false),
+        null => null,
+      },
       open: open,
       onToggle: onToggle,
       children: rows,
@@ -4329,18 +4339,58 @@ class _MoreInfoSection extends StatelessWidget {
   }
 }
 
+/// Where a plugin is from: its repository, opened on a click, or else what
+/// kind of place it is.
+class _SourceAddress extends StatelessWidget {
+  const _SourceAddress({
+    required this.source,
+    required this.openUrl,
+    this.isLinked = false,
+  });
+
+  final PluginSource source;
+  final bool isLinked;
+  final Future<void> Function(String url) openUrl;
+
+  @override
+  Widget build(BuildContext context) => switch (source) {
+    GitHubPluginSource(:final owner, :final repo, :final ref, :final subdir) =>
+      _HomepageLink(
+        url: [
+          'https://github.com/$owner/$repo',
+          if (ref != null || subdir != null) ...['tree', ref ?? 'HEAD'],
+          ?subdir,
+        ].join('/'),
+        label: 'github.com/${source.canonical.substring('github:'.length)}',
+        openUrl: openUrl,
+      ),
+    _ => Text(
+      [
+        _sourceLabel(context.l10n, source, isLinked: isLinked),
+        if (source case NpmPluginSource(:final spec)) spec,
+      ].join(' · '),
+      style: SettingsText.description,
+    ),
+  };
+}
+
 class _HomepageLink extends StatelessWidget {
-  const _HomepageLink({required this.url, required this.openUrl});
+  const _HomepageLink({required this.url, required this.openUrl, this.label});
 
   final String url;
+
+  /// Shown in place of [url].
+  final String? label;
   final Future<void> Function(String url) openUrl;
 
   @override
   Widget build(BuildContext context) {
     final linkColor = themeColors['textLink.foreground'];
-    final display = url
-        .replaceFirst(RegExp(r'^https?://'), '')
-        .replaceFirst(RegExp(r'/$'), '');
+    final display =
+        label ??
+        url
+            .replaceFirst(RegExp(r'^https?://'), '')
+            .replaceFirst(RegExp(r'/$'), '');
     return IdeHover(
       message: url,
       child: HoverBuilder(
@@ -5197,6 +5247,112 @@ class _ProgressBar extends StatelessWidget {
   );
 }
 
+/// The plugin itself, apart from the CLI it drives: which version it is,
+/// where its updates come from, and the newer one that is out.
+class _PluginVersionSection extends StatelessWidget {
+  const _PluginVersionSection({
+    required this.manager,
+    required this.record,
+    required this.busy,
+    required this.onCheck,
+    required this.onUpdate,
+    required this.openUrl,
+  });
+
+  final KernelPluginManager manager;
+  final InstalledPluginRecord record;
+  final bool busy;
+  final VoidCallback onCheck;
+  final VoidCallback onUpdate;
+  final Future<void> Function(String url) openUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final update = manager.updateOf(record.id);
+    final own = _tryParseSource(record.source);
+    final source = manager.updateSourceOf(record.id) ?? own;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          child: Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(l10n.pluginsSelfHeading, style: SettingsText.heading),
+              if (update != null)
+                _Badge(
+                  label: l10n.pluginsUpdateOut(update),
+                  tone: _BadgeTone.warning,
+                  compact: true,
+                )
+              else if (manager.latestVersionOf(record.id) != null)
+                _Badge(
+                  label: l10n.pluginsUpToDate,
+                  tone: _BadgeTone.success,
+                  compact: true,
+                ),
+            ],
+          ),
+        ),
+        SettingsCard(
+          children: [
+            SettingsRow(
+              label: l10n.pluginsSelfVersion,
+              trailing: Text(
+                _formatVersion(record.version) ?? '—',
+                style: SettingsText.path.copyWith(
+                  color: SettingsColors.textSecondary,
+                ),
+              ),
+            ),
+            if (source != null)
+              SettingsRow(
+                label: l10n.pluginsUpdateSource,
+                // One from elsewhere than its updates says from where.
+                description:
+                    own != null && (own != source || own is LocalPluginSource)
+                    ? l10n.pluginsInstalledFrom(own.displayLabel)
+                    : null,
+                trailing: _SourceAddress(
+                  source: source,
+                  isLinked: record.isLinked,
+                  openUrl: openUrl,
+                ),
+              ),
+            if (source is GitHubPluginSource)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: update == null
+                      ? IdeButton(
+                          label: l10n.updateCheckNow,
+                          icon: Codicons.refresh,
+                          secondary: true,
+                          radius: 7,
+                          onPressed: busy ? null : onCheck,
+                        )
+                      : IdeButton(
+                          label: l10n.pluginsActionUpdate,
+                          icon: Codicons.cloudDownload,
+                          radius: 7,
+                          onPressed: busy ? null : onUpdate,
+                        ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 class _PluginStatusSection extends StatelessWidget {
   const _PluginStatusSection({
     required this.pluginId,
@@ -5352,7 +5508,7 @@ class _PluginStatusSection extends StatelessWidget {
       children: [
         if (!attachRefreshToFirstCard) ...[
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 0, 4, 8),
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
             child: Row(
               children: [
                 Expanded(
@@ -6059,7 +6215,7 @@ class _PluginStatusCardView extends StatelessWidget {
       children: [
         if (hasHeading || hasSubtitle)
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 0, 4, 8),
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -6194,7 +6350,11 @@ class _PluginStatusRowViewState extends State<_PluginStatusRowView> {
                 const SizedBox(height: 2),
                 Row(
                   children: [
-                    Expanded(child: SelectableText(value, style: valueStyle)),
+                    Expanded(
+                      child: SelectionArea(
+                        child: Text(value, style: valueStyle),
+                      ),
+                    ),
                     trailing,
                   ],
                 ),
@@ -6211,10 +6371,14 @@ class _PluginStatusRowViewState extends State<_PluginStatusRowView> {
               Expanded(
                 child: Align(
                   alignment: AlignmentDirectional.centerEnd,
-                  child: SelectableText(
-                    value,
-                    textAlign: TextAlign.end,
-                    style: valueStyle,
+                  // Not SelectableText: it keeps room for a caret at the
+                  // end, short of where the other rows end.
+                  child: SelectionArea(
+                    child: Text(
+                      value,
+                      textAlign: TextAlign.end,
+                      style: valueStyle,
+                    ),
                   ),
                 ),
               ),

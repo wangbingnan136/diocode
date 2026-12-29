@@ -3,6 +3,7 @@ import 'package:path/path.dart' as p;
 
 import '../../models/secret_store.dart';
 import '../../settings/user_settings.dart';
+import '../../update/version.dart';
 import '../kernel_types.dart';
 import 'bun_runtime.dart';
 import 'kernel_plugin_manager_stub.dart'
@@ -365,6 +366,59 @@ abstract class KernelPluginManager extends ChangeNotifier {
   /// Downloads the catalog again from the plugins repository; false where
   /// it could not be had, the last one then kept.
   Future<bool> refreshCatalog() async => false;
+
+  /// Where [id] is updated from: its own source, or the catalog's for one
+  /// that came with upstream's app or was copied from a folder, which would
+  /// never hear of a new version there. Null for one linked in place.
+  PluginSource? updateSourceOf(String id) {
+    final record = findByKernelId(id);
+    if (record == null || record.isLinked) return null;
+    try {
+      final own = PluginSource.parse(record.source);
+      final follows =
+          own is LocalPluginSource ||
+          own is BundledPluginSource ||
+          own.isUpstream;
+      if (!follows) return own;
+      for (final entry in catalog) {
+        if (entry.id == record.id && !entry.bundled) {
+          return PluginSource.parse(entry.source);
+        }
+      }
+      return own;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// The version [updateSourceOf] has; null until [checkUpdate] had it.
+  String? latestVersionOf(String id) => null;
+
+  /// The version [id] can be updated to, where a newer one is out.
+  String? updateOf(String id) {
+    final latest = latestVersionOf(id);
+    final newer = AppVersion.tryParse(latest ?? '');
+    final installed = AppVersion.tryParse(findByKernelId(id)?.version ?? '');
+    return newer != null && installed != null && newer.compareTo(installed) > 0
+        ? latest
+        : null;
+  }
+
+  /// How many of the installed plugins a newer version is out for.
+  int get updateCount =>
+      installed.where((record) => updateOf(record.id) != null).length;
+
+  /// Asks [updateSourceOf] which version it has now; throws where it could
+  /// not be asked, or this app is too old for that version.
+  Future<void> checkUpdate(String id) async {}
+
+  /// [checkUpdate] for every installed plugin, past the ones that fail.
+  Future<void> checkUpdates() => Future.wait([
+    for (final record in installed)
+      checkUpdate(record.id).catchError((Object error) {
+        debugPrint('No version of plugin "${record.id}" to compare: $error');
+      }),
+  ]);
 
   Future<InstalledPluginRecord> install(
     PluginSource source, {

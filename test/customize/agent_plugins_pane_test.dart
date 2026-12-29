@@ -191,6 +191,15 @@ class _FakeKernelPluginManager extends KernelPluginManager {
     return record;
   }
 
+  final Map<String, String> latest = {};
+  final List<String> checkCalls = [];
+
+  @override
+  String? latestVersionOf(String id) => latest[id];
+
+  @override
+  Future<void> checkUpdate(String id) async => checkCalls.add(id);
+
   @override
   Future<InstalledPluginRecord> update(
     String id, {
@@ -1100,6 +1109,61 @@ void main() {
     },
   );
 
+  testWidgets('a plugin says its version, where its updates come from, and '
+      'the newer one that is out', (tester) async {
+    const repo = 'github:$officialPluginsOwner/$officialPluginsRepo';
+    final opened = <String>[];
+    final manager = _FakeKernelPluginManager(
+      installed: [_record(source: 'file:/tmp/dev/codex')],
+      catalog: const [
+        CatalogEntry(
+          id: 'codex',
+          name: '@baocode/kernel-codex',
+          label: 'Codex',
+          description: 'Codex coding agent',
+          source: '$repo/codex',
+        ),
+      ],
+    )..latest['codex'] = '0.1.1';
+    await pumpPane(
+      tester,
+      manager: manager,
+      openUrl: (url) async => opened.add(url),
+    );
+
+    // On its card, and on its own page.
+    expect(find.text('v0.1.1 is out'), findsOneWidget);
+    await tester.tap(find.text('Codex'));
+    await tester.pumpAndSettle();
+    expect(find.text('v0.1.0'), findsOneWidget);
+    expect(find.text('v0.1.1 is out'), findsOneWidget);
+
+    // Copied from a folder, it is updated from the catalog's repository.
+    expect(
+      find.text('This copy was installed from /tmp/dev/codex'),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.text('github.com/$officialPluginsOwner/$officialPluginsRepo/codex'),
+    );
+    expect(opened, [
+      'https://github.com/$officialPluginsOwner/$officialPluginsRepo'
+          '/tree/HEAD/codex',
+    ]);
+    _buttonByLabel(tester, 'Update').onPressed!();
+    await tester.pumpAndSettle();
+    expect(manager.updateCalls, ['codex']);
+
+    // Nothing newer: it can be asked for again.
+    manager.latest['codex'] = '0.1.0';
+    manager.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Up to date'), findsOneWidget);
+    _buttonByLabel(tester, 'Check for Updates').onPressed!();
+    await tester.pumpAndSettle();
+    expect(manager.checkCalls, ['codex']);
+  });
+
   testWidgets(
     'install modal validates input, enforces trust gate with reset-on-change, toggles local link, and ignores late folder picker',
     (tester) async {
@@ -1132,10 +1196,16 @@ void main() {
       expect(find.textContaining('Unsupported plugin source'), findsOneWidget);
       expect(_buttonByLabel(tester, 'Install').onPressed, isNull);
 
-      // Official GitHub source skips trust warning.
+      // Upstream's repository is a third party's; the catalog's own is not.
       await tester.enterText(
         sourceField,
         'github:baocode-dev/baocode/kernels/plugins/codex',
+      );
+      await tester.pump();
+      expect(find.text('I trust this source'), findsOneWidget);
+      await tester.enterText(
+        sourceField,
+        'github:$officialPluginsOwner/$officialPluginsRepo/codex',
       );
       await tester.pump();
       expect(find.text('I trust this source'), findsNothing);

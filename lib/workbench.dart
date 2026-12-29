@@ -3789,6 +3789,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
           ? null
           : () => _pluginsOpen ? _closeCustomize() : _showPlugins(),
       pluginsOpen: _pluginsOpen,
+      pluginManager: KernelPluginManager.current,
       onCustomize: agent != null || widget.customizations == null
           ? null
           : () => _customizing ? _closeCustomize() : _showCustomize(),
