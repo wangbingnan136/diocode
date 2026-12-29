@@ -51,7 +51,7 @@ abstract final class LiveTurnStatsSetting {
 /// Out of the history's selection.
 ///
 /// Under a turn under way ([live]), the last of all: how long the turn has
-/// taken ([since] its start), how fast the model writes (as last sampled)
+/// taken ([since] its start), how fast the model writes (on average so far)
 /// and the tokens it has written so far, from the line's start, its
 /// figures rolling as they change.
 ///
@@ -284,7 +284,7 @@ class _LiveStatsState extends State<_LiveStats> {
         _Stat(
           icon: _zapIcon,
           text: l10n.turnSpeed(speed.toStringAsFixed(2)),
-          hint: l10n.turnSpeedLiveHint,
+          hint: l10n.turnSpeedHint,
           live: true,
         )
       else if (estimated != null)

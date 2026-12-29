@@ -582,6 +582,15 @@ void main() {
           'message_stop',
         ]),
       );
+      // Its end tells no count: what was seen of it still stands, the next
+      // message's added.
+      final written = [
+        for (final event in translated)
+          if (event is OutputReported) event.output.tokens,
+      ];
+      expect(written.first, greaterThan(0));
+      expect(written, [...written]..sort());
+      expect(written.last, greaterThan(written.first));
 
       // Assistant message has explicit kernelId and matches streamed id.
       final assistantText = emitted.firstWhere(

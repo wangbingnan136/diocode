@@ -3012,8 +3012,17 @@ void main() {
           'delta': {'type': 'text_delta', 'text': 'word ' * 12},
         });
       }
+      final (:tokens, :speed) = (
+        tokens: transcript.output!.tokens,
+        speed: transcript.output!.tokensPerSecond!,
+      );
       await stream({'type': 'content_block_stop', 'index': 0});
       await stream({'type': 'message_stop'});
+      // Its end tells no count: none is taken from it, of the tokens or the
+      // speed.
+      expect(tokens, 120);
+      expect(transcript.output!.tokens, tokens);
+      expect(transcript.output!.tokensPerSecond, closeTo(speed, 1e-6));
       cli.push({
         'type': 'result',
         'subtype': 'success',
@@ -3025,7 +3034,77 @@ void main() {
       ) as UserMessageItem).usage!;
       expect(usage.inputTokens, 9000);
       expect(usage.outputTokens, 120);
-      expect(usage.tokensPerSecond, isNotNull);
+      expect(usage.tokensPerSecond, closeTo(speed, 1e-6));
+      kernel.dispose();
+    });
+
+    test('a turn whose agent counts by the request (Antigravity) shows its '
+        'counts as they come, and the speed by them', () async {
+      final cli = FakeCli();
+      final (:kernel, :transcript, events: _) = claude(cli);
+      Future<void> push(Map<String, Object?> message) async {
+        cli.push(message);
+        await pumpEventQueue();
+      }
+
+      Future<void> counted(Object? tokens) => push({
+        'type': 'system',
+        'subtype': 'output_reported',
+        'output': {'tokens': tokens},
+      });
+      kernel.send(const KernelTurn(id: 'u1', text: 'hi'));
+      await pumpEventQueue();
+      await counted(0);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      // The summary of a thought, and nothing of the rest.
+      await push({
+        'type': 'stream_event',
+        'event': {
+          'type': 'message_start',
+          'message': {'id': 'm1', 'role': 'assistant'},
+        },
+      });
+      await push({
+        'type': 'stream_event',
+        'event': {
+          'type': 'content_block_start',
+          'index': 0,
+          'content_block': {'type': 'thinking', 'thinking': ''},
+        },
+      });
+      await push({
+        'type': 'stream_event',
+        'event': {
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {
+            'type': 'thinking_delta',
+            'thinking': 'word ' * 12,
+            'timed': true,
+          },
+        },
+      });
+      expect(transcript.output?.tokens, 20);
+      expect(transcript.output?.tokensPerSecond, isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      await counted(5000);
+      expect(transcript.output?.tokens, 5000);
+      final speed = transcript.output!.tokensPerSecond!;
+      expect(speed, inInclusiveRange(1500, 5000 / 1.1));
+      // Nothing a plugin should say.
+      await counted(-1);
+      await counted('many');
+      expect(transcript.output?.tokens, 5000);
+      await push({
+        'type': 'result',
+        'subtype': 'success',
+        'usage': {'input_tokens': 9000, 'output_tokens': 5000},
+      });
+      final usage = (transcript.itemAt(
+        transcript.indexOf('u1')!,
+      ) as UserMessageItem).usage!;
+      expect(usage.outputTokens, 5000);
+      expect(usage.tokensPerSecond, speed);
       kernel.dispose();
     });
 

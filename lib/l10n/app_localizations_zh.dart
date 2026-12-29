@@ -2889,9 +2889,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get turnOutputTokensHint => '本轮已输出';
 
   @override
-  String get turnSpeedLiveHint => '输出速度（最近 2 秒采样）';
-
-  @override
   String get turnSpeedEstimatedHint => '预估输出速度';
 
   @override

@@ -1116,11 +1116,13 @@ class ClaudeTranslator {
       // Cut off before its count: as guessed.
       tokens: _messageCounted ? output : null,
       // Its text's and calls', told apart from its thoughts'.
-      written: switch (_messageThinking) {
-        final thinking? => output - thinking,
-        null when !_messageThought => output,
-        null => null,
-      },
+      written: !_messageCounted
+          ? null
+          : switch (_messageThinking) {
+              final thinking? => output - thinking,
+              null when !_messageThought => output,
+              null => null,
+            },
     );
     _messageUsage = {};
     _messageCounted = false;
@@ -2787,10 +2789,18 @@ class ClaudeTranslator {
         // A round of planning's card says what became of it.
         if (_planCalls.containsKey(id)) return;
         _put(id, _toolItem(tool, _Outcome.denied), parent: tool.parent);
+      // What the turn has written by now, as an agent that counts by the
+      // request tells it (Antigravity).
+      case 'output_reported' when !replaying:
+        final total = claudeInt(_map(message['output'])['tokens']);
+        if (total == null || total < 0) return;
+        _meter.count(total);
+        _reportOutput();
       case 'thinking_tokens':
         final estimate = claudeInt(message['estimated_tokens']);
         final id = _thoughts.keys.lastOrNull;
         if (estimate == null || id == null) return;
+        _meter.thought(estimate);
         _thinkingTokens[id] = estimate;
         emit(
           ItemUpserted(
