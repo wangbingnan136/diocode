@@ -182,6 +182,14 @@ void main() {
     await rtk.follow();
     expect(requests, isEmpty);
 
+    // Unless the user asks.
+    await rtk.followNow();
+    expect(requests, ['checksums.txt']);
+    requests.clear();
+    await rtk.follow();
+    expect(requests, isEmpty);
+    now = now.add(const Duration(hours: 23));
+
     // The next: looked at, the same release, nothing downloaded.
     now = now.add(const Duration(hours: 2));
     await rtk.follow();

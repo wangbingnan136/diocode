@@ -10,6 +10,7 @@ import '../kernel/claude_code/claude_settings_guard_stub.dart'
     show readClaudeSettingsFile;
 import '../kernel/plugins/kernel_plugin_manager.dart';
 import '../l10n/l10n.dart';
+import '../update/version.dart';
 import 'addon_commands.dart';
 import 'tool_runtime.dart';
 import 'tool_spec.dart';
@@ -36,6 +37,11 @@ FeaturePlugin toolFeature(
 }) {
   String locale(BuildContext context) =>
       Localizations.maybeLocaleOf(context)?.toLanguageTag() ?? 'en';
+  Future<void> look() async {
+    await runtime.followNow();
+    if (runtime.error case final error?) throw PluginInstallException(error);
+  }
+
   return FeaturePlugin(
     id: entry.id,
     icon: Icons.terminal_rounded,
@@ -55,6 +61,14 @@ FeaturePlugin toolFeature(
       };
     },
     changes: runtime,
+    updates: FeatureUpdates(
+      source: 'https://github.com/${spec.repository}',
+      version: () => runtime.version,
+      // Each release is taken up as it is seen.
+      latest: () => runtime.error == null ? runtime.version : null,
+      check: look,
+      update: look,
+    ),
     start: () {
       if (entry.tool?['remote'] == 'rewrite' &&
           entry.id == spec.binary &&
@@ -110,6 +124,7 @@ FeaturePlugin _addonFeature(
   _Addon addon,
   Future<String?> Function() claudeSettings, {
   Widget Function(double size, Color color)? iconBuilder,
+  FeatureUpdates? updates,
 }) {
   String locale(BuildContext context) =>
       Localizations.maybeLocaleOf(context)?.toLanguageTag() ?? 'en';
@@ -121,6 +136,7 @@ FeaturePlugin _addonFeature(
     activationSource: addon.source?.toLowerCase(),
     label: (context) => entry.labelFor(locale(context)),
     description: (context) => entry.descriptionFor(locale(context)),
+    updates: updates,
     start: () {
       final text = addon.instructions;
       if (addon.commands case final commands?) {
@@ -190,6 +206,7 @@ class ToolPlugins {
     this.manager, {
     ToolRuntime Function(String, ToolSpec)? runtime,
     Future<String?> Function()? claudeSettings,
+    this._keptVersion = keptVersion,
   }) : _runtime = runtime ?? ToolRuntime.of,
        _claudeSettings =
            claudeSettings ??
@@ -202,6 +219,7 @@ class ToolPlugins {
   final KernelPluginManager manager;
   final ToolRuntime Function(String id, ToolSpec spec) _runtime;
   final Future<String?> Function() _claudeSettings;
+  final String? Function(String path) _keptVersion;
 
   /// Each one registered, by id, as the catalog had it then.
   final Map<String, String> _registered = {};
@@ -239,6 +257,99 @@ class ToolPlugins {
     }
   }
 
+  static final _frontMatter = RegExp(r'^---\r?\n[\s\S]*?\r?\n---\r?\n');
+
+  static String _updateKey(String id) => 'addons.$id.update';
+
+  /// [entry] with the texts its user took from its repository, for as long as
+  /// they are newer than the catalog's own.
+  static CatalogEntry _updated(CatalogEntry entry) {
+    final saved = AddonCommands.readDefault?.call(_updateKey(entry.id));
+    if (saved == null) return entry;
+    if ((entry.addon, jsonDecode(saved))
+        case (
+          {'version': final String own, 'commands': final Map commands} &&
+              final addon,
+          {'version': final String version, 'bodies': final Map bodies},
+        )
+        when AppVersion.newer(version, own) != null) {
+      return CatalogEntry.fromJson({
+        ...entry.toJson(),
+        'addon': {
+          ...addon,
+          'version': version,
+          'commands': {
+            for (final MapEntry(:key, :value) in commands.entries)
+              key: value is Map && bodies.containsKey(key)
+                  ? {...value, 'body': bodies[key]}
+                  : value,
+          },
+        },
+      });
+    }
+    return entry;
+  }
+
+  /// Takes the texts of [entry]'s commands from its repository's release
+  /// [version]: those with a `file` there, each with the catalog's own `note`
+  /// under it. One that cannot be had leaves all as they are.
+  Future<void> _takeTexts(CatalogEntry entry, String version) async {
+    final source = manager.updateSourceOf(entry.id) as GitHubPluginSource;
+    final release = GitHubPluginSource(
+      source.owner,
+      source.repo,
+      ref: 'v$version',
+    );
+    final bodies = <String, String>{};
+    await Future.wait([
+      for (final MapEntry(:key, :value)
+          in (entry.addon!['commands'] as Map).entries)
+        if (value case {'file': final String file})
+          manager.readSource(release, file).then((text) {
+            final body = text.replaceFirst(_frontMatter, '').trim();
+            if (body.isEmpty) throw PluginInstallException('$file is empty.');
+            bodies['$key'] = [body, ?value['note']].join('\n\n');
+          }),
+    ]);
+    await AddonCommands.saveDefault?.call(
+      _updateKey(entry.id),
+      jsonEncode({'version': version, 'bodies': bodies}),
+    );
+    sync();
+  }
+
+  /// How the add-on [entry] follows its repository: an agent's own plugin is
+  /// updated by that agent's, the words of one are taken from there.
+  FeatureUpdates? _updatesOf(CatalogEntry entry) {
+    final source = manager.updateSourceOf(entry.id);
+    if (source is! GitHubPluginSource) return null;
+    final id = entry.id;
+    String? latest() => manager.latestVersionOf(id);
+    return FeatureUpdates(
+      source: 'https://github.com/${source.owner}/${source.repo}',
+      version: () => switch (entry.addon) {
+        {'installed': final String path} => _keptVersion(path),
+        {'version': final String version} => version,
+        _ => null,
+      },
+      latest: latest,
+      check: () => manager.checkUpdate(id),
+      update: () async {
+        if (entry.addon case {'kernel': final String kernel}) {
+          final result = await manager.runPluginAction(
+            kernel,
+            'updateAddon:$id',
+          );
+          if (!result.ok) {
+            throw PluginInstallException(result.message?.fallback ?? '');
+          }
+        } else if (latest() case final version?) {
+          await _takeTexts(entry, version);
+        }
+      },
+    );
+  }
+
   void _forget(String id) {
     _addons.remove(id);
     _tools.remove(id)?.runtime.removeListener(_tellAgents);
@@ -249,11 +360,12 @@ class ToolPlugins {
   void sync() {
     _syncing = true;
     final listed = <String>{};
-    for (final entry in manager.listings) {
-      if (entry.type != CatalogEntryType.tool &&
-          entry.type != CatalogEntryType.addon) {
+    for (final listing in manager.listings) {
+      if (listing.type != CatalogEntryType.tool &&
+          listing.type != CatalogEntryType.addon) {
         continue;
       }
+      final entry = _updated(listing);
       final spec = ToolSpec.parse(entry.tool);
       final addon = _addonOf(entry);
       if (spec == null && addon == null) {
@@ -284,7 +396,13 @@ class ToolPlugins {
       } else {
         _addons[entry.id] = addon!;
         FeaturePlugins.register(
-          _addonFeature(entry, addon, _claudeSettings, iconBuilder: icon),
+          _addonFeature(
+            entry,
+            addon,
+            _claudeSettings,
+            iconBuilder: icon,
+            updates: _updatesOf(entry),
+          ),
         );
       }
     }

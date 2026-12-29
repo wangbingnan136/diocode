@@ -395,8 +395,7 @@ Future<void> main(List<String> arguments) async {
     Iterable<String> kept(String key) =>
         files?.storage.get<List<Object?>>(key)?.whereType<String>() ?? const [];
     AddonCommands.readDefault = (key) => files?.storage.get<String>(key);
-    AddonCommands.saveDefault = (key, level) =>
-        unawaited(files?.storage.set(key, level));
+    AddonCommands.saveDefault = (key, value) => files?.storage.set(key, value);
     FeaturePlugins.restore(
       kept(FeaturePlugins.offKey),
       (off) => unawaited(files?.storage.set(FeaturePlugins.offKey, off)),

@@ -25,6 +25,16 @@ import 'tool_spec.dart';
 ToolRuntime createToolRuntime(String id, ToolSpec spec) =>
     IoToolRuntime(id, spec);
 
+String? keptVersion(String path) {
+  try {
+    final file = File(p.join(DataDirectory.current.path, path));
+    final json = jsonDecode(file.readAsStringSync());
+    return json is Map ? json['version'] as String? : null;
+  } on Object {
+    return null;
+  }
+}
+
 // On its own, so that what goes to the isolate is the bytes alone.
 Future<String> _sha256Aside(List<int> bytes) =>
     Isolate.run(() => crypto.sha256.convert(bytes).toString());
@@ -141,6 +151,12 @@ class IoToolRuntime extends ToolRuntime {
     return _following ??= _follow(generation).whenComplete(() {
       if (generation == _generation) _following = null;
     });
+  }
+
+  @override
+  Future<void> followNow() {
+    _record = {..._kept}..remove('checked');
+    return follow();
   }
 
   Future<void> _follow(int generation) async {

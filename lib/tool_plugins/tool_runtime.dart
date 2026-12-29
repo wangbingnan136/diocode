@@ -5,6 +5,10 @@ import 'tool_runtime_stub.dart'
     as platform;
 import 'tool_spec.dart';
 
+/// The version in the JSON file [path] of the app's data folder; null where
+/// there is none.
+String? keptVersion(String path) => platform.keptVersion(path);
+
 /// A tool of the plugins catalog as the app keeps it: its upstream's latest
 /// release under `<data>/tools/<id>/bin/`, followed as new ones come.
 abstract class ToolRuntime extends ChangeNotifier {
@@ -29,6 +33,9 @@ abstract class ToolRuntime extends ChangeNotifier {
   /// Takes up its upstream's latest release unless it is the one kept;
   /// upstream is looked at once a day at most.
   Future<void> follow();
+
+  /// [follow], and the day need not be over.
+  Future<void> followNow() => follow();
 
   /// Stops a pending install when this tool is disabled or replaced.
   void cancel() {}

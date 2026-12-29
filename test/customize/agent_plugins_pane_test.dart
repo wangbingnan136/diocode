@@ -989,6 +989,81 @@ void main() {
     expect(FeaturePlugins.isOn('schedule'), isFalse);
   });
 
+  testWidgets('a feature that comes from a repository says its version, and '
+      'the newer one that is out, to be taken up there', (tester) async {
+    var version = '0.4.1';
+    String? latest;
+    var checks = 0;
+    var offline = true;
+    final opened = <String>[];
+    FeaturePlugins.restore(const [], (_) {});
+    FeaturePlugins.register(
+      FeaturePlugin(
+        id: 'tool',
+        icon: Codicons.note,
+        builtIn: false,
+        label: (_) => 'A tool',
+        description: (_) => 'Condenses output',
+        start: () => () {},
+        updates: FeatureUpdates(
+          source: 'https://github.com/someone/tool',
+          version: () => version,
+          latest: () => latest,
+          check: () async {
+            checks++;
+            latest = '0.4.2';
+          },
+          update: () async {
+            if (offline) throw const PluginInstallException('no network');
+            version = latest!;
+          },
+        ),
+      ),
+    );
+    addTearDown(() => FeaturePlugins.unregister('tool'));
+    final manager = _FakeKernelPluginManager();
+
+    // Off: nothing of a version.
+    await pumpPane(tester, manager: manager);
+    await tester.tap(find.text('A tool'));
+    await tester.pumpAndSettle();
+    expect(find.text('v0.4.1'), findsNothing);
+
+    await tester.tap(find.byType(IdeSwitch).last);
+    await tester.pumpAndSettle();
+    expect(find.text('v0.4.1'), findsOneWidget);
+    _buttonByLabel(tester, 'Check for Updates').onPressed!();
+    await tester.pumpAndSettle();
+    expect(checks, 1);
+    expect(find.text('v0.4.2 is out'), findsOneWidget);
+
+    // One that fails says why, and the button stays.
+    _buttonByLabel(tester, 'Update').onPressed!();
+    await tester.pumpAndSettle();
+    expect(find.text('no network'), findsOneWidget);
+    expect(find.text('v0.4.1'), findsOneWidget);
+
+    // On its card too.
+    await pumpPane(
+      tester,
+      manager: manager,
+      key: UniqueKey(),
+      openUrl: (url) async => opened.add(url),
+    );
+    expect(find.text('v0.4.2 is out'), findsOneWidget);
+    expect(find.text('Condenses output'), findsNothing);
+
+    await tester.tap(find.text('A tool'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('github.com/someone/tool'));
+    expect(opened, ['https://github.com/someone/tool']);
+    offline = false;
+    _buttonByLabel(tester, 'Update').onPressed!();
+    await tester.pumpAndSettle();
+    expect(find.text('v0.4.2'), findsOneWidget);
+    expect(find.text('Up to date'), findsOneWidget);
+  });
+
   testWidgets('refreshCatalog downloads the catalog again and probes its CLIs; '
       'a failed download is said, the last catalog kept; one at a time', (
     tester,

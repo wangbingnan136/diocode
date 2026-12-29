@@ -57,6 +57,15 @@ class _FakeAssets implements PluginRuntimeAssets {
       description: '',
       source: '$_repo/gemini',
     ),
+    CatalogEntry(
+      id: 'quick',
+      name: '',
+      label: 'Quick',
+      description: '',
+      source: '',
+      type: CatalogEntryType.addon,
+      addon: {'kernel': 'codex', 'source': 'https://github.com/someone/quick'},
+    ),
   ];
 
   @override
@@ -218,6 +227,18 @@ void main() {
     expect(installer.installs, ['$_repo/codex']);
     expect(manager.installedById('codex')?.source, '$_repo/codex');
     expect(manager.updateCount, 0);
+  });
+
+  test('the catalog\'s add-ons are asked for theirs too', () async {
+    final (manager, _) = await start(
+      [],
+      latest: {'github:someone/quick': '0.4.2'},
+    );
+    expect(manager.updateSourceOf('quick')?.canonical, 'github:someone/quick');
+    expect(manager.latestVersionOf('quick'), '0.4.2');
+    // Which one is here is not the manager's to know.
+    expect(manager.updateCount, 0);
+    expect(manager.updateSourceOf('unknown'), isNull);
   });
 
   test('switching a plugin source drops the previous update offer', () async {

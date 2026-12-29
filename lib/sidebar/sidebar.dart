@@ -19,6 +19,7 @@ import '../chat/widgets/inline_rename_field.dart';
 import '../chat/widgets/pixel_loader.dart';
 import '../chat/widgets/scroll_edge_fade.dart';
 import '../chat/widgets/undo_toast.dart';
+import '../feature_plugins.dart';
 import '../forge/forge_api.dart' show ForgeState;
 import '../forge/forge_ref.dart' show ForgeItemKind;
 import '../forge/forge_view.dart' show forgeStateLook;
@@ -1521,9 +1522,14 @@ class _SidebarState extends State<Sidebar>
               ),
             if (widget.onPlugins case final plugins?)
               ListenableBuilder(
-                listenable: Listenable.merge([widget.pluginManager]),
+                listenable: Listenable.merge([
+                  widget.pluginManager,
+                  FeaturePlugins.changes,
+                ]),
                 builder: (context, _) {
-                  final updates = widget.pluginManager?.updateCount ?? 0;
+                  final updates =
+                      (widget.pluginManager?.updateCount ?? 0) +
+                      FeaturePlugins.updateCount;
                   return _NavRow(
                     icon: Codicons.extensions,
                     label: context.l10n.sidebarPlugins,

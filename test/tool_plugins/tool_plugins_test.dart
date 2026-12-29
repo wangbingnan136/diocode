@@ -44,6 +44,10 @@ class _Runtime extends ToolRuntime {
 
   @override
   Future<void> follow() async => follows++;
+
+  @override
+  Future<void> followNow() async => looks++;
+  int looks = 0;
 }
 
 /// A plugin manager that has a catalog, and nothing else of one.
@@ -80,6 +84,42 @@ class _Manager extends ChangeNotifier implements KernelPluginManager {
   void downloaded(List<Map<String, Object?>> catalog) {
     listings = CatalogEntry.parseList(catalog);
     notifyListeners();
+  }
+
+  /// What the repositories have: each one's version, and its files by
+  /// `<ref>/<path>`.
+  final Map<String, String> latest = {};
+  final Map<String, String> files = {};
+  final List<(String, String)> actions = [];
+  PluginActionResult result = const PluginActionResult(ok: true);
+
+  @override
+  PluginSource? updateSourceOf(String id) => switch (listings
+      .where((entry) => entry.id == id)
+      .firstOrNull
+      ?.addon?['source']) {
+    final String source => PluginSource.parse(source),
+    _ => null,
+  };
+
+  @override
+  String? latestVersionOf(String id) => latest[id];
+
+  @override
+  Future<String> readSource(GitHubPluginSource source, String file) async =>
+      files['${source.ref}/$file'] ??
+      (throw PluginInstallException('Could not read $file.'));
+
+  @override
+  Future<PluginActionResult> runPluginAction(
+    String id,
+    String actionId, {
+    Map<String, Object?> params = const {},
+    String? host,
+    Future<void>? cancel,
+  }) async {
+    actions.add((id, actionId));
+    return result;
   }
 
   @override
@@ -119,6 +159,7 @@ void main() {
   late List<_Runtime> runtimes;
   late List<String> keptOn;
   late ToolPlugins tools;
+  final kept = <String, String>{};
   String? claudeSettings;
 
   setUp(() {
@@ -133,10 +174,12 @@ void main() {
         return runtimes.last;
       },
       claudeSettings: () async => claudeSettings,
+      keptVersion: (path) => kept[path],
     );
   });
   tearDown(() {
     tools.dispose();
+    kept.clear();
     claudeSettings = null;
   });
 
@@ -689,6 +732,143 @@ void main() {
       expect(AddonSession().expand('/tiny-review', 'codex', {}).note, isNull);
     },
   );
+
+  test('a tool takes up each release by itself, and at once when asked; a look '
+      'that failed says so', () async {
+    manager.downloaded([rtkEntry]);
+    FeaturePlugins.setOn('rtk', true);
+    final plugin = FeaturePlugins.all.single;
+    final runtime = runtimes.single..version = '1.4.0';
+    expect(plugin.updates!.source, 'https://github.com/rtk-ai/rtk');
+    expect(plugin.updates!.latest(), '1.4.0');
+    expect(FeaturePlugins.updateOf(plugin), isNull);
+
+    await plugin.updates!.check();
+    expect(runtime.looks, 1);
+    runtime.error = 'offline';
+    expect(plugin.updates!.latest(), isNull);
+    await expectLater(
+      plugin.updates!.check(),
+      throwsA(isA<PluginInstallException>()),
+    );
+  });
+
+  test('an agent\'s own plugin: a newer version is told of while it is on, and '
+      'its agent\'s plugin installs it', () async {
+    final entry = _addon('quick');
+    (entry['addon']! as Map)['installed'] = 'orbit/quick/package.json';
+    manager
+      ..installed = [_agent('orbit')]
+      ..downloaded([entry]);
+    kept['orbit/quick/package.json'] = '0.4.1';
+    manager.latest['quick'] = '0.4.2';
+    final plugin = FeaturePlugins.all.single;
+    expect(plugin.updates!.source, 'https://github.com/someone/quick');
+    expect(FeaturePlugins.updateCount, 0, reason: 'it is off');
+
+    FeaturePlugins.setOn('quick', true);
+    expect(FeaturePlugins.updateOf(plugin), '0.4.2');
+    expect(FeaturePlugins.updateCount, 1);
+
+    await plugin.updates!.update();
+    expect(manager.actions, [('orbit', 'updateAddon:quick')]);
+    kept['orbit/quick/package.json'] = '0.4.2';
+    expect(FeaturePlugins.updateCount, 0);
+
+    manager.result = const PluginActionResult(
+      ok: false,
+      message: LocalizedText.plain('no network'),
+    );
+    await expectLater(
+      plugin.updates!.update(),
+      throwsA(
+        isA<PluginInstallException>().having(
+          (error) => error.message,
+          'message',
+          'no network',
+        ),
+      ),
+    );
+  });
+
+  test('words of several agents: taken from their repository\'s release when '
+      'asked, all or none, until the catalog has caught up', () async {
+    final settings = <String, String>{};
+    AddonCommands.readDefault = (key) => settings[key];
+    // A file: what was saved is there to read only once it is written.
+    AddonCommands.saveDefault = (key, value) async {
+      await Future<void>.delayed(Duration.zero);
+      settings[key] = value;
+    };
+    addTearDown(() {
+      AddonCommands.readDefault = null;
+      AddonCommands.saveDefault = null;
+    });
+    List<Map<String, Object?>> catalog(String version) => [
+      {
+        'id': 'tiny',
+        'type': 'addon',
+        'label': 'Tiny',
+        'addon': {
+          'agents': ['orbit'],
+          'source': 'https://github.com/someone/tiny',
+          'version': version,
+          'instructions': 'Fallback.',
+          'mode': {
+            'levels': ['full', 'off'],
+            'default': 'full',
+            'stop': <String>[],
+          },
+          'commands': {
+            'tiny': {
+              'description': 'Switch',
+              'body': 'Catalog $version.',
+              'file': 'skills/tiny/SKILL.md',
+              'note': 'Ours stays.',
+            },
+            'tiny-help': {'description': 'Help', 'body': 'Our own help.'},
+          },
+        },
+      },
+    ];
+    String told() =>
+        ((manager.configs['orbit']!['addons']! as Map)['tiny']
+            as Map)['instructions'];
+    FeaturePlugin plugin() => FeaturePlugins.all.single;
+
+    manager
+      ..installed = [_agent('orbit')]
+      ..downloaded(catalog('5.4.0'));
+    FeaturePlugins.setOn('tiny', true);
+    manager.latest['tiny'] = '5.5.0';
+    expect(plugin().updates!.version(), '5.4.0');
+    expect(FeaturePlugins.updateOf(plugin()), '5.5.0');
+
+    // Not to be had: all stays as it was.
+    await expectLater(
+      plugin().updates!.update(),
+      throwsA(isA<PluginInstallException>()),
+    );
+    expect(told(), endsWith('Catalog 5.4.0.'));
+    expect(settings, isEmpty);
+
+    manager.files['v5.5.0/skills/tiny/SKILL.md'] =
+        '---\nname: tiny\ndescription: >\n  Words.\n---\n\nNew rules.\n';
+    await plugin().updates!.update();
+    expect(told(), endsWith('New rules.\n\nOurs stays.'));
+    expect(
+      AddonCommands.enabled['tiny']!.skills['tiny-help']!.body,
+      'Our own help.',
+    );
+    expect(plugin().updates!.version(), '5.5.0');
+    expect(FeaturePlugins.updateOf(plugin()), isNull);
+
+    // Kept over the catalog's while they are the newer ones.
+    manager.downloaded(catalog('5.4.1'));
+    expect(told(), endsWith('New rules.\n\nOurs stays.'));
+    manager.downloaded(catalog('5.5.0'));
+    expect(told(), endsWith('Catalog 5.5.0.'));
+  });
 
   if (Platform.environment['BAOCODE_PLUGINS_CATALOG'] case final path?) {
     test(

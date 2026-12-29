@@ -494,23 +494,7 @@ class PluginInstaller {
   /// The version [source]'s repository has now; throws where this app is too
   /// old for it, as installing it would.
   Future<String> fetchLatestVersion(GitHubPluginSource source) async {
-    final path = [
-      source.owner,
-      source.repo,
-      source.ref ?? 'HEAD',
-      ?source.subdir,
-      'package.json',
-    ].join('/').split('/').map(Uri.encodeComponent).join('/');
-    final download = await _tryDownloadBytes(
-      Uri.parse('$_githubRawBaseUrl/$path'),
-    );
-    if (download.bytes == null) {
-      throw PluginInstallException(
-        'Could not read the version of ${source.displayLabel} '
-        '(HTTP ${download.statusCode}).',
-      );
-    }
-    final package = jsonDecode(utf8.decode(download.bytes!));
+    final package = jsonDecode(await fetchText(source, 'package.json'));
     if (package case {'baocode': {'minAppVersion': final String min}}) {
       final needed = AppVersion.tryParse(min);
       if (needed == null || _appVersion.compareTo(needed) < 0) {
@@ -522,6 +506,27 @@ class PluginInstaller {
     }
     if (package case {'version': final String version}) return version;
     throw PluginInstallException('No version found in ${source.displayLabel}.');
+  }
+
+  /// The text of [file] in [source]'s repository.
+  Future<String> fetchText(GitHubPluginSource source, String file) async {
+    final path = [
+      source.owner,
+      source.repo,
+      source.ref ?? 'HEAD',
+      ?source.subdir,
+      file,
+    ].join('/').split('/').map(Uri.encodeComponent).join('/');
+    final download = await _tryDownloadBytes(
+      Uri.parse('$_githubRawBaseUrl/$path'),
+    );
+    if (download.bytes == null) {
+      throw PluginInstallException(
+        'Could not read $file of ${source.displayLabel} '
+        '(HTTP ${download.statusCode}).',
+      );
+    }
+    return utf8.decode(download.bytes!);
   }
 
   Future<({String packageDir, String? resolvedRef})> _fetchGitHub(
