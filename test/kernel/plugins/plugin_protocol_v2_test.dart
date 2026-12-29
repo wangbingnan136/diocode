@@ -939,6 +939,42 @@ void main() {
         expect(storeNotes[1].$2, 'rewindTo');
       },
     );
+
+    test('what is sent while the plugin starts waits for initialize', () async {
+      final reading = Completer<void>();
+      final secrets = Completer<Map<String, String>>();
+      final channel = _MockChannel(
+        onFrame: (ch, msg) {
+          if (msg['id'] case final id?) ch.sendResult(id, const {});
+        },
+      );
+      final process = PluginProcess(
+        pluginId: 'demo',
+        pluginDir: '/pkg',
+        entryPath: 'src/index.ts',
+        pluginDataDir: p.join(temp.path, 'data'),
+        logsDir: p.join(temp.path, 'logs'),
+        channelFactory: (_) async => channel,
+        readSecrets: () {
+          reading.complete();
+          return secrets.future;
+        },
+      );
+      addTearDown(process.stop);
+
+      final status = process.getStatus();
+      // Its process is up, but knows neither its data folder nor its settings.
+      await reading.future;
+      final accounts = process.getAccounts();
+      final settings = process.notifyConfigUpdated(const {'a': 1}, const {});
+      await pumpEventQueue();
+      expect(channel.received, isEmpty);
+
+      secrets.complete(const {});
+      await Future.wait([status, accounts, settings]);
+      expect(channel.received.first['method'], 'initialize');
+      expect(channel.received, hasLength(4));
+    });
   });
 
   group('PluginClaudeTransport v2', () {
