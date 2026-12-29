@@ -121,8 +121,8 @@ class AgyUsageMeter extends ClaudeUsageMeter {
     }
 
     final rawAt = message['at'] as String?;
-    final at = (rawAt != null ? DateTime.tryParse(rawAt)?.toLocal() : null) ??
-        _now();
+    final at =
+        (rawAt != null ? DateTime.tryParse(rawAt)?.toLocal() : null) ?? _now();
     final model =
         switch (message['model']) {
           final String raw => normalizeModel(raw),
