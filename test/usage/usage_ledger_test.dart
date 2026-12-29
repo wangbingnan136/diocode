@@ -46,6 +46,76 @@ UsageCall _call(
 );
 
 void main() {
+  group("a call's speed", () {
+    UsageCall call({
+      int output = 1000,
+      int headers = 1000,
+      int first = 1000,
+      int duration = 5000,
+      int status = 200,
+      ({int tokens, Duration time})? written,
+    }) => UsageCall(
+      at: DateTime(2026, 11),
+      duration: Duration(milliseconds: duration),
+      headers: Duration(milliseconds: headers),
+      firstToken: Duration(milliseconds: first),
+      status: status,
+      provider: 'gw',
+      model: 'm',
+      output: output,
+      written: written,
+    );
+
+    test('is of what was seen written, not the thoughts before', () {
+      // 600 of its 1000 tokens thought unseen, till 5 s.
+      final seen = call(
+        first: 5000,
+        duration: 9000,
+        written: (tokens: 400, time: const Duration(seconds: 4)),
+      );
+      expect(seen.speed, 100);
+      final back = UsageCall.decode(seen.encode())!;
+      expect(back.written, seen.written);
+      expect(back.brief.written, seen.written);
+      expect(back.labeled().withQuota({}, {}).speed, 100);
+    });
+
+    test('is not told of what came in less than a second, nor of a call '
+        'under way', () {
+      expect(call(duration: 1900).speed, isNull);
+      expect(call(duration: 2000).speed, 1000);
+      expect(call(status: 0, output: 1).speed, isNull);
+      expect(
+        call(written: (tokens: 400, time: const Duration(milliseconds: 4))),
+        isA<UsageCall>().having((call) => call.speed, 'speed', isNull),
+      );
+    });
+
+    test('of one kept before, is told where its first came with the '
+        'headers', () {
+      expect(call(first: 1400, duration: 5400).speed, 250);
+      expect(call(first: 1500, duration: 5500).speed, isNull);
+      // A plugin's turn, its tools in its time.
+      expect(
+        UsageCall.decode(
+          '{"t":1,"d":9000,"f":1000,"st":200,"p":"agy","m":"m","o":900}',
+        )!.speed,
+        isNull,
+      );
+    });
+
+    test('of several is all their tokens over all their time', () {
+      final totals = UsageTotals()
+        // A fit of 1000 tokens in a second, 100 a second for 9 s.
+        ..add(call(duration: 2000))
+        ..add(call(output: 900, duration: 10000))
+        // Told nothing of.
+        ..add(call(first: 4000, duration: 9000));
+      expect(totals.averageSpeed, 190);
+      expect(UsageTotals().averageSpeed, isNull);
+    });
+  });
+
   test('a call reads back as it was kept, in brief without the details', () {
     final call = _call(
       DateTime(2026, 11, 1, 9),

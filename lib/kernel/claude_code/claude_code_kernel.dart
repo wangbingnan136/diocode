@@ -1109,6 +1109,7 @@ class ClaudeCodeKernel
                 ? 'antigravity'
                 : record.id,
             recordEmptyFailures: record.id == 'antigravity',
+            written: () => _translator.written,
             effort: effort,
           ),
         // Events-mode plugins (native ACP and custom CLI plugins) also bypass
@@ -1125,6 +1126,7 @@ class ClaudeCodeKernel
               : selectedModel,
           fallbackModel: record.id,
           recordEmptyFailures: false,
+          written: () => _translator.written,
           effort: effort,
         ),
         null when custom == null => ClaudeUsageMeter(

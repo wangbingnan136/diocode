@@ -82,8 +82,8 @@ class UsageTotals {
   int durationMs = 0;
   int _firstTokenMs = 0;
   int _firstTokens = 0;
-  double _speed = 0;
-  int _speeds = 0;
+  int _written = 0;
+  Duration _writing = Duration.zero;
   int maxPrompt = 0;
   DateTime? first;
   DateTime? last;
@@ -120,9 +120,9 @@ class UsageTotals {
       _firstTokenMs += first.inMilliseconds;
       _firstTokens++;
     }
-    if (call.speed case final speed?) {
-      _speed += speed;
-      _speeds++;
+    if (call.timed case (:final tokens, :final time)?) {
+      _written += tokens;
+      _writing += time;
     }
     if (call.prompt > maxPrompt) maxPrompt = call.prompt;
     if (first == null || call.at.isBefore(first!)) first = call.at;
@@ -152,8 +152,9 @@ class UsageTotals {
   Duration? get averageDuration =>
       calls == 0 ? null : Duration(milliseconds: durationMs ~/ calls);
 
-  /// Output tokens a second, on average over the calls that tell it.
-  double? get averageSpeed => _speeds == 0 ? null : _speed / _speeds;
+  /// Output tokens a second, over all the time the calls that tell it wrote.
+  double? get averageSpeed =>
+      _written == 0 ? null : _written * 1000 / _writing.inMilliseconds;
 }
 
 /// A stretch of time on a chart, and what its calls came to.

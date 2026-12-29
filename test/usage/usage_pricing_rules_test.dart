@@ -452,6 +452,44 @@ void main() {
   });
 
   group('captured', () {
+    test('thoughts unseen before its first are no part of what it wrote; '
+        'those shown are', () {
+      for (final (thought, written) in [('', 200), ('Hm', 800)]) {
+        final meter = UsageMeter(
+          provider: 'gw',
+          model: 'm',
+          info: const UsageRequestInfo(requestClass: UsageClass.main),
+        );
+        for (final event in [
+          {
+            'type': 'content_block_start',
+            'content_block': {'type': 'thinking', 'thinking': ''},
+          },
+          {
+            'type': 'content_block_delta',
+            'delta': {'type': 'thinking_delta', 'thinking': thought},
+          },
+          {
+            'type': 'content_block_delta',
+            'delta': {'type': 'text_delta', 'text': 'So'},
+          },
+          {
+            'type': 'message_delta',
+            'usage': {
+              'output_tokens': 800,
+              'output_tokens_details': {'thinking_tokens': 600},
+            },
+          },
+        ]) {
+          meter.events('data: ${jsonEncode(event)}\n');
+        }
+        final call = meter.finish(200)!;
+        expect((call.output, call.reasoning), (800, 600));
+        expect(call.written!.tokens, written);
+        expect(call.written!.time, call.duration - call.firstToken!);
+      }
+    });
+
     test("Anthropic's usage: the service tier, the region and the tools "
         'run', () {
       final meter = UsageMeter(

@@ -147,6 +147,57 @@ void main() {
     expect(read2.quota, {'five_hour': 0.25, 'seven_day': 0.4});
   });
 
+  test('thoughts unseen before its first are no part of what it wrote; '
+      'those shown are', () {
+    for (final shown in [false, true]) {
+      kept.clear();
+      at(0);
+      meter
+        ..requested()
+        ..receive(
+          event({
+            'type': 'message_start',
+            'message': {'id': 'msg_$shown', 'model': 'claude-opus-5-5'},
+          }),
+        );
+      at(2000);
+      meter.receive(
+        event({
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {'type': 'thinking_delta', 'thinking': shown ? 'Hm' : ''},
+        }),
+      );
+      at(6000);
+      meter
+        ..receive(
+          event({
+            'type': 'content_block_delta',
+            'index': 1,
+            'delta': {'type': 'text_delta', 'text': 'So'},
+          }),
+        )
+        ..receive(
+          event({
+            'type': 'message_delta',
+            'usage': {
+              'output_tokens': 800,
+              'output_tokens_details': {'thinking_tokens': 600},
+            },
+          }),
+        );
+      at(10000);
+      meter.receive(event({'type': 'message_stop'}));
+      final call = kept.single;
+      expect((call.output, call.reasoning), (800, 600));
+      expect(call.written, (
+        tokens: shown ? 800 : 200,
+        time: Duration(seconds: shown ? 8 : 4),
+      ));
+      expect(call.speed, shown ? 100 : 50);
+    }
+  });
+
   test('the final streamed usage replaces placeholder input tokens', () {
     void stream(String id, int input, int read) {
       meter

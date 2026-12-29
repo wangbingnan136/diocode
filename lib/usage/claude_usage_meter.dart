@@ -340,7 +340,10 @@ class ClaudeUsageMeter {
   /// answer itself (not a block opened empty, a signature).
   void _firstToken(_Call? call, Map<String, Object?> event) {
     if (call == null || !call.timed || call.firstToken != null) return;
-    if (bringsAnswer(event)) call.firstToken = _clock().difference(call.at);
+    if (!bringsAnswer(event)) return;
+    call
+      ..firstToken = _clock().difference(call.at)
+      ..thoughtShown = bringsThought(event);
   }
 
   /// The call [parent]'s agent is streaming.
@@ -483,9 +486,10 @@ class ClaudeUsageMeter {
   }) {
     final tokens = call.usage;
     final agent = call.parent == null ? null : _agents[call.parent];
+    final duration = call.timed ? _clock().difference(call.at) : Duration.zero;
     return UsageCall(
       at: call.at,
-      duration: call.timed ? _clock().difference(call.at) : Duration.zero,
+      duration: duration,
       headers: call.headers,
       firstToken: call.firstToken,
       status: 200,
@@ -515,6 +519,14 @@ class ClaudeUsageMeter {
       cacheRead: tokens.cacheRead,
       cacheWrite: tokens.cacheWrite,
       cacheWriteLong: tokens.cacheWriteLong,
+      reasoning: tokens.thinking,
+      written: switch (call.firstToken) {
+        final first? => (
+          tokens: tokens.output - (call.thoughtShown ? 0 : tokens.thinking),
+          time: duration - first,
+        ),
+        null => null,
+      },
       stopReason: call.stopReason,
       toolCalls: call.tools,
       quota: quota?.utilization ?? const {},
@@ -693,6 +705,7 @@ class _Call {
   String? model;
   Duration? headers;
   Duration? firstToken;
+  bool thoughtShown = false;
   String? stopReason;
 
   /// Complete enough for the current context, not a provisional snapshot.
@@ -718,6 +731,9 @@ class _Call {
 class _Tokens {
   int input = 0;
   int output = 0;
+
+  /// Of [output], its thoughts'.
+  int thinking = 0;
   int cacheRead = 0;
   int cacheWrite = 0;
 
@@ -756,6 +772,10 @@ class _Tokens {
       input = n;
     }
     output = at('output_tokens', output);
+    if (usage['output_tokens_details'] case {'thinking_tokens': final num n}
+        when n > thinking) {
+      thinking = n.toInt();
+    }
     cacheRead = at('cache_read_input_tokens', cacheRead);
     cacheWrite = at('cache_creation_input_tokens', cacheWrite);
     if (usage['cache_creation'] case final Map<Object?, Object?> creation) {
