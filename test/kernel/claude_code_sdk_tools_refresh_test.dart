@@ -293,4 +293,65 @@ void main() {
     expect(transports[2].closed, isFalse);
     expect(kernel.health.status, KernelHealthStatus.ready);
   });
+
+  test(
+    'tools that changed wait while a task is at work in the background',
+    () async {
+      var sessionToolsEnabled = false;
+      registerTools(offersSessionTool: (_) => sessionToolsEnabled);
+
+      final transports = <_SdkFakeTransport>[];
+      final kernel = ClaudeCodeKernel(
+        MockKernels.claudeCode,
+        const KernelContext(cwd: '/p'),
+        start: (launch) async {
+          final transport = _SdkFakeTransport();
+          transports.add(transport);
+          return transport;
+        },
+        providers: ModelProviders.memory(),
+      );
+      addTearDown(kernel.dispose);
+      const result = {
+        'type': 'result',
+        'subtype': 'success',
+        'session_id': 's',
+      };
+
+      kernel.send(const KernelTurn(id: 't1', text: 'start the server'));
+      await pumpEventQueue();
+      transports[0]
+        ..push({
+          'type': 'system',
+          'subtype': 'task_started',
+          'task_id': 'b1',
+          'description': 'npm run dev',
+          'is_backgrounded': true,
+          'task_type': 'local_bash',
+        })
+        ..push(result);
+      await pumpEventQueue();
+
+      sessionToolsEnabled = true;
+      kernel.send(const KernelTurn(id: 't2', text: 'is it up?'));
+      await pumpEventQueue();
+      expect(transports, hasLength(1));
+      expect(transports[0].users, hasLength(2));
+
+      transports[0]
+        ..push(result)
+        ..push({
+          'type': 'system',
+          'subtype': 'task_notification',
+          'task_id': 'b1',
+          'status': 'completed',
+        });
+      await pumpEventQueue();
+      kernel.send(const KernelTurn(id: 't3', text: 'go on'));
+      await pumpEventQueue();
+      expect(transports, hasLength(2));
+      expect(transports[0].closed, isTrue);
+      expect(transports[1].offeredToolsAtInit, [alwaysTool, sessionTool]);
+    },
+  );
 }

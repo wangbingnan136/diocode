@@ -1422,8 +1422,11 @@ class ClaudeCodeKernel
   void _applyWindow() {
     if (!_running) return;
     final otherModel = _providerKey != _launchedProvider || _modelRefused;
+    // Not picked for this conversation, as a model is: what it runs in the
+    // background is not ended for them, a message after it takes them up.
     final otherSdkTools =
         _launchedSdkTools != null &&
+        !_translator.workingInBackground &&
         !setEquals(ClaudeSdkTools.offeredToolNamesFor(_cwd), _launchedSdkTools);
     if (!otherModel && !otherSdkTools && _autocompact == _launchedWindow) {
       return;
