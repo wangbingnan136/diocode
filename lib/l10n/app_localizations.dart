@@ -25075,17 +25075,29 @@ abstract class AppLocalizations {
   /// **'All stopped: nobody is woken until you have them go on.'**
   String get swarmHeld;
 
-  /// No description provided for @swarmMembers.
+  /// No description provided for @swarmTabOverview.
   ///
   /// In en, this message translates to:
-  /// **'Members'**
-  String get swarmMembers;
+  /// **'Overview'**
+  String get swarmTabOverview;
 
   /// No description provided for @swarmBoard.
   ///
   /// In en, this message translates to:
   /// **'Board'**
   String get swarmBoard;
+
+  /// No description provided for @swarmGraph.
+  ///
+  /// In en, this message translates to:
+  /// **'Graph'**
+  String get swarmGraph;
+
+  /// No description provided for @swarmResetView.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
+  String get swarmResetView;
 
   /// No description provided for @swarmLead.
   ///
@@ -25153,11 +25165,17 @@ abstract class AppLocalizations {
   /// **'{count} unread'**
   String swarmUnread(int count);
 
-  /// No description provided for @swarmAlive.
+  /// No description provided for @swarmWorkingCount.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{1 worker} other{{count} workers}}, {working} working'**
-  String swarmAlive(int count, int working);
+  /// **'{count} working'**
+  String swarmWorkingCount(int count);
+
+  /// No description provided for @swarmPosts.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 post} other{{count} posts}}'**
+  String swarmPosts(int count);
 
   /// No description provided for @swarmEndedGroup.
   ///
@@ -25440,6 +25458,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'End worker'**
   String get swarmEndWorker;
+
+  /// No description provided for @swarmPauseLead.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause lead'**
+  String get swarmPauseLead;
+
+  /// No description provided for @swarmPauseLeadHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Only the lead stops. The workers go on, and what they post waits for it.'**
+  String get swarmPauseLeadHint;
+
+  /// No description provided for @swarmLeadGoOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Lead, go on'**
+  String get swarmLeadGoOn;
+
+  /// No description provided for @swarmReplayFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to the start'**
+  String get swarmReplayFirst;
+
+  /// No description provided for @swarmReplayBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous post'**
+  String get swarmReplayBack;
+
+  /// No description provided for @swarmReplayPlay.
+  ///
+  /// In en, this message translates to:
+  /// **'Play'**
+  String get swarmReplayPlay;
+
+  /// No description provided for @swarmReplayNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Next post'**
+  String get swarmReplayNext;
+
+  /// No description provided for @swarmReplayNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Live'**
+  String get swarmReplayNow;
+
+  /// No description provided for @swarmReplayStart.
+  ///
+  /// In en, this message translates to:
+  /// **'The start: {count, plural, =1{1 post} other{{count} posts}} from here'**
+  String swarmReplayStart(int count);
 
   /// No description provided for @swarmBossInputHint.
   ///

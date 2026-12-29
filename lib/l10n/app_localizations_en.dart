@@ -15469,10 +15469,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'All stopped: nobody is woken until you have them go on.';
 
   @override
-  String get swarmMembers => 'Members';
+  String get swarmTabOverview => 'Overview';
 
   @override
   String get swarmBoard => 'Board';
+
+  @override
+  String get swarmGraph => 'Graph';
+
+  @override
+  String get swarmResetView => 'Reset';
 
   @override
   String get swarmLead => 'Lead';
@@ -15510,14 +15516,19 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String swarmAlive(int count, int working) {
+  String swarmWorkingCount(int count) {
+    return '$count working';
+  }
+
+  @override
+  String swarmPosts(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count workers',
-      one: '1 worker',
+      other: '$count posts',
+      one: '1 post',
     );
-    return '$_temp0, $working working';
+    return '$_temp0';
   }
 
   @override
@@ -15684,6 +15695,42 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get swarmEndWorker => 'End worker';
+
+  @override
+  String get swarmPauseLead => 'Pause lead';
+
+  @override
+  String get swarmPauseLeadHint =>
+      'Only the lead stops. The workers go on, and what they post waits for it.';
+
+  @override
+  String get swarmLeadGoOn => 'Lead, go on';
+
+  @override
+  String get swarmReplayFirst => 'Back to the start';
+
+  @override
+  String get swarmReplayBack => 'Previous post';
+
+  @override
+  String get swarmReplayPlay => 'Play';
+
+  @override
+  String get swarmReplayNext => 'Next post';
+
+  @override
+  String get swarmReplayNow => 'Live';
+
+  @override
+  String swarmReplayStart(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count posts',
+      one: '1 post',
+    );
+    return 'The start: $_temp0 from here';
+  }
 
   @override
   String get swarmBossInputHint =>

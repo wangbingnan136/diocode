@@ -252,8 +252,15 @@ class SwarmRuntime extends ChangeNotifier {
     if (swarm == null || member == null || _askedByUser(thread.session)) {
       return false;
     }
-    return !member.isCoordinator ||
-        swarm.board.liveWorkers.any((worker) => !worker.asleep);
+    // Nobody hears of the workers while their lead is paused: that the last
+    // one is done is the user's to know, but for one they stopped themselves.
+    final unheard =
+        (swarm.board.members[SwarmBoard.coordinator]?.held ?? false) &&
+        !thread.session.lastTurnInterrupted;
+    return !member.isCoordinator && !unheard ||
+        swarm.board.liveWorkers.any(
+          (worker) => worker != member && !worker.asleep,
+        );
   }
 
   /// One asleep wakes for the next post that calls on it, until it is ended
@@ -788,8 +795,10 @@ class SwarmRuntime extends ChangeNotifier {
       ..round += 1
       ..workers.clear()
       ..error = null;
-    final lead = swarm.board.members[SwarmBoard.coordinator];
-    if (lead != null) lead.wake = SwarmWake.working;
+    // Written to by the user, it goes on, paused or not.
+    swarm.board.members[SwarmBoard.coordinator]
+      ?..held = false
+      ..wake = SwarmWake.working;
     _tell(
       swarm,
       SwarmBoard.coordinator,
@@ -967,8 +976,8 @@ class SwarmRuntime extends ChangeNotifier {
     _changed(swarm);
   }
 
-  /// Stops the worker [name] alone, and wakes it for nothing until the user
-  /// has it go on ([goOn]) or writes to it.
+  /// Stops [name] alone, a worker or the lead, and wakes it for nothing until
+  /// the user has it go on ([goOn]) or writes to it.
   void pause(Swarm swarm, String name) {
     swarm.board.alive(name).held = true;
     _stop(swarm, name);
@@ -1094,8 +1103,13 @@ class SwarmRuntime extends ChangeNotifier {
   void _look() {
     for (final swarm in swarms.values) {
       final board = swarm.board;
-      // Until its lead, who ended the last worker, is done too.
-      if (board.liveWorkers.isEmpty && swarm._running.isEmpty) continue;
+      // Until its lead, who ended the last worker, is done too: with what it
+      // is yet woken for as well.
+      if (board.liveWorkers.isEmpty &&
+          swarm._running.isEmpty &&
+          board.live.every((member) => member.asleep)) {
+        continue;
+      }
       var changed = false;
       for (final member in [...board.live]) {
         final name = member.name;

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../chat/session_links.dart';
@@ -11,17 +9,21 @@ import '../kernel/kernel_types.dart';
 import '../l10n/l10n.dart';
 import '../theme/app_theme.dart';
 import '../theme/codicons.dart';
+import '../theme/theme_optical_widgets.dart';
 import '../workspace/session_tools.dart';
 import '../workspace/workspace.dart';
 import 'swarm_board.dart';
+import 'swarm_graph.dart';
 import 'swarm_launch_card.dart';
+import 'swarm_member_view.dart';
 import 'swarm_runtime.dart';
+
+enum _SwarmTab { overview, board, graph }
 
 enum _FeedFilter { all, updates, briefs }
 
-/// The side panel's Swarm page: a structured team feed showing who is doing
-/// what, collapsible assignment briefs, member filtering, and quick jumps into
-/// each worker's conversation.
+/// The side panel's Swarm page: who is in it and what each is at, the board
+/// they talk on, and who talks to whom, a tab for each.
 class SwarmPanel extends StatefulWidget {
   const SwarmPanel({super.key, required this.runtime, required this.host});
 
@@ -33,12 +35,20 @@ class SwarmPanel extends StatefulWidget {
 }
 
 class _SwarmPanelState extends State<SwarmPanel> {
+  /// The last picked, for the next conversation's page too: going from one
+  /// member to another leaves it as it is.
+  static _SwarmTab _tab = _SwarmTab.graph;
+
   String? _swarmId;
   String? _selectedMember;
   String? _menuMember;
   _FeedFilter _filter = _FeedFilter.all;
   final Set<int> _expandedBriefs = {};
   final TextEditingController _bossController = TextEditingController();
+
+  /// [SwarmBoard.calls], read again only for a new post or member.
+  Map<(String, String), ({int named, int all})> _calls = const {};
+  Object? _callsOf;
 
   @override
   void dispose() {
@@ -84,12 +94,6 @@ class _SwarmPanelState extends State<SwarmPanel> {
     // Still on the swarm there, to go on from one to the next.
     widget.host.showBeside(thread.session);
     SessionLinks.of(context)?.open(SessionTools.idOf(thread));
-  }
-
-  void _toggleMember(String? name) {
-    setState(() {
-      _selectedMember = _selectedMember == name ? null : name;
-    });
   }
 
   void _toggleBrief(int seq) {
@@ -141,33 +145,23 @@ class _SwarmPanelState extends State<SwarmPanel> {
         child: SwarmLaunchCard(runtime: widget.runtime, swarm: swarm),
       );
     }
-    final line = ColoredBox(color: AppColors.partBorder);
-    final feed = _Feed(
-      runtime: widget.runtime,
-      swarm: swarm,
-      here: here,
-      selectedMember: _selectedMember,
-      filter: _filter,
-      expandedBriefs: _expandedBriefs,
-      bossController: _bossController,
-      onFilterChanged: (value) => setState(() => _filter = value),
-      onSelectMember: (name) => setState(() => _selectedMember = name),
-      onClearFilters: () => setState(() {
-        _selectedMember = null;
-        _filter = _FeedFilter.all;
-      }),
-      onToggleBrief: _toggleBrief,
-      onOpen: (thread) => _openMember(context, thread),
-      onSubmitBossPost: () => _submitBossPost(swarm),
-    );
+    final callsOf = (swarm, board.posts.length, board.members.length);
+    if (callsOf != _callsOf) {
+      _callsOf = callsOf;
+      _calls = board.calls();
+    }
+    final members = [
+      for (final ended in [false, true])
+        for (final member in board.members.values)
+          if (member.killed == ended)
+            SwarmMemberView(context.l10n, widget.runtime, swarm, member),
+    ];
+    void open(AgentThread thread) => _openMember(context, thread);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
-          child: _header(context, swarm),
-        ),
+        _header(context, swarm, members),
         if (board.overview case final headline?)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -182,149 +176,204 @@ class _SwarmPanelState extends State<SwarmPanel> {
             ),
           ),
         if (board.held) _heldBanner(context),
-        SizedBox(height: 1, child: line),
+        Divider(height: 1, thickness: 1, color: AppColors.partBorder),
         Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) => constraints.maxWidth < 640
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _MemberRibbon(
-                        runtime: widget.runtime,
-                        swarm: swarm,
-                        here: here,
-                        selectedMember: _selectedMember,
-                        menuMember: _menuMember,
-                        models: models,
-                        onSelect: _toggleMember,
-                        onOpen: (thread) => _openMember(context, thread),
-                        onToggleMenu: _toggleWorkerMenu,
-                        onSwitchModel: (name, option) {
-                          widget.runtime.switchWorkerModel(swarm, name, option);
-                          setState(() => _menuMember = null);
-                        },
-                        onTogglePause: (name) => _togglePause(swarm, name),
-                        onKillWorker: (name) {
-                          widget.runtime.kill(swarm, name);
-                          setState(() => _menuMember = null);
-                        },
-                      ),
-                      SizedBox(height: 1, child: line),
-                      Expanded(child: feed),
-                    ],
-                  )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SizedBox(
-                        width: 236,
-                        child: _MembersRail(
-                          runtime: widget.runtime,
-                          swarm: swarm,
-                          here: here,
-                          selectedMember: _selectedMember,
-                          menuMember: _menuMember,
-                          models: models,
-                          onSelect: (name) =>
-                              setState(() => _selectedMember = name),
-                          onOpen: (thread) => _openMember(context, thread),
-                          onToggleMenu: _toggleWorkerMenu,
-                          onSwitchModel: (name, option) {
-                            widget.runtime.switchWorkerModel(
-                              swarm,
-                              name,
-                              option,
-                            );
-                            setState(() => _menuMember = null);
-                          },
-                          onTogglePause: (name) => _togglePause(swarm, name),
-                          onKillWorker: (name) {
-                            widget.runtime.kill(swarm, name);
-                            setState(() => _menuMember = null);
-                          },
-                        ),
-                      ),
-                      SizedBox(width: 1, child: line),
-                      Expanded(child: feed),
-                    ],
-                  ),
-          ),
+          child: switch (_tab) {
+            _SwarmTab.overview => _Overview(
+              board: board,
+              members: members,
+              here: here,
+              menuMember: _menuMember,
+              models: models,
+              onOpen: open,
+              onToggleMenu: _toggleWorkerMenu,
+              onSwitchModel: (name, option) {
+                widget.runtime.switchWorkerModel(swarm, name, option);
+                setState(() => _menuMember = null);
+              },
+              onTogglePause: (name) => _togglePause(swarm, name),
+              onKillWorker: (name) {
+                widget.runtime.kill(swarm, name);
+                setState(() => _menuMember = null);
+              },
+            ),
+            _SwarmTab.board => _Feed(
+              runtime: widget.runtime,
+              swarm: swarm,
+              members: members,
+              here: here,
+              selectedMember: _selectedMember,
+              filter: _filter,
+              expandedBriefs: _expandedBriefs,
+              bossController: _bossController,
+              onFilterChanged: (value) => setState(() => _filter = value),
+              onSelectMember: (name) => setState(() => _selectedMember = name),
+              onClearFilters: () => setState(() {
+                _selectedMember = null;
+                _filter = _FeedFilter.all;
+              }),
+              onToggleBrief: _toggleBrief,
+              onOpen: open,
+              onSubmitBossPost: () => _submitBossPost(swarm),
+            ),
+            _SwarmTab.graph => SwarmGraph(
+              key: ObjectKey(swarm),
+              swarm: swarm,
+              members: members,
+              calls: _calls,
+              here: here.name,
+              onOpen: open,
+            ),
+          },
         ),
       ],
     );
   }
 
-  Widget _header(BuildContext context, Swarm swarm) {
+  /// One line of it all where there is room, else the tabs under the title.
+  Widget _header(
+    BuildContext context,
+    Swarm swarm,
+    List<SwarmMemberView> members,
+  ) {
     final l10n = context.l10n;
     final board = swarm.board;
     final workers = board.liveWorkers.toList();
+    final ended = workers.isEmpty;
     final working = workers.where((member) => !member.asleep).length;
-    final waiting = board.live
-        .where((member) => widget.runtime.waitsOnUser(swarm, member.name))
-        .length;
+    final waiting = members.where((member) => member.waits).length;
     final paused = workers.where((member) => member.held).length;
 
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                board.title.isEmpty ? l10n.swarmUntitled : board.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    workers.isEmpty
-                        ? l10n.swarmEnded
-                        : l10n.swarmAlive(workers.length, working),
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 12),
-                  ),
-                  if (waiting > 0)
-                    _TagPill(
-                      label: l10n.swarmWaitingCount(waiting),
-                      color: AppColors.caution,
-                      icon: Codicons.warning,
-                    ),
-                  if (paused > 0)
-                    _TagPill(
-                      label: l10n.swarmPausedCount(paused),
-                      color: AppColors.caution,
-                      icon: Codicons.debugPause,
-                    ),
-                ],
-              ),
-            ],
+    final title = [
+      Icon(Codicons.typeHierarchySub, size: 14, color: AppColors.textMuted),
+      const SizedBox(width: 7),
+      Flexible(
+        child: Text(
+          board.title.isEmpty ? l10n.swarmUntitled : board.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
           ),
         ),
-        if (workers.isNotEmpty) ...[
-          const SizedBox(width: 8),
-          board.paused
-              ? IdeButton(
-                  label: l10n.swarmGoOn,
-                  icon: Codicons.debugContinue,
-                  onPressed: () => widget.runtime.goOn(swarm),
-                )
-              : IdeButton(
-                  label: l10n.swarmStopAll,
-                  icon: Codicons.debugStop,
-                  secondary: true,
-                  onPressed: () => widget.runtime.stopAll(swarm),
-                ),
-        ],
+      ),
+    ];
+    final tabs = Wrap(
+      spacing: 2,
+      children: [
+        for (final (tab, label, count) in [
+          (_SwarmTab.overview, l10n.swarmTabOverview, workers.length),
+          (_SwarmTab.board, l10n.swarmBoard, board.posts.length),
+          (_SwarmTab.graph, l10n.swarmGraph, _calls.length),
+        ])
+          _HeaderPill(
+            key: ValueKey('swarm-tab-${tab.name}'),
+            label: label,
+            count: count,
+            selected: tab == _tab,
+            onTap: () => setState(() => _tab = tab),
+          ),
       ],
+    );
+    final leadHeld = board.members[SwarmBoard.coordinator]?.held ?? false;
+    Widget? lead(double room) => !leadHeld && (ended || board.paused)
+        ? null
+        : _HeaderPill(
+            key: const ValueKey('swarm-pause-lead'),
+            label: leadHeld ? l10n.swarmLeadGoOn : l10n.swarmPauseLead,
+            labelled: room >= 340,
+            icon: leadHeld ? Codicons.debugContinue : Codicons.debugPause,
+            tooltip: leadHeld ? l10n.swarmLeadGoOn : l10n.swarmPauseLeadHint,
+            selected: leadHeld,
+            onTap: () => _togglePause(swarm, SwarmBoard.coordinator),
+          );
+    final all = ended
+        ? null
+        : board.paused
+        ? IdeButton(
+            label: l10n.swarmGoOn,
+            icon: Codicons.debugContinue,
+            onPressed: () => widget.runtime.goOn(swarm),
+          )
+        : _HeaderPill(
+            label: l10n.swarmStopAll,
+            icon: Codicons.debugPause,
+            onTap: () => widget.runtime.stopAll(swarm),
+          );
+    final state = Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (waiting > 0)
+          _TagPill(
+            label: l10n.swarmWaitingCount(waiting),
+            color: AppColors.caution,
+            icon: Codicons.warning,
+          ),
+        if (paused > 0)
+          _TagPill(
+            label: l10n.swarmPausedCount(paused),
+            color: AppColors.caution,
+            icon: Codicons.debugPause,
+          ),
+        if (ended || working > 0)
+          Text(
+            ended ? l10n.swarmEnded : l10n.swarmWorkingCount(working),
+            style: TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 11.5,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+      ],
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 12, 8),
+      child: LayoutBuilder(
+        builder: (context, room) =>
+            room.maxWidth >= (waiting + paused > 0 ? 940 : 740)
+            ? Row(
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [...title, const SizedBox(width: 12), tabs],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  state,
+                  for (final action in [?lead(room.maxWidth), ?all]) ...[
+                    const SizedBox(width: 4),
+                    action,
+                  ],
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: Row(children: title)),
+                      for (final action in [?lead(room.maxWidth), ?all]) ...[
+                        const SizedBox(width: 4),
+                        action,
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [tabs, state],
+                  ),
+                ],
+              ),
+      ),
     );
   }
 
@@ -351,47 +400,6 @@ class _SwarmPanelState extends State<SwarmPanel> {
   );
 }
 
-// =============================================================================
-// Shared Member Helpers
-// =============================================================================
-
-(String, Color) _memberStatus(
-  AppLocalizations l10n,
-  SwarmRuntime runtime,
-  Swarm swarm,
-  SwarmBoardMember member,
-  AgentThread? thread,
-) => switch (member) {
-  SwarmBoardMember(killed: true) => (l10n.swarmEnded, AppColors.textFaint),
-  _ when thread == null => (l10n.swarmGone, AppColors.removed),
-  SwarmBoardMember(held: true) => (l10n.swarmPaused, AppColors.caution),
-  _ when runtime.waitsOnUser(swarm, member.name) => (
-    l10n.swarmWaitsOnYou,
-    AppColors.caution,
-  ),
-  SwarmBoardMember(asleep: false) => (l10n.swarmWorks, AppColors.added),
-  SwarmBoardMember(failedOn: SwarmTurnEnd.outOfQuota) => (
-    l10n.swarmOutOfQuota,
-    AppColors.caution,
-  ),
-  SwarmBoardMember(failedOn: _?) => (l10n.swarmFailed, AppColors.removed),
-  SwarmBoardMember(cutOff: true) => (l10n.swarmCutOff, AppColors.textMuted),
-  _ => (l10n.swarmAsleep, AppColors.textFaint),
-};
-
-String _memberSubtitle(
-  AppLocalizations l10n,
-  SwarmBoardMember member,
-  String does,
-) => [
-  does,
-  // Without who serves it, there to tell models of one name apart.
-  if (member.isCoordinator)
-    l10n.swarmLead
-  else
-    ?member.model?.split(' · ').first,
-].join(' · ');
-
 Color _memberColor(String name) {
   if (name == SwarmBoard.coordinator) return AppColors.syntaxString;
   final palette = [
@@ -409,25 +417,17 @@ Color _memberColor(String name) {
   return palette[hash % palette.length];
 }
 
-String _initials(String name) {
-  final clean = name.replaceAll(RegExp(r'[^a-zA-Z0-9\u4e00-\u9fff]'), '');
-  if (clean.isEmpty) return '?';
-  return clean.substring(0, math.min(2, clean.length)).toUpperCase();
-}
-
 // =============================================================================
-// Wide Left Rail: Members + Filter + Quick Chat Jump
+// Overview: Members, What Each Is At, and What Can Be Done About It
 // =============================================================================
 
-class _MembersRail extends StatelessWidget {
-  const _MembersRail({
-    required this.runtime,
-    required this.swarm,
+class _Overview extends StatelessWidget {
+  const _Overview({
+    required this.board,
+    required this.members,
     required this.here,
-    required this.selectedMember,
     required this.menuMember,
     required this.models,
-    required this.onSelect,
     required this.onOpen,
     required this.onToggleMenu,
     required this.onSwitchModel,
@@ -435,12 +435,13 @@ class _MembersRail extends StatelessWidget {
     required this.onKillWorker,
   });
 
-  final SwarmRuntime runtime;
-  final Swarm swarm;
+  final SwarmBoard board;
+
+  /// Those ended last.
+  final List<SwarmMemberView> members;
   final SwarmBoardMember here;
-  final String? selectedMember, menuMember;
+  final String? menuMember;
   final List<KernelOption> models;
-  final ValueChanged<String?> onSelect;
   final ValueChanged<AgentThread> onOpen;
   final ValueChanged<String> onToggleMenu;
   final void Function(String name, KernelOption option) onSwitchModel;
@@ -448,317 +449,173 @@ class _MembersRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final board = swarm.board;
-    final ended = [
-      for (final member in board.members.values)
-        if (member.killed) member,
-    ];
-
-    Widget memberTile(SwarmBoardMember member) {
-      final thread = runtime.threadOf(swarm, member.name);
-      final (does, dot) = _memberStatus(l10n, runtime, swarm, member, thread);
-      final unread = board.unread(member.name);
-      final waiting = !member.killed && runtime.waitsOnUser(swarm, member.name);
-      final canOpen = thread != null && member != here;
-      final canControl = !member.isCoordinator && !member.killed;
-      final menuOpen = canControl && menuMember == member.name;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _MemberTile(
-            name: member.name,
-            avatarColor: member.killed
-                ? AppColors.textFaint
-                : _memberColor(member.name),
-            statusColor: dot,
-            subtitle: _memberSubtitle(l10n, member, does),
-            branch: member.branch,
-            hereLabel: member == here ? l10n.swarmHere : null,
-            unreadLabel: unread == 0 ? null : l10n.swarmUnread(unread),
-            waiting: waiting,
-            selected: selectedMember == member.name,
-            muted: member.killed,
-            tooltip: member.failure,
-            openTooltip: l10n.swarmOpenChat,
-            menuTooltip: l10n.swarmWorkerActions,
-            menuOpen: menuOpen,
-            onTap: () =>
-                onSelect(selectedMember == member.name ? null : member.name),
-            onOpen: canOpen ? () => onOpen(thread) : null,
-            onToggleMenu: canControl ? () => onToggleMenu(member.name) : null,
-          ),
-          if (menuOpen)
-            _WorkerControlDrawer(
-              name: member.name,
-              currentModel: member.model?.split(' · ').first,
-              models: models,
-              canSwitchModel: thread != null && !board.held,
-              onSwitchModel: (option) => onSwitchModel(member.name, option),
-              paused: member.held,
-              onTogglePause: thread == null
-                  ? null
-                  : () => onTogglePause(member.name),
-              onKill: () => onKillWorker(member.name),
-            ),
-        ],
-      );
-    }
-
-    return ColoredBox(
-      color: AppColors.background,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
-            child: Row(
-              children: [
-                Text(
-                  l10n.swarmMembers,
-                  style: TextStyle(
-                    color: AppColors.textFaint,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  '${board.members.length}',
-                  style: TextStyle(color: AppColors.textFaint, fontSize: 11.5),
-                ),
-              ],
-            ),
-          ),
-          _AllMembersTile(
-            label: l10n.swarmAllMembers,
-            postCount: board.posts.length,
-            selected: selectedMember == null,
-            onTap: () => onSelect(null),
-          ),
-          const SizedBox(height: 4),
-          for (final member in board.live) memberTile(member),
-          if (ended.isNotEmpty) ...[
+    final ended = members.where((view) => view.member.killed).length;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+      children: [
+        for (final (i, view) in members.indexed) ...[
+          if (ended > 0 && i == members.length - ended)
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
+              padding: const EdgeInsets.fromLTRB(10, 12, 8, 4),
               child: Text(
-                l10n.swarmEndedGroup(ended.length),
+                context.l10n.swarmEndedGroup(ended),
                 style: TextStyle(color: AppColors.textFaint, fontSize: 11.5),
               ),
             ),
-            for (final member in ended) memberTile(member),
-          ],
+          ..._member(view),
         ],
-      ),
+      ],
     );
+  }
+
+  List<Widget> _member(SwarmMemberView view) {
+    final SwarmMemberView(:member, :thread) = view;
+    final canControl = !member.isCoordinator && !member.killed;
+    final menuOpen = canControl && menuMember == member.name;
+    return [
+      _MemberRow(
+        view: view,
+        here: member == here,
+        unread: board.unread(member.name),
+        menuOpen: menuOpen,
+        onOpen: thread == null || member == here ? null : () => onOpen(thread),
+        onToggleMenu: canControl ? () => onToggleMenu(member.name) : null,
+      ),
+      if (menuOpen)
+        _WorkerControlDrawer(
+          name: member.name,
+          currentModel: member.model?.split(' · ').first,
+          models: models,
+          canSwitchModel: thread != null && !board.held,
+          onSwitchModel: (option) => onSwitchModel(member.name, option),
+          paused: member.held,
+          onTogglePause: thread == null
+              ? null
+              : () => onTogglePause(member.name),
+          onKill: () => onKillWorker(member.name),
+        ),
+    ];
   }
 }
 
-class _AllMembersTile extends StatelessWidget {
-  const _AllMembersTile({
-    required this.label,
-    required this.postCount,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final int postCount;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => HoverBuilder(
-    cursor: SystemMouseCursors.click,
-    builder: (context, hovered) => GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected
-              ? AppColors.accent.withValues(alpha: 0.14)
-              : hovered
-              ? AppColors.hover
-              : null,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: selected
-                ? AppColors.accent.withValues(alpha: 0.32)
-                : Colors.transparent,
-          ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(color: AppColors.border),
-              ),
-              alignment: Alignment.center,
-              child: Icon(
-                Codicons.organization,
-                size: 13,
-                color: selected ? AppColors.accent : AppColors.textMuted,
-              ),
-            ),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 12.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                ),
-              ),
-            ),
-            Text(
-              '$postCount',
-              style: TextStyle(
-                color: AppColors.textFaint,
-                fontSize: 11,
-                fontFamily: AppFonts.mono,
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-class _MemberTile extends StatelessWidget {
-  const _MemberTile({
-    required this.name,
-    required this.avatarColor,
-    required this.statusColor,
-    required this.subtitle,
-    required this.selected,
-    required this.muted,
-    required this.waiting,
-    required this.openTooltip,
-    required this.menuTooltip,
+class _MemberRow extends StatelessWidget {
+  const _MemberRow({
+    required this.view,
+    required this.here,
+    required this.unread,
     required this.menuOpen,
-    required this.onTap,
-    this.branch,
-    this.hereLabel,
-    this.unreadLabel,
-    this.tooltip,
     this.onOpen,
     this.onToggleMenu,
   });
 
-  final String name, subtitle, openTooltip, menuTooltip;
-  final Color avatarColor, statusColor;
-  final bool selected, muted, waiting, menuOpen;
-  final String? branch, hereLabel, unreadLabel, tooltip;
-  final VoidCallback onTap;
+  final SwarmMemberView view;
+  final bool here, menuOpen;
+  final int unread;
   final VoidCallback? onOpen, onToggleMenu;
 
   @override
   Widget build(BuildContext context) {
-    final tile = HoverBuilder(
-      cursor: SystemMouseCursors.click,
+    final l10n = context.l10n;
+    final member = view.member;
+    final row = HoverBuilder(
+      cursor: onOpen == null ? MouseCursor.defer : SystemMouseCursors.click,
       builder: (context, hovered) => GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTap,
+        onTap: onOpen,
         child: Container(
-          margin: const EdgeInsets.only(bottom: 2),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            color: selected
-                ? AppColors.accent.withValues(alpha: 0.14)
-                : hovered
-                ? AppColors.hover
-                : null,
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(
-              color: selected
-                  ? AppColors.accent.withValues(alpha: 0.32)
-                  : Colors.transparent,
-            ),
+            color: hovered && onOpen != null ? AppColors.hover : null,
+            borderRadius: BorderRadius.circular(8),
           ),
           child: Row(
             children: [
-              _AvatarBadge(
-                initials: _initials(name),
-                color: avatarColor,
-                statusColor: statusColor,
-                ringColor: AppColors.background,
-              ),
-              const SizedBox(width: 9),
+              view.icon(16),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Wrap(
-                      spacing: 5,
+                      spacing: 6,
                       runSpacing: 3,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          name,
+                          view.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: muted
+                            color: member.killed
                                 ? AppColors.textMuted
                                 : AppColors.textPrimary,
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        if (hereLabel case final hereLabel?)
-                          _TagPill(label: hereLabel, color: AppColors.accent),
-                        if (waiting)
-                          Icon(
-                            Codicons.warning,
-                            size: 12,
-                            color: AppColors.caution,
+                        ?view.mark(12),
+                        if (here)
+                          _TagPill(
+                            label: l10n.swarmHere,
+                            color: AppColors.accent,
                           ),
-                        if (unreadLabel case final unreadLabel?)
-                          _TagPill(label: unreadLabel, color: AppColors.accent),
+                        if (unread > 0)
+                          _TagPill(
+                            label: l10n.swarmUnread(unread),
+                            color: AppColors.accent,
+                          ),
                       ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      branch == null ? subtitle : '$subtitle · $branch',
+                    const SizedBox(height: 3),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: view.doing,
+                            style: TextStyle(color: view.color),
+                          ),
+                          for (final part in [view.model, ?member.branch])
+                            if (part.isNotEmpty) TextSpan(text: ' · $part'),
+                        ],
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: waiting
-                            ? AppColors.caution
-                            : AppColors.textFaint,
+                        color: AppColors.textMuted,
                         fontSize: 11.5,
                       ),
                     ),
                   ],
                 ),
               ),
+              if (view.posts > 0) ...[
+                const SizedBox(width: 8),
+                Text(
+                  l10n.swarmPosts(view.posts),
+                  style: TextStyle(
+                    color: AppColors.textFaint,
+                    fontSize: 11,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
               if (onToggleMenu case final onToggleMenu?) ...[
-                const SizedBox(width: 2),
+                const SizedBox(width: 4),
                 _IconActionButton(
-                  key: ValueKey('swarm-menu-$name'),
+                  key: ValueKey('swarm-menu-${member.name}'),
                   icon: Codicons.ellipsis,
-                  tooltip: menuTooltip,
-                  emphasized: hovered || menuOpen,
+                  tooltip: l10n.swarmWorkerActions,
+                  emphasized: menuOpen,
                   onPressed: onToggleMenu,
                 ),
               ],
-              if (onOpen case final onOpen?) ...[
+              if (onOpen != null) ...[
                 const SizedBox(width: 2),
-                _IconActionButton(
-                  key: ValueKey('swarm-open-$name'),
-                  icon: Codicons.linkExternal,
-                  tooltip: openTooltip,
-                  emphasized: hovered || selected || waiting,
-                  onPressed: onOpen,
+                Icon(
+                  key: ValueKey('swarm-open-${member.name}'),
+                  Codicons.chevronRight,
+                  size: 13,
+                  color: hovered ? AppColors.textMuted : AppColors.textFaint,
                 ),
               ],
             ],
@@ -766,239 +623,69 @@ class _MemberTile extends StatelessWidget {
         ),
       ),
     );
-    return tooltip == null ? tile : Tooltip(message: tooltip, child: tile);
+    return member.failure == null
+        ? row
+        : Tooltip(message: member.failure, child: row);
   }
 }
 
-class _AvatarBadge extends StatelessWidget {
-  const _AvatarBadge({
-    required this.initials,
-    required this.color,
-    required this.statusColor,
-    required this.ringColor,
-  });
-
-  final String initials;
-  final Color color, statusColor, ringColor;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 28,
-    height: 28,
-    child: Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Container(
-          width: 26,
-          height: 26,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: color.withValues(alpha: 0.34)),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            initials,
-            style: TextStyle(
-              color: color,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.3,
-            ),
-          ),
-        ),
-        Positioned(
-          right: 0,
-          bottom: 0,
-          child: Container(
-            width: 9,
-            height: 9,
-            decoration: BoxDecoration(
-              color: statusColor,
-              shape: BoxShape.circle,
-              border: Border.all(color: ringColor, width: 1.5),
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
 // =============================================================================
-// Narrow Top Ribbon (< 640px): Horizontal Member Chips
+// Board: Member Chips over the Feed
 // =============================================================================
 
 class _MemberRibbon extends StatelessWidget {
   const _MemberRibbon({
-    required this.runtime,
-    required this.swarm,
+    required this.board,
+    required this.members,
     required this.here,
     required this.selectedMember,
-    required this.menuMember,
-    required this.models,
     required this.onSelect,
-    required this.onOpen,
-    required this.onToggleMenu,
-    required this.onSwitchModel,
-    required this.onTogglePause,
-    required this.onKillWorker,
   });
 
-  final SwarmRuntime runtime;
-  final Swarm swarm;
+  final SwarmBoard board;
+  final List<SwarmMemberView> members;
   final SwarmBoardMember here;
-  final String? selectedMember, menuMember;
-  final List<KernelOption> models;
+  final String? selectedMember;
   final ValueChanged<String?> onSelect;
-  final ValueChanged<AgentThread> onOpen;
-  final ValueChanged<String> onToggleMenu;
-  final void Function(String name, KernelOption option) onSwitchModel;
-  final ValueChanged<String> onTogglePause, onKillWorker;
 
   @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final board = swarm.board;
-    final members = [
-      ...board.live,
-      for (final member in board.members.values)
-        if (member.killed) member,
-    ];
-    final active = selectedMember == null
-        ? null
-        : board.members[selectedMember];
-    final activeThread = active == null
-        ? null
-        : runtime.threadOf(swarm, active.name);
-
-    return ColoredBox(
-      color: AppColors.background,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            height: 44,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              children: [
-                _RibbonChip(
-                  label: l10n.swarmAllMembers,
-                  selected: selectedMember == null,
-                  onTap: () => onSelect(null),
-                ),
-                const SizedBox(width: 6),
-                for (final member in members) ...[
-                  Builder(
-                    builder: (context) {
-                      final thread = runtime.threadOf(swarm, member.name);
-                      final (does, dot) = _memberStatus(
-                        l10n,
-                        runtime,
-                        swarm,
-                        member,
-                        thread,
-                      );
-                      final subtitle = _memberSubtitle(l10n, member, does);
-                      final unread = board.unread(member.name);
-                      return Tooltip(
-                        message: [
-                          if (member == here) l10n.swarmHere,
-                          subtitle,
-                          ?member.failure,
-                        ].join('\n'),
-                        child: _RibbonChip(
-                          label: member.name,
-                          trailing: unread > 0 ? '$unread' : null,
-                          dotColor: dot,
-                          isHere: member == here,
-                          muted: member.killed,
-                          selected: selectedMember == member.name,
-                          onTap: () => onSelect(member.name),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                ],
-              ],
-            ),
-          ),
-          if (active != null)
-            Builder(
-              builder: (context) {
-                final canControl = !active.isCoordinator && !active.killed;
-                final menuOpen = canControl && menuMember == active.name;
-                return Container(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              _memberSubtitle(
-                                l10n,
-                                active,
-                                _memberStatus(
-                                  l10n,
-                                  runtime,
-                                  swarm,
-                                  active,
-                                  activeThread,
-                                ).$1,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: AppColors.textMuted,
-                                fontSize: 11.5,
-                              ),
-                            ),
-                          ),
-                          if (canControl) ...[
-                            const SizedBox(width: 6),
-                            _IconActionButton(
-                              key: ValueKey('swarm-ribbon-menu-${active.name}'),
-                              icon: Codicons.ellipsis,
-                              tooltip: l10n.swarmWorkerActions,
-                              emphasized: menuOpen,
-                              onPressed: () => onToggleMenu(active.name),
-                            ),
-                          ],
-                          if (activeThread != null && active != here) ...[
-                            const SizedBox(width: 6),
-                            _CompactAction(
-                              label: l10n.swarmOpenChat,
-                              icon: Codicons.linkExternal,
-                              color: AppColors.accent,
-                              onTap: () => onOpen(activeThread),
-                            ),
-                          ],
-                        ],
-                      ),
-                      if (menuOpen)
-                        _WorkerControlDrawer(
-                          name: active.name,
-                          currentModel: active.model?.split(' · ').first,
-                          models: models,
-                          canSwitchModel: activeThread != null && !board.held,
-                          onSwitchModel: (option) =>
-                              onSwitchModel(active.name, option),
-                          paused: active.held,
-                          onTogglePause: activeThread == null
-                              ? null
-                              : () => onTogglePause(active.name),
-                          onKill: () => onKillWorker(active.name),
-                        ),
-                    ],
-                  ),
-                );
-              },
-            ),
+  Widget build(BuildContext context) => SizedBox(
+    height: 44,
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      children: [
+        _RibbonChip(
+          label: context.l10n.swarmAllMembers,
+          selected: selectedMember == null,
+          onTap: () => onSelect(null),
+        ),
+        for (final view in members) ...[
+          const SizedBox(width: 6),
+          _chip(context, view),
         ],
+      ],
+    ),
+  );
+
+  Widget _chip(BuildContext context, SwarmMemberView view) {
+    final member = view.member;
+    final unread = board.unread(member.name);
+    final selected = selectedMember == member.name;
+    return Tooltip(
+      message: [
+        if (member == here) context.l10n.swarmHere,
+        [view.doing, if (view.model.isNotEmpty) view.model].join(' · '),
+        ?member.failure,
+      ].join('\n'),
+      child: _RibbonChip(
+        label: member.name,
+        trailing: unread > 0 ? '$unread' : null,
+        mark: view.mark(11),
+        isHere: member == here,
+        muted: member.killed,
+        selected: selected,
+        onTap: () => onSelect(selected ? null : member.name),
       ),
     );
   }
@@ -1009,7 +696,7 @@ class _RibbonChip extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
-    this.dotColor,
+    this.mark,
     this.trailing,
     this.isHere = false,
     this.muted = false,
@@ -1018,7 +705,7 @@ class _RibbonChip extends StatelessWidget {
   final String label;
   final bool selected, isHere, muted;
   final VoidCallback onTap;
-  final Color? dotColor;
+  final Widget? mark;
   final String? trailing;
 
   @override
@@ -1047,17 +734,7 @@ class _RibbonChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (dotColor case final dotColor?) ...[
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: dotColor,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 6),
-            ],
+            if (mark case final mark?) ...[mark, const SizedBox(width: 6)],
             Text(
               label,
               style: TextStyle(
@@ -1096,6 +773,7 @@ class _Feed extends StatelessWidget {
   const _Feed({
     required this.runtime,
     required this.swarm,
+    required this.members,
     required this.here,
     required this.selectedMember,
     required this.filter,
@@ -1111,6 +789,7 @@ class _Feed extends StatelessWidget {
 
   final SwarmRuntime runtime;
   final Swarm swarm;
+  final List<SwarmMemberView> members;
   final SwarmBoardMember here;
   final String? selectedMember;
   final _FeedFilter filter;
@@ -1149,8 +828,15 @@ class _Feed extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _MemberRibbon(
+          board: board,
+          members: members,
+          here: here,
+          selectedMember: selectedMember,
+          onSelect: onSelectMember,
+        ),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 7),
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: AppColors.partBorder)),
           ),
@@ -1239,7 +925,7 @@ class _Feed extends StatelessWidget {
                         return _BriefCard(
                           key: ValueKey(post.seq),
                           post: post,
-                          targets: _briefTargets(board, post),
+                          targets: board.calledOn(post),
                           expanded: expandedBriefs.contains(post.seq),
                           onToggle: () => onToggleBrief(post.seq),
                           onSelectAgent: onSelectMember,
@@ -1276,25 +962,10 @@ class _Feed extends StatelessWidget {
     if (filter == _FeedFilter.updates && post.isBrief) return false;
     if (filter == _FeedFilter.briefs && !post.isBrief) return false;
     if (selectedMember case final selected?) {
-      if (post.agent == selected) return true;
-      final targets = post.isBrief
-          ? _briefTargets(board, post)
-          : board.calledOn(post);
-      return targets.contains(selected);
+      return post.agent == selected || board.calledOn(post).contains(selected);
     }
     return true;
   }
-
-  static List<String> _briefTargets(SwarmBoard board, SwarmPost post) {
-    final match = _leadingMention.firstMatch(post.text);
-    if (match != null) {
-      final target = match.group(1)!;
-      if (board.members.containsKey(target)) return [target];
-    }
-    return board.calledOn(post);
-  }
-
-  static final _leadingMention = RegExp(r'^\s*@([a-z0-9][a-z0-9_-]*)\b');
 }
 
 class _BriefCard extends StatelessWidget {
@@ -1317,7 +988,7 @@ class _BriefCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final senderColor = _memberColor(post.agent);
-    final summary = _briefSummary(post.text);
+    final summary = post.summary;
 
     return Container(
       margin: const EdgeInsets.only(top: 10),
@@ -1623,6 +1294,92 @@ class _PostCard extends StatelessWidget {
 // =============================================================================
 // Small Reusable Pieces
 // =============================================================================
+
+/// A tab of the header, or what it can do: flat until pointed at or picked.
+class _HeaderPill extends StatelessWidget {
+  const _HeaderPill({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.tooltip,
+    this.labelled = true,
+    this.count,
+    this.selected = false,
+  });
+
+  final String label;
+
+  /// Else its [icon] alone, where there is no room.
+  final bool labelled;
+  final VoidCallback onTap;
+  final IconData? icon;
+  final String? tooltip;
+  final int? count;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final pill = HoverBuilder(
+      cursor: SystemMouseCursors.click,
+      builder: (context, hovered) {
+        final color = selected || hovered
+            ? AppColors.textPrimary
+            : AppColors.textMuted;
+        return Semantics(
+          button: true,
+          selected: selected,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: OpticalControlSurface.tab(
+              borderRadius: BorderRadius.circular(6),
+              hovered: hovered,
+              selected: selected,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              fallbackDecoration: BoxDecoration(
+                color: selected
+                    ? AppColors.bubbleHover
+                    : hovered
+                    ? AppColors.hover
+                    : null,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon case final icon?) Icon(icon, size: 12, color: color),
+                  if (icon != null && labelled) const SizedBox(width: 4),
+                  if (labelled)
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: color,
+                        fontSize: 12,
+                        fontWeight: selected ? FontWeight.w600 : null,
+                      ),
+                    ),
+                  if (count case final count? when count > 0) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      '$count',
+                      style: TextStyle(
+                        color: AppColors.textFaint,
+                        fontSize: 10.5,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    return tooltip == null ? pill : Tooltip(message: tooltip, child: pill);
+  }
+}
 
 class _FilterPill extends StatelessWidget {
   const _FilterPill({
@@ -2064,16 +1821,6 @@ class _CompactAction extends StatelessWidget {
       ),
     ),
   );
-}
-
-/// Short plain-text preview for a collapsed brief card.
-String _briefSummary(String raw) {
-  final stripped = raw
-      .replaceFirst(RegExp(r'^\s*@[a-z0-9][a-z0-9_-]*\s*'), '')
-      .replaceAll(RegExp(r'(^|\n)\s*(?:#{1,6}\s+|[-*•]\s+|\d+\.\s+)'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
-  return stripped;
 }
 
 /// [at] in short: its time today, else its day too.
