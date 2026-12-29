@@ -105,6 +105,7 @@ void main() {
       capabilities: {
         KernelCapability.model,
         KernelCapability.mode,
+        KernelCapability.autoApprove,
         KernelCapability.effort,
         KernelCapability.remote,
         KernelCapability.claudeStream,
@@ -256,6 +257,27 @@ void main() {
     expect(kernel.model.selected, 'default');
     expect(kernel.mode.options.map((o) => o.id), contains('plan'));
     expect(kernel.permission.options.map((o) => o.id), contains('auto'));
+  });
+
+  test('auto mode is offered with a plugin whose agent has its own, on this '
+      'machine', () {
+    for (final (model, offered) in [
+      (agyPluginModel, true),
+      (pluginModelRef('local-only', 'gemini-3-pro'), false),
+    ]) {
+      final kernel = makeKernel(
+        cwd: '/home/me/app',
+        providers: ModelProviders.memory(),
+        settings: {KernelChoiceKind.model.name: model},
+      );
+      addTearDown(kernel.dispose);
+      expect(kernel.model.selected, model);
+      expect(
+        kernel.permission.options.any((o) => o.id == 'auto'),
+        offered,
+        reason: model,
+      );
+    }
   });
 
   test('SSH host forced to built-in core does not offer remote Claude Code '

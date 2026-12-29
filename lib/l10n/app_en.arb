@@ -10210,6 +10210,7 @@
   "pluginsCapModel": "Models",
   "pluginsCapMode": "Modes",
   "pluginsCapPermission": "Permissions",
+  "pluginsCapAutoApprove": "Automatic approval",
   "pluginsCapEffort": "Reasoning effort",
   "pluginsCapContextSize": "Context size",
   "pluginsCapFast": "Fast mode",

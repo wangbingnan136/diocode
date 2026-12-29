@@ -15485,6 +15485,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pluginsCapPermission => '权限';
 
   @override
+  String get pluginsCapAutoApprove => '自动审批';
+
+  @override
   String get pluginsCapEffort => '推理强度';
 
   @override

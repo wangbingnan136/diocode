@@ -5723,6 +5723,16 @@ class ClaudeCodeKernel
   bool get _classifies =>
       !_onPlugin && _custom == null && (_currentModel?.supportsAuto ?? true);
 
+  /// Whether `auto` can be picked: by the classifier, or a plugin's agent
+  /// that judges for itself, but not on another machine, where the app is
+  /// asked about each of its tools.
+  bool get _offersAuto => switch (_plugin) {
+    (:final record, modelId: _) =>
+      _remoteHost == null &&
+          record.manifest.capabilities.contains(KernelCapability.autoApprove),
+    null => _classifies,
+  };
+
   /// Tells a running CLI what is picked now.
   void _applyMode() {
     _applyPlanReview();
@@ -5791,7 +5801,7 @@ class ClaudeCodeKernel
   late final KernelChoiceSource permission = _Choice(
     options: () => [
       for (final option in _approvals)
-        if (option.id != 'auto' || _classifies) option,
+        if (option.id != 'auto' || _offersAuto) option,
     ],
     selected: () => _approval,
     select: (id) {

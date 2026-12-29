@@ -22,6 +22,13 @@ typedef McpTransportFactory = McpTransport Function(
   McpOAuth? oauth,
 });
 
+/// Asks the user what [server] wants to know (`elicitation/create`, with its
+/// [params]): their answer, as the protocol has it.
+typedef McpElicit = Future<Map<String, Object?>> Function(
+  String server,
+  Map<String, Object?> params,
+);
+
 /// Lazy, pure-Dart JSON-RPC bridge over configured stdio/HTTP/SSE MCP servers.
 ///
 /// Designed to sit behind an HTTP loopback server (such as `McpHttpServer` in
@@ -57,6 +64,8 @@ class McpBridge {
     Duration? connectTimeout,
     Duration? toolTimeout,
     McpTransportFactory? transportFactory,
+    this._paths,
+    this._elicit,
   }) : _environment = Map<String, String>.unmodifiable(environment),
        _commandEnvironment = Map<String, String>.unmodifiable(
          commandEnvironment ?? environment,
@@ -65,9 +74,7 @@ class McpBridge {
        _oauth = oauthStoreFile == null
            ? null
            : McpOAuth(storeFile: oauthStoreFile, environment: environment),
-       _projectDisabledServers = Set<String>.unmodifiable(
-         projectDisabledServers,
-       ),
+       _projectDisabledServers = Set<String>.of(projectDisabledServers),
        _disabledServers = Set<String>.of(disabledServers),
        _disabledTools = _copyToolSets(disabledTools),
        _deniedRules = Set<String>.of(deniedRules),
@@ -122,6 +129,7 @@ class McpBridge {
     Duration? connectTimeout,
     Duration? toolTimeout,
     McpTransportFactory? transportFactory,
+    McpElicit? elicit,
   }) {
     final paths = AgentPaths.from(environment);
     final settings = AgentSettings(paths: paths, cwd: cwd, flag: flagSettings);
@@ -167,6 +175,8 @@ class McpBridge {
       connectTimeout: connectTimeout,
       toolTimeout: toolTimeout,
       transportFactory: transportFactory,
+      paths: paths,
+      elicit: elicit,
     );
   }
 
@@ -225,6 +235,10 @@ class McpBridge {
   late final McpMemory? _memory;
   final Duration _connectTimeout;
   final Duration _toolTimeout;
+  final AgentPaths? _paths;
+
+  /// Null where nobody is there to ask: a server is told so.
+  final McpElicit? _elicit;
   final McpTransportFactory _transportFactory;
 
   final Map<String, _BridgedServer> _servers = {};
@@ -317,6 +331,52 @@ class McpBridge {
           : (hasPerms ? const {} : null),
     );
   }
+
+  _BridgedServer _named(String name) =>
+      _servers[name] ?? (throw StateError('No MCP server named $name'));
+
+  /// Switches [name] off or on, for this folder from now on.
+  Future<void> toggle(String name, bool enabled) async {
+    final entry = _named(name);
+    if (_paths case final paths?) {
+      McpManager.keepSwitch(paths, cwd, name, enabled: enabled);
+    }
+    if (enabled) {
+      _projectDisabledServers.remove(name);
+    } else {
+      _projectDisabledServers.add(name);
+    }
+    updateDisabled();
+    if (!isServerDisabled(name)) await _tryConnect(entry);
+  }
+
+  /// Starts [name] anew.
+  Future<void> reconnect(String name) async {
+    final entry = _named(name);
+    await _disconnect(entry);
+    await _tryConnect(entry);
+  }
+
+  /// Begins signing in to [name]: the page the user is to open, or null when
+  /// it needs no sign-in. [onSignedIn] once it is connected with it.
+  Future<Uri?> authenticate(String name, {void Function()? onSignedIn}) async {
+    final server = _named(name).server;
+    final url = server.urlIn(_environment);
+    if (url == null) return null;
+    return _oauth?.begin(
+      name,
+      url,
+      resourceMetadata: server.resourceMetadata,
+      onSignedIn: (error) {
+        if (error != null || _closed) return;
+        unawaited(reconnect(name).then((_) => onSignedIn?.call()));
+      },
+    );
+  }
+
+  /// [statuses] says why, where it fails.
+  Future<void> _tryConnect(_BridgedServer entry) =>
+      _ensureConnected(entry).then<void>((_) {}, onError: (_) {});
 
   /// Handles one JSON-RPC 2.0 message for [serverName] (compatible with
   /// `McpHandler`). Returns `null` for notifications.
@@ -708,7 +768,8 @@ class McpBridge {
 
       peer = entry.peer = JsonRpcPeer(
         transport.send,
-        onRequest: (method, params) => _handleServerRequest(method, params),
+        onRequest: (method, params) =>
+            _handleServerRequest(server.name, method, params),
         onNotification: (method, _) {
           if (_memory != null &&
               method == 'notifications/tools/list_changed' &&
@@ -765,6 +826,7 @@ class McpBridge {
         'protocolVersion': protocolVersion,
         'capabilities': {
           'roots': {'listChanged': false},
+          if (_elicit != null) 'elicitation': const {'form': {}, 'url': {}},
         },
         'clientInfo': clientInfo.isNotEmpty
             ? clientInfo
@@ -820,10 +882,13 @@ class McpBridge {
   }
 
   Future<Object?> _handleServerRequest(
+    String server,
     String method,
     Map<String, Object?> params,
   ) async {
     switch (method) {
+      case 'elicitation/create' when _elicit != null:
+        return _elicit(server, params);
       case 'ping':
         return const <String, Object?>{};
       case 'roots/list':
