@@ -370,10 +370,20 @@ abstract class KernelPluginManager extends ChangeNotifier {
   /// Where [id] is updated from: its own source, or the catalog's for one
   /// that came with upstream's app or was copied from a folder, which would
   /// never hear of a new version there. Null for one linked in place.
+  /// Of an add-on the catalog lists, the repository its entry names.
   PluginSource? updateSourceOf(String id) {
     final record = findByKernelId(id);
-    if (record == null || record.isLinked) return null;
+    if (record != null && record.isLinked) return null;
     try {
+      if (record == null) {
+        for (final entry in listings) {
+          if (entry.id != id) continue;
+          if (entry.addon?['source'] case final String source) {
+            return PluginSource.parse(source);
+          }
+        }
+        return null;
+      }
       final own = PluginSource.parse(record.source);
       final follows =
           own is LocalPluginSource ||
@@ -395,14 +405,8 @@ abstract class KernelPluginManager extends ChangeNotifier {
   String? latestVersionOf(String id) => null;
 
   /// The version [id] can be updated to, where a newer one is out.
-  String? updateOf(String id) {
-    final latest = latestVersionOf(id);
-    final newer = AppVersion.tryParse(latest ?? '');
-    final installed = AppVersion.tryParse(findByKernelId(id)?.version ?? '');
-    return newer != null && installed != null && newer.compareTo(installed) > 0
-        ? latest
-        : null;
-  }
+  String? updateOf(String id) =>
+      AppVersion.newer(latestVersionOf(id), findByKernelId(id)?.version);
 
   /// How many of the installed plugins a newer version is out for.
   int get updateCount =>
@@ -412,13 +416,23 @@ abstract class KernelPluginManager extends ChangeNotifier {
   /// not be asked, or this app is too old for that version.
   Future<void> checkUpdate(String id) async {}
 
-  /// [checkUpdate] for every installed plugin, past the ones that fail.
+  /// [checkUpdate] for every installed plugin and the catalog's add-ons,
+  /// past the ones that fail.
   Future<void> checkUpdates() => Future.wait([
-    for (final record in installed)
-      checkUpdate(record.id).catchError((Object error) {
-        debugPrint('No version of plugin "${record.id}" to compare: $error');
+    for (final id in {
+      for (final record in installed) record.id,
+      for (final entry in listings)
+        if (entry.addon != null) entry.id,
+    })
+      checkUpdate(id).catchError((Object error) {
+        debugPrint('No version of plugin "$id" to compare: $error');
       }),
   ]);
+
+  /// The text of [file] in the repository [source] names; throws where it
+  /// could not be had.
+  Future<String> readSource(GitHubPluginSource source, String file) =>
+      throw UnsupportedError('No repository can be read here.');
 
   Future<InstalledPluginRecord> install(
     PluginSource source, {

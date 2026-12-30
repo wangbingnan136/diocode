@@ -49,6 +49,16 @@ class AppVersion implements Comparable<AppVersion> {
   static AppVersion parse(String text) =>
       tryParse(text) ?? (throw FormatException('Not a version: "$text"'));
 
+  /// [latest], where it is a newer version than [installed]; null where it
+  /// is not, or one of them is no version.
+  static String? newer(String? latest, String? installed) {
+    final there = tryParse(latest ?? '');
+    final here = tryParse(installed ?? '');
+    return there != null && here != null && there.compareTo(here) > 0
+        ? latest
+        : null;
+  }
+
   /// `1.2.0`: without the build number, as the user is shown it.
   String get marketing => [
     '$major.$minor.$patch',

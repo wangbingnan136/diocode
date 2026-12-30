@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../kernel/kernel_types.dart';
@@ -97,8 +99,10 @@ class AddonCommands {
       'Use the current $id level in DioCode reminders. When off, ignore these rules.\n\n${skills[id]!.body}';
 
   static final enabled = <String, AddonCommands>{};
+
+  /// The app's storage: what the user chose of an add-on, by its key.
   static String? Function(String key)? readDefault;
-  static void Function(String key, String value)? saveDefault;
+  static FutureOr<void> Function(String key, String value)? saveDefault;
   String get _key => 'addons.$id.defaultMode';
   String get _default {
     final saved = readDefault?.call(_key);

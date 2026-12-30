@@ -566,6 +566,10 @@ class IoKernelPluginManager extends KernelPluginManager {
     }
   }
 
+  @override
+  Future<String> readSource(GitHubPluginSource source, String file) =>
+      _installer.fetchText(source, file);
+
   Future<bool>? _refreshingCatalog;
 
   /// Swaps in the catalog freshly downloaded from the plugins repository.

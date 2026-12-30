@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'update/version.dart';
+
 /// What is turned on and off as a whole, among the Plugins page's Features:
 /// a part of the app (the scheduled tasks, say), or a tool the plugins
 /// catalog lists (lib/tool_plugins/). Unlike an agent plugin (a kernel,
@@ -17,6 +19,7 @@ class FeaturePlugin {
     this.iconBuilder,
     this.builtIn = true,
     this.activationSource,
+    this.updates,
   });
 
   /// Tells it from the others (one registered again takes its place); kept
@@ -51,6 +54,37 @@ class FeaturePlugin {
   final String? activationSource;
   String get _activationKey =>
       activationSource == null ? id : '$id|$activationSource';
+
+  /// How it follows the repository it comes from; null for a part of the app.
+  final FeatureUpdates? updates;
+}
+
+/// The version of a [FeaturePlugin] that is here, the one its repository has,
+/// and how that one is taken up.
+@immutable
+class FeatureUpdates {
+  const FeatureUpdates({
+    required this.source,
+    required this.version,
+    required this.latest,
+    required this.check,
+    required this.update,
+  });
+
+  /// `https://github.com/<owner>/<repository>`.
+  final String source;
+
+  /// The one here; null while there is none.
+  final String? Function() version;
+
+  /// The one there; null until [check] had it.
+  final String? Function() latest;
+
+  /// Asks the repository for its [latest]; throws where it could not be had.
+  final Future<void> Function() check;
+
+  /// Takes up the [latest]; throws where that failed, the one here then kept.
+  final Future<void> Function() update;
 }
 
 /// The [FeaturePlugin]s, in the order they were registered, each on or off
@@ -122,6 +156,20 @@ abstract final class FeaturePlugins {
   }
 
   static bool isOn(String id) => _stops.containsKey(id);
+
+  /// The version [plugin] can be updated to, where it is on and a newer one
+  /// is out.
+  static String? updateOf(FeaturePlugin plugin) => switch (plugin.updates) {
+    final updates? when isOn(plugin.id) => AppVersion.newer(
+      updates.latest(),
+      updates.version(),
+    ),
+    _ => null,
+  };
+
+  /// How many of them a newer version is out for.
+  static int get updateCount =>
+      _plugins.where((plugin) => updateOf(plugin) != null).length;
 
   /// Turns the one of [id] on or off, as the user asks: kept.
   static void setOn(String id, bool on) {

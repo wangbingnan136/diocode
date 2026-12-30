@@ -913,14 +913,18 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
                   feature,
                   listings[feature.id],
                 );
+                final update = FeaturePlugins.updateOf(feature);
                 return PluginGridCard(
                   key: ValueKey('feature-row:${feature.id}'),
                   title: label,
-                  description: featurePluginDescription(
-                    context,
-                    feature,
-                    listings[feature.id],
-                  ),
+                  description: update == null
+                      ? featurePluginDescription(
+                          context,
+                          feature,
+                          listings[feature.id],
+                        )
+                      : l10n.pluginsUpdateOut(update),
+                  descriptionColor: update == null ? null : AppColors.caution,
                   iconBuilder: _featureIcon(feature),
                   onTap: () => _select(_FeatureSelection(feature.id)),
                   trailing: IdeSwitch(
@@ -1313,6 +1317,7 @@ class AgentPluginsPaneState extends State<AgentPluginsPane> {
           key: ValueKey('feature-detail:$id'),
           plugin: plugin,
           listing: _featureListings(manager)[id],
+          openUrl: _openUrl,
           onBack: () => _select(null),
         );
     }
@@ -2200,29 +2205,61 @@ Widget Function(double size, Color color) _featureIcon(FeaturePlugin plugin) =>
     plugin.iconBuilder ??
     (size, color) => Icon(plugin.icon, size: size, color: color);
 
-/// One of the app's own features: what it does, and its switch.
-class _FeaturePluginDetail extends StatelessWidget {
+/// One of the app's own features: what it does, its switch, and the version
+/// of one that comes from a repository.
+class _FeaturePluginDetail extends StatefulWidget {
   const _FeaturePluginDetail({
     super.key,
     required this.plugin,
     required this.onBack,
+    required this.openUrl,
     this.listing,
   });
 
   final FeaturePlugin plugin;
   final CatalogEntry? listing;
   final VoidCallback onBack;
+  final Future<void> Function(String url) openUrl;
+
+  @override
+  State<_FeaturePluginDetail> createState() => _FeaturePluginDetailState();
+}
+
+class _FeaturePluginDetailState extends State<_FeaturePluginDetail> {
+  String? _busyLabel;
+  String? _error;
+
+  Future<void> _run(String busyLabel, Future<void> Function() act) async {
+    setState(() {
+      _busyLabel = busyLabel;
+      _error = null;
+    });
+    try {
+      await act();
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = _formatError(context.l10n, error));
+    } finally {
+      if (mounted) setState(() => _busyLabel = null);
+    }
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([FeaturePlugins.changes, plugin.changes]),
+    listenable: Listenable.merge([
+      FeaturePlugins.changes,
+      widget.plugin.changes,
+    ]),
     builder: (context, _) {
+      final FeaturePlugin plugin = widget.plugin;
+      final listing = widget.listing;
       final l10n = context.l10n;
       final label = featurePluginLabel(context, plugin, listing);
       final on = FeaturePlugins.isOn(plugin.id);
+      final updates = on ? plugin.updates : null;
+      final version = updates?.version();
       return PluginDetailFrame(
         title: label,
-        onBack: onBack,
+        onBack: widget.onBack,
         iconBuilder: _featureIcon(plugin),
         children: [
           PluginDetailHero(
@@ -2241,6 +2278,23 @@ class _FeaturePluginDetail extends StatelessWidget {
               ),
             ],
           ),
+          if (_error case final error?) ...[
+            _Banner(message: error, tone: _BannerTone.error),
+            const SizedBox(height: 16),
+          ],
+          if (updates != null && version != null)
+            _VersionSection(
+              version: version,
+              update: FeaturePlugins.updateOf(plugin),
+              known: updates.latest() != null,
+              source: _tryParseSource(updates.source),
+              busyLabel: _busyLabel,
+              onCheck: () =>
+                  unawaited(_run(l10n.updateChecking, updates.check)),
+              onUpdate: () =>
+                  unawaited(_run(l10n.pluginsActionUpdating, updates.update)),
+              openUrl: widget.openUrl,
+            ),
         ],
       );
     },
@@ -3192,10 +3246,20 @@ class _InstalledPluginDetailState extends State<_InstalledPluginDetail> {
         _runningActionId != null ||
         _actionBanner != null;
 
+    final source = widget.manager.updateSourceOf(record.id) ?? parsedSource;
     final sections = <Widget>[
-      _PluginVersionSection(
-        manager: widget.manager,
-        record: record,
+      _VersionSection(
+        version: record.version,
+        update: widget.manager.updateOf(record.id),
+        known: widget.manager.latestVersionOf(record.id) != null,
+        source: source,
+        // One from elsewhere than its updates says from where.
+        installedFrom:
+            parsedSource != null &&
+                (parsedSource != source || parsedSource is LocalPluginSource)
+            ? parsedSource
+            : null,
+        isLinked: record.isLinked,
         busy: _busy,
         onCheck: () => unawaited(_checkUpdate()),
         onUpdate: () => unawaited(_update()),
@@ -5247,20 +5311,36 @@ class _ProgressBar extends StatelessWidget {
   );
 }
 
-/// The plugin itself, apart from the CLI it drives: which version it is,
-/// where its updates come from, and the newer one that is out.
-class _PluginVersionSection extends StatelessWidget {
-  const _PluginVersionSection({
-    required this.manager,
-    required this.record,
-    required this.busy,
+/// The plugin or the feature itself, apart from what it drives: which version
+/// it is, where its updates come from, and the newer one that is out.
+class _VersionSection extends StatelessWidget {
+  const _VersionSection({
+    required this.version,
+    required this.update,
+    required this.known,
+    required this.source,
     required this.onCheck,
     required this.onUpdate,
     required this.openUrl,
-  });
+    this.installedFrom,
+    this.isLinked = false,
+    this.busyLabel,
+    bool busy = false,
+  }) : busy = busy || busyLabel != null;
 
-  final KernelPluginManager manager;
-  final InstalledPluginRecord record;
+  final String version;
+
+  /// The newer version that is out, if one is.
+  final String? update;
+
+  /// Whether [source] was asked for its version.
+  final bool known;
+  final PluginSource? source;
+  final PluginSource? installedFrom;
+  final bool isLinked;
+
+  /// What the button says while it is at work, where nothing else does.
+  final String? busyLabel;
   final bool busy;
   final VoidCallback onCheck;
   final VoidCallback onUpdate;
@@ -5269,9 +5349,8 @@ class _PluginVersionSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final update = manager.updateOf(record.id);
-    final own = _tryParseSource(record.source);
-    final source = manager.updateSourceOf(record.id) ?? own;
+    final update = this.update;
+    final source = this.source;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -5288,7 +5367,7 @@ class _PluginVersionSection extends StatelessWidget {
                   tone: _BadgeTone.warning,
                   compact: true,
                 )
-              else if (manager.latestVersionOf(record.id) != null)
+              else if (known)
                 _Badge(
                   label: l10n.pluginsUpToDate,
                   tone: _BadgeTone.success,
@@ -5302,7 +5381,7 @@ class _PluginVersionSection extends StatelessWidget {
             SettingsRow(
               label: l10n.pluginsSelfVersion,
               trailing: Text(
-                _formatVersion(record.version) ?? '—',
+                _formatVersion(version) ?? '—',
                 style: SettingsText.path.copyWith(
                   color: SettingsColors.textSecondary,
                 ),
@@ -5311,14 +5390,13 @@ class _PluginVersionSection extends StatelessWidget {
             if (source != null)
               SettingsRow(
                 label: l10n.pluginsUpdateSource,
-                // One from elsewhere than its updates says from where.
-                description:
-                    own != null && (own != source || own is LocalPluginSource)
-                    ? l10n.pluginsInstalledFrom(own.displayLabel)
-                    : null,
+                description: switch (installedFrom) {
+                  final from? => l10n.pluginsInstalledFrom(from.displayLabel),
+                  null => null,
+                },
                 trailing: _SourceAddress(
                   source: source,
-                  isLinked: record.isLinked,
+                  isLinked: isLinked,
                   openUrl: openUrl,
                 ),
               ),
@@ -5332,14 +5410,14 @@ class _PluginVersionSection extends StatelessWidget {
                   alignment: AlignmentDirectional.centerEnd,
                   child: update == null
                       ? IdeButton(
-                          label: l10n.updateCheckNow,
+                          label: busyLabel ?? l10n.updateCheckNow,
                           icon: Codicons.refresh,
                           secondary: true,
                           radius: 7,
                           onPressed: busy ? null : onCheck,
                         )
                       : IdeButton(
-                          label: l10n.pluginsActionUpdate,
+                          label: busyLabel ?? l10n.pluginsActionUpdate,
                           icon: Codicons.cloudDownload,
                           radius: 7,
                           onPressed: busy ? null : onUpdate,

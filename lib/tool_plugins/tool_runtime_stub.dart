@@ -3,6 +3,8 @@ import 'tool_spec.dart';
 
 ToolRuntime createToolRuntime(String id, ToolSpec spec) => _NoToolRuntime();
 
+String? keptVersion(String path) => null;
+
 /// Where there are no files or processes (the web): none kept.
 class _NoToolRuntime extends ToolRuntime {
   @override
