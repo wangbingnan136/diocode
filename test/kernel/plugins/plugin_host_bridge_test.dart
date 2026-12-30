@@ -24,6 +24,9 @@ import 'package:path/path.dart' as p;
 
 class _RealHttpOverrides extends HttpOverrides {}
 
+Map<String, Object?> _map(Object? value) =>
+    value is Map ? value.cast() : const {};
+
 class _FakeRuntimeAssets implements PluginRuntimeAssets {
   @override
   Future<KernelHostRuntimePaths?> ensureExtracted() async => null;
@@ -1175,6 +1178,186 @@ void main() {
         expect(upstreamDeleted, containsAll(['/user', '/db']));
       }, _RealHttpOverrides());
     });
+
+    test('the panel switches and restarts a bridged server, the running agent '
+        'hears of it, and what a server asks reaches the user', () async {
+      final script = File(p.join(cwd, 'form.sh'))
+        ..writeAsStringSync(r'''#!/bin/sh
+echo started >> "$0.log"
+say() { printf '{"jsonrpc":"2.0",%s}\n' "$1"; }
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  case "$line" in
+    *'"initialize"'*) say "\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\",\"serverInfo\":{\"name\":\"form\"}}" ;;
+    *'"tools/list"'*) say "\"id\":$id,\"result\":{\"tools\":[{\"name\":\"ask\"}]}" ;;
+    *'"tools/call"'*) call=$id
+      say '"id":"q","method":"elicitation/create","params":{"message":"Which?","requestedSchema":{"type":"object"}}' ;;
+    *'"id":"q"'*) case "$line" in
+        *'"accept"'*pear*) said=pear ;; *'"cancel"'*) said=cancelled ;; *-32601*) said=nobody ;; *) said=other ;;
+      esac
+      say "\"id\":$call,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"$said\"}]}" ;;
+  esac
+done
+''');
+      final claudeJson = File(p.join(home, '.claude.json'));
+      writeJson(claudeJson.path, {
+        'mcpServers': {
+          'form': {
+            'command': '/bin/sh',
+            'args': [script.path],
+          },
+        },
+      });
+      await HttpOverrides.runWithHttpOverrides(() async {
+        Future<(PluginClaudeTransport, List<Map<String, Object?>>)> open(
+          String id, {
+          bool approvesAll = false,
+        }) async {
+          final told = <Map<String, Object?>>[];
+          final process = makeProcess((ch, msg) {
+            final params = _map(msg['params']);
+            if (msg['method'] == 'session/create') told.add(params);
+            if (msg['method'] == 'session/rawControl') {
+              told.add({
+                'subtype': params['subtype'],
+                ..._map(params['request']),
+              });
+            }
+            if (msg['id'] case final id?) {
+              ch.sendResult(id, const {'ok': true, 'protocolVersion': 2});
+            }
+          });
+          addTearDown(process.stop);
+          final transport = await PluginClaudeTransport.start(
+            ClaudeLaunch(cwd: cwd, approvesAll: approvesAll),
+            pluginId: 'test-plg',
+            label: 'TestPlg',
+            protocolMode: 'claude-stream',
+            store: SessionStore(sessionId: id, cwd: cwd),
+            environment: env,
+            brief: const ForeignBrief(),
+            createKernel: (ctx) => makeKernel(ctx, process),
+          );
+          addTearDown(transport.close);
+          await _control(transport, 'c0', 'initialize');
+          return (transport, told);
+        }
+
+        Map<String, Object?> formIn(Map<String, Object?> told) =>
+            (told['mcpServers']! as List).cast<Map<String, Object?>>().single;
+        Future<Object?> call(Map<String, Object?> told) async {
+          final server = formIn(told);
+          final answer = await _postJson(
+            '${server['url']}',
+            '${_map(server['headers'])['Authorization']}',
+            {
+              'jsonrpc': '2.0',
+              'id': 9,
+              'method': 'tools/call',
+              'params': {'name': 'ask', 'arguments': const {}},
+            },
+          );
+          final content = _map(answer['result'])['content']! as List;
+          return (content.single as Map)['text'];
+        }
+
+        final (transport, told) = await open('s-panel');
+        final asked = StreamIterator(
+          transport.messages.where(
+            (m) =>
+                m['type'] == 'control_request' &&
+                _map(m['request'])['subtype'] == 'elicitation',
+          ),
+        );
+        addTearDown(asked.cancel);
+
+        // Answered by the user, then left as the turn is stopped.
+        final answered = call(told.first);
+        expect(await asked.moveNext(), isTrue);
+        expect(asked.current['request'], {
+          'subtype': 'elicitation',
+          'mcp_server_name': 'form',
+          'message': 'Which?',
+          'mode': 'form',
+          'requested_schema': {'type': 'object'},
+        });
+        transport.write({
+          'type': 'control_response',
+          'response': {
+            'subtype': 'success',
+            'request_id': asked.current['request_id'],
+            'response': {
+              'action': 'accept',
+              'content': {'fruit': 'pear'},
+            },
+          },
+        });
+        expect(await answered, 'pear');
+        final left = call(told.first);
+        expect(await asked.moveNext(), isTrue);
+        await _control(transport, 'c1', 'interrupt');
+        expect(await left, 'cancelled');
+
+        Future<Object?> status() async {
+          final reply = await _control(
+            transport,
+            's${told.length}',
+            'mcp_status',
+          );
+          return ((reply['mcpServers']! as List).single as Map)['status'];
+        }
+
+        Object? kept() => _map(
+          _map(
+            _map(jsonDecode(claudeJson.readAsStringSync()))['projects'],
+          )[cwd],
+        )['disabledMcpServers'];
+
+        // Answered first, then the agent is told.
+        Future<Map<String, Object?>> heard(int times) async {
+          final all = told.where((m) => m['subtype'] == 'mcp_servers_changed');
+          for (var i = 0; all.length < times && i < 500; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(all, hasLength(times));
+          return all.last;
+        }
+
+        await _control(transport, 'c2', 'mcp_toggle', {
+          'serverName': 'form',
+          'enabled': false,
+        });
+        expect((await heard(1))['mcpServers'], isEmpty);
+        expect(kept(), ['form']);
+        expect(await status(), 'disabled');
+        await _control(transport, 'c3', 'mcp_toggle', {
+          'serverName': 'form',
+          'enabled': true,
+        });
+        expect(formIn(await heard(2))['name'], 'form');
+        expect(kept(), isEmpty);
+        expect(await status(), 'connected');
+        final starts = File('${script.path}.log');
+        final before = starts.readAsLinesSync().length;
+        await _control(transport, 'c4', 'mcp_reconnect', {
+          'serverName': 'form',
+        });
+        expect(starts.readAsLinesSync(), hasLength(before + 1));
+        await heard(3);
+
+        // One of the plugin's own is the plugin's to switch.
+        await _control(transport, 'c5', 'mcp_toggle', {
+          'serverName': 'theirs',
+          'enabled': false,
+        });
+        expect(told.last['subtype'], 'mcp_toggle');
+        expect(told.last['serverName'], 'theirs');
+
+        // A bot's: nobody is there to ask, which the server is told.
+        final (_, alone) = await open('s-bot', approvesAll: true);
+        expect(await call(alone.first), 'nobody');
+      }, _RealHttpOverrides());
+    }, skip: Platform.isWindows);
 
     test('strict mode omits user MCPs unless userServers is true, and remote mcpServersLoader works without exposing desktop sdkServers', () async {
       writeJson(p.join(home, '.claude.json'), {

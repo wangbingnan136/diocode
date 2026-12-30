@@ -43,6 +43,7 @@ export type KernelCapability =
   | "model"
   | "mode"
   | "permission"
+  | "autoApprove"
   | "effort"
   | "contextSize"
   | "fast"

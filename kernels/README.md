@@ -159,6 +159,8 @@ v1 (25): `model`, `mode`, `permission`, `effort`, `contextSize`, `fast`, `comman
 
 v2 additions (11): `swarm`, `subagents`, `quota`, `auxiliary`, `remote`, `auth`, `actions`, `statusPanel`, `skills`, `mcpServers`, `claudeStream`.
 
+DioCode's own: `autoApprove` (its approvals have `auto`, by which the agent itself judges what is safe). BaoCode and older versions pass over a name they do not know.
+
 ### Host → Runner Requests
 
 | Method | Params | Result |

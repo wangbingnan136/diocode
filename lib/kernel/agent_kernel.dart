@@ -84,6 +84,9 @@ enum KernelCapability {
   model,
   mode,
   permission,
+
+  /// Its approvals have `auto`: the agent itself judges what is safe.
+  autoApprove,
   effort,
   contextSize,
   fast,

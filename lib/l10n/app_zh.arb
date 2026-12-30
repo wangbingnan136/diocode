@@ -4431,6 +4431,7 @@
   "pluginsCapModel": "模型",
   "pluginsCapMode": "模式",
   "pluginsCapPermission": "权限",
+  "pluginsCapAutoApprove": "自动审批",
   "pluginsCapEffort": "推理强度",
   "pluginsCapContextSize": "上下文长度",
   "pluginsCapFast": "快速模式",

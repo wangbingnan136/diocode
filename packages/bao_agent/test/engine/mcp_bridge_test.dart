@@ -1388,5 +1388,125 @@ done
       ]);
       expect(startCalls, 1);
     });
+
+    test('switches a server off and on for the folder, starts one anew, and passes on what a server asks of the user', () async {
+      writeJson(p.join(home, '.claude.json'), {
+        'mcpServers': {
+          'one': {'command': 'fake'},
+          'late': {'command': 'fake'},
+        },
+        'projects': {
+          cwd: {'allowedTools': <String>[]},
+        },
+      });
+      final started = <String>[];
+      final asked = <Object?>[];
+      final capabilities = <Object?>[];
+      var ready = false;
+      Object? calling;
+      McpBridge open({McpElicit? elicit}) => McpBridge.discover(
+        environment: env,
+        cwd: cwd,
+        elicit: elicit,
+        transportFactory:
+            (
+              server, {
+              required environment,
+              required commandEnvironment,
+              required cwd,
+              oauth,
+            }) => _FakeTransport(
+              onStart: () async {
+                started.add(server.name);
+                if (server.name == 'late' && !ready) throw StateError('no');
+              },
+              onSend: (self, msg) async {
+                final (id, method) = (msg['id'], msg['method']);
+                if (method == 'tools/call') {
+                  calling = id;
+                  self.emit({
+                    'jsonrpc': '2.0',
+                    'id': 's1',
+                    'method': 'elicitation/create',
+                    'params': {'message': 'Which?'},
+                  });
+                } else if (method == null) {
+                  asked.add(msg['result'] ?? asMap(msg['error'])['code']);
+                  self.emit({
+                    'jsonrpc': '2.0',
+                    'id': calling,
+                    'result': <String, Object?>{},
+                  });
+                } else if (id != null) {
+                  if (method == 'initialize') {
+                    capabilities.add(asMap(msg['params'])['capabilities']);
+                  }
+                  self.emit({
+                    'jsonrpc': '2.0',
+                    'id': id,
+                    'result': {'protocolVersion': '2025-06-18'},
+                  });
+                }
+              },
+            ),
+      );
+      Map<String, Object?> status(McpBridge bridge) => {
+        for (final s in bridge.statuses()) '${s['name']}': s['status'],
+      };
+      Object? kept() => asMap(
+        asMap(
+          asMap(
+            jsonDecode(File(p.join(home, '.claude.json')).readAsStringSync()),
+          )['projects'],
+        )[cwd],
+      )['disabledMcpServers'];
+
+      final bridge = open(
+        elicit: (server, params) async => {
+          'action': 'accept',
+          'content': {'for': server, 'said': params['message']},
+        },
+      );
+      addTearDown(bridge.close);
+      await bridge.reconnect('one');
+      await bridge.reconnect('late');
+      expect(status(bridge), {'one': 'connected', 'late': 'failed'});
+
+      await bridge.toggle('one', false);
+      expect(status(bridge)['one'], 'disabled');
+      expect(bridge.enabledServerNames, ['late']);
+      expect(kept(), ['one']);
+      expect(open().isServerDisabled('one'), isTrue); // Another conversation.
+      await bridge.toggle('one', true);
+      expect(status(bridge)['one'], 'connected');
+      expect(kept(), isEmpty);
+
+      ready = true;
+      await bridge.reconnect('late');
+      expect(status(bridge)['late'], 'connected');
+      expect(started, ['one', 'late', 'one', 'late']);
+      await expectLater(bridge.toggle('nobody', true), throwsStateError);
+      expect(await bridge.authenticate('one'), isNull);
+
+      Future<Object?> call(McpBridge bridge) => bridge.handleMessage('one', {
+        'jsonrpc': '2.0',
+        'id': 5,
+        'method': 'tools/call',
+        'params': {'name': 'ask'},
+      });
+      await call(bridge);
+      expect(asked.single, {
+        'action': 'accept',
+        'content': {'for': 'one', 'said': 'Which?'},
+      });
+      expect(capabilities.last, containsPair('elicitation', isMap));
+
+      // Nobody there to ask: the server knows, and is told so.
+      final alone = open();
+      addTearDown(alone.close);
+      await call(alone);
+      expect(asked.last, -32601);
+      expect(capabilities.last, isNot(contains('elicitation')));
+    });
   });
 }

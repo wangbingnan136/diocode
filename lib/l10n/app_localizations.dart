@@ -26641,6 +26641,12 @@ abstract class AppLocalizations {
   /// **'Permissions'**
   String get pluginsCapPermission;
 
+  /// No description provided for @pluginsCapAutoApprove.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic approval'**
+  String get pluginsCapAutoApprove;
+
   /// No description provided for @pluginsCapEffort.
   ///
   /// In en, this message translates to:

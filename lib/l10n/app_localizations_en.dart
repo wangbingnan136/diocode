@@ -16381,6 +16381,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pluginsCapPermission => 'Permissions';
 
   @override
+  String get pluginsCapAutoApprove => 'Automatic approval';
+
+  @override
   String get pluginsCapEffort => 'Reasoning effort';
 
   @override

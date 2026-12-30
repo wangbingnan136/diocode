@@ -700,6 +700,8 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         }
       }
     }
+    if (subtype == 'interrupt') _giveUpElicitations();
+    if (await _bridgeAction(id, subtype, request)) return;
     if (_isClaudeStream) {
       if (subtype == 'interrupt') {
         _cancelRemoteWorkspace();
@@ -917,6 +919,118 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
           if (cmd.argumentHint.isNotEmpty) 'argumentHint': cmd.argumentHint,
         },
     ];
+  }
+
+  /// Switches off or on, starts anew or signs in to one of the user's MCP
+  /// servers, which the agent reaches through the bridge here; false for one
+  /// that is the plugin's own.
+  Future<bool> _bridgeAction(
+    String id,
+    Object? action,
+    Map<String, Object?> request,
+  ) async {
+    final name = request['serverName'];
+    if (name is! String ||
+        !const {
+          'mcp_toggle',
+          'mcp_reconnect',
+          'mcp_authenticate',
+        }.contains(action)) {
+      return false;
+    }
+    // One that has its own way with them, the bridge's among them.
+    final own = action == 'mcp_toggle'
+        ? KernelCapability.mcpServers
+        : KernelCapability.mcp;
+    if (!_isClaudeStream && _hasCapability(_plugin, own)) return false;
+    final McpBridge? bridge;
+    try {
+      bridge = await _ensureMcpBridge();
+    } on Object {
+      return false;
+    }
+    if (bridge == null ||
+        _sdkServers.contains(name) ||
+        !bridge.serverNames.contains(name)) {
+      return false;
+    }
+    try {
+      switch (action) {
+        case 'mcp_toggle':
+          await bridge.toggle(name, request['enabled'] == true);
+        case 'mcp_reconnect':
+          await bridge.reconnect(name);
+        case _:
+          final url = await bridge.authenticate(
+            name,
+            onSignedIn: () => unawaited(_tellMcpServers()),
+          );
+          if (!_closed) _respond(id, {if (url != null) 'authUrl': '$url'});
+          return true;
+      }
+      if (!_closed) _respond(id);
+      await _tellMcpServers();
+    } on Object catch (error) {
+      if (!_closed) _refuse(id, _cleanError(error));
+    }
+    return true;
+  }
+
+  /// Gives a running agent the servers there are now: it asked each for its
+  /// tools as it started. One whose plugin does not know the word has them
+  /// from its next start.
+  Future<void> _tellMcpServers() async {
+    final plugin = _plugin;
+    if (_closed || !_isClaudeStream || plugin is! PluginKernel) return;
+    try {
+      final servers = await _ensureMcpServers();
+      if (_closed || !identical(plugin, _plugin)) return;
+      await plugin.rawControl('mcp_servers_changed', {'mcpServers': servers});
+    } on Object {
+      // See above.
+    }
+  }
+
+  /// What an MCP server asks of the user, put to them as Claude Code puts it;
+  /// cancelled with the turn it is asked in.
+  Future<Map<String, Object?>> _elicit(
+    String server,
+    Map<String, Object?> params,
+  ) async {
+    const cancelled = <String, Object?>{'action': 'cancel'};
+    if (_closed) return cancelled;
+    final givenUp = Completer<Map<String, Object?>>();
+    _elicitations.add(givenUp);
+    try {
+      final answer = await Future.any([
+        givenUp.future,
+        _requestHostControl('elicitation', {
+          'mcp_server_name': server,
+          'message': params['message'],
+          'mode': params['mode'] ?? (params['url'] != null ? 'url' : 'form'),
+          'requested_schema': ?params['requestedSchema'],
+          'url': ?params['url'],
+          'elicitation_id': ?params['elicitationId'],
+        }, const Duration(hours: 1)),
+      ]);
+      return {
+        'action': answer['action'] ?? 'cancel',
+        'content': ?answer['content'],
+      };
+    } on Object {
+      return cancelled;
+    } finally {
+      _elicitations.remove(givenUp);
+    }
+  }
+
+  final _elicitations = <Completer<Map<String, Object?>>>{};
+
+  void _giveUpElicitations() {
+    for (final waiting in [..._elicitations]) {
+      waiting.complete(const {'action': 'cancel'});
+    }
+    _elicitations.clear();
   }
 
   // The panel reads status immediately after an action. Await the plugin RPC
@@ -3321,6 +3435,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
             },
             deniedRules: Set<String>.of(_deniedRules),
             memoryDir: mcpMemoryDir,
+            elicit: launch.approvesAll ? null : _elicit,
           );
           if (_closed) {
             await bridge.close().catchError((Object _) {});
@@ -5107,6 +5222,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
     for (final endpoint in endpoints) {
       unawaited(endpoint.close().catchError((Object _) {}));
     }
+    _giveUpElicitations();
     final mcpBridge = _mcpBridge;
     _mcpBridge = null;
     if (mcpBridge != null) {

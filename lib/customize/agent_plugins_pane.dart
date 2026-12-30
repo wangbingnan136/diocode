@@ -6941,6 +6941,7 @@ String _capabilityLabel(AppLocalizations l10n, KernelCapability capability) =>
       KernelCapability.model => l10n.pluginsCapModel,
       KernelCapability.mode => l10n.pluginsCapMode,
       KernelCapability.permission => l10n.pluginsCapPermission,
+      KernelCapability.autoApprove => l10n.pluginsCapAutoApprove,
       KernelCapability.effort => l10n.pluginsCapEffort,
       KernelCapability.contextSize => l10n.pluginsCapContextSize,
       KernelCapability.fast => l10n.pluginsCapFast,

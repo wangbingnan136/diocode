@@ -179,6 +179,25 @@ class McpManager {
     return found;
   }
 
+  /// Notes whether [name] is on in [cwd], where [disabledServerNames] reads it.
+  static void keepSwitch(
+    AgentPaths paths,
+    String cwd,
+    String name, {
+    required bool enabled,
+  }) => AgentSettings.editJson(paths.claudeJson, (json) {
+    final projects = {...asMap(json['projects'])};
+    final project = {...asMap(projects[cwd])};
+    final disabled = [
+      ...asList(project['disabledMcpServers']).whereType<String>(),
+    ];
+    disabled.remove(name);
+    if (!enabled) disabled.add(name);
+    project['disabledMcpServers'] = disabled;
+    projects[cwd] = project;
+    json['projects'] = projects;
+  });
+
   /// Names listed in `~/.claude.json` `projects[cwd].disabledMcpServers`.
   static Set<String> disabledServerNames(AgentPaths paths, String cwd) {
     final claudeJson = AgentSettings.readJson(paths.claudeJson);
@@ -300,8 +319,7 @@ class McpManager {
     strictMcpConfig: session.options.strictMcpConfig,
   );
 
-  Set<String> get _disabled =>
-      disabledServerNames(session.paths, session.cwd);
+  Set<String> get _disabled => disabledServerNames(session.paths, session.cwd);
 
   /// Connects every server set up, at once; returns when each has
   /// connected or failed.
@@ -560,18 +578,7 @@ class McpManager {
   Future<void> toggle(String name, bool enabled) async {
     final server = servers[name];
     if (server == null) throw StateError('No MCP server named $name');
-    AgentSettings.editJson(session.paths.claudeJson, (json) {
-      final projects = {...asMap(json['projects'])};
-      final project = {...asMap(projects[session.cwd])};
-      final disabled = [
-        ...asList(project['disabledMcpServers']).whereType<String>(),
-      ];
-      disabled.remove(name);
-      if (!enabled) disabled.add(name);
-      project['disabledMcpServers'] = disabled;
-      projects[session.cwd] = project;
-      json['projects'] = projects;
-    });
+    keepSwitch(session.paths, session.cwd, name, enabled: enabled);
     if (enabled) {
       await connect(server);
     } else {
