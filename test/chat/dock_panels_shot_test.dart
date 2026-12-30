@@ -101,6 +101,69 @@ Widget _sectionTitle(String text) {
 }
 
 void main() {
+  testWidgets('a narrow sign-in row still shows the server name', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 280,
+            child: McpServersPanel(
+              servers: const [
+                McpServer(
+                  name: 'analytics-search',
+                  status: McpServerStatus.signingIn,
+                ),
+              ],
+              onClose: () {},
+              onRefresh: () {},
+              onSetEnabled: (_, _) {},
+              onReconnect: (_) {},
+              onSignIn: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(
+      tester.getSize(find.text('analytics-search')).width,
+      greaterThan(50),
+    );
+    expect(find.text('Cancel sign-in'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the queue header wraps in a narrow conversation', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        locale: const Locale('zh'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 240,
+              child: QueuePanel(
+                messages: const [('item', UserMessageItem(text: 'queued'))],
+                onMove: (_, _) {},
+                onEdit: (_) {},
+                onSendNow: (_) {},
+                onRemove: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('queued'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'ActivityStrip morphs between pill (single row) and card (expanded)',
     (tester) async {

@@ -125,6 +125,8 @@ export interface KernelCommand {
   description?: string;
   icon?: string;
   argumentHint?: string;
+  /** Supported actions, independent of the localized argument hint. */
+  subcommands?: string[];
 }
 
 // --- Health & Manifest -------------------------------------------------------

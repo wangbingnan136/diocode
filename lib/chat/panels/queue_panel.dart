@@ -131,12 +131,14 @@ class _QueuePanelState extends State<QueuePanel> {
                     color: AppColors.textMuted,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    l10n.queuedMessages(messages.length),
-                    style: TextStyle(
-                      color: AppColors.textMuted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
+                  Flexible(
+                    child: Text(
+                      l10n.queuedMessages(messages.length),
+                      style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ],

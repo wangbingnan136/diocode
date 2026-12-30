@@ -355,6 +355,47 @@ void main() {
     expect(reads, beforeHide);
   });
 
+  testWidgets(
+    'terminal keeps a stop pending, then offers retry or shows stopped',
+    (tester) async {
+      final files = _Files({});
+      var retried = false;
+      for (final state in TaskStopState.values) {
+        final task = KernelTask(
+          id: 'stop',
+          description: 'build',
+          kind: KernelTaskKind.command,
+          status: state == TaskStopState.stopped
+              ? CommandStatus.failed
+              : CommandStatus.running,
+          startedAt: DateTime.now(),
+          stopState: state,
+          stoppable: state == TaskStopState.unconfirmed,
+        );
+        await tester.pumpWidget(
+          _app(
+            TerminalPreview(
+              task: task,
+              files: files,
+              onStop: () => retried = true,
+            ),
+          ),
+        );
+        await tester.pump();
+        final label = switch (state) {
+          TaskStopState.stopping => 'Stopping',
+          TaskStopState.unconfirmed => 'Stop unconfirmed',
+          TaskStopState.stopped => 'Stopped',
+        };
+        expect(find.textContaining(label, findRichText: true), findsWidgets);
+        if (state == TaskStopState.unconfirmed) {
+          await tester.tap(find.byIcon(Codicons.debugStop));
+          expect(retried, isTrue);
+        }
+      }
+    },
+  );
+
   testWidgets('failed output reads show an error and can be retried', (
     tester,
   ) async {

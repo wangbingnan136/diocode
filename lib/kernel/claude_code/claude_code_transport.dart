@@ -27,6 +27,11 @@ abstract interface class ClaudeCodeTransport {
   Future<void> get exited;
 }
 
+/// A queued message may already be in the agent's hands at disconnect.
+abstract interface class TracksMessageDelivery {
+  bool mayHaveDelivered(String id);
+}
+
 /// The message a transport ends with: the process is gone.
 abstract final class ClaudeExit {
   static const type = 'transport_exit';

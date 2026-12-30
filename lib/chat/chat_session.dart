@@ -9,6 +9,7 @@ import '../kernel/kernel_event.dart';
 import '../kernel/kernel_registry.dart';
 import '../kernel/kernel_types.dart';
 import '../kernel/prompt_suggestions.dart';
+import '../kernel/plugins/plugin_model_ref.dart';
 import '../kernel/transcript.dart';
 import '../platform/native_path.dart';
 import '../remote/remote_location.dart';
@@ -224,6 +225,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
       return;
     }
     if (event is KernelInfoChanged || _transcript.apply(event)) {
+      if (event is TasksReported || event is Rewound) _pruneStops();
       if (AutoKeepChangesSetting.current()) {
         _keptSeq = _transcript.lastSeq;
         _keptPaths.clear();
@@ -460,6 +462,8 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   void setKernel(KernelDescriptor descriptor) {
     if (kernelLocked || descriptor.id == kernel.id) return;
     unawaited(_subscription?.cancel());
+    _pruneStops(clear: true);
+    _cache.clear();
     _kernel.dispose();
     _transcript = Transcript(
       changes: [for (final edit in _transcript.edits) edit.change],
@@ -521,6 +525,15 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   /// Back to the model picked, from [fallbackModel].
   void endModelFallback() {
     if (_kernel case final ReportsModelFallback kernel) kernel.endFallback();
+  }
+
+  /// A plugin selected inside the shared chat can differ from the descriptor.
+  String get agentId {
+    final model = switch (_kernel) {
+      final SelectsModel source => source.model.selected,
+      _ => null,
+    };
+    return parsePluginModelRef(model)?.pluginId ?? kernel.id;
   }
 
   KernelChoice? get modes => switch (_kernel) {
@@ -939,7 +952,8 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
       #tasks,
       () => [
         for (final task in _transcript.tasks)
-          if (task.background && task.status == CommandStatus.running) task,
+          if (task.background && task.status == CommandStatus.running)
+            _withStop(task),
       ],
     );
   }
@@ -953,16 +967,67 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
         if (task.background &&
             task.kind == KernelTaskKind.command &&
             !_clearedTasks.contains(task.id))
-          task,
+          _withStop(task),
     ],
   );
 
   /// The background commands ended and cleared from [terminalTasks], by id.
   final Set<String> _clearedTasks = {};
 
+  // An accepted request is not proof of termination. Null means retryable.
+  final _stops = <String, Timer?>{};
+
+  void _pruneStops({bool clear = false}) {
+    _stops.removeWhere((id, timer) {
+      if (!clear &&
+          _transcript.tasks.any(
+            (t) => t.id == id && t.status == CommandStatus.running,
+          )) {
+        return false;
+      }
+      timer?.cancel();
+      return true;
+    });
+  }
+
+  KernelTask _withStop(KernelTask task) {
+    if (!_stops.containsKey(task.id) || task.status != CommandStatus.running) {
+      return task;
+    }
+    final pending = _stops[task.id] != null;
+    return task.copyWith(
+      stoppable: task.stoppable && !pending,
+      stopState: pending ? TaskStopState.stopping : TaskStopState.unconfirmed,
+    );
+  }
+
+  void _stopChanged() {
+    _cache.remove(#tasks);
+    _cache.remove(#terminalTasks);
+    notifyListeners();
+  }
+
   void stopTask(KernelTask task) {
-    if (!canStopTask(task)) return;
-    if (_kernel case final RunsBackgroundTasks kernel) kernel.stopTask(task.id);
+    if (!canStopTask(task) || _disposed) return;
+    final kernel = _kernel;
+    if (kernel is! RunsBackgroundTasks) return;
+    final id = task.id;
+    late final Timer timeout;
+    void unconfirmed() {
+      if (_disposed || _stops[id] != timeout) return;
+      timeout.cancel();
+      _stops[id] = null;
+      _stopChanged();
+    }
+
+    timeout = Timer(const Duration(seconds: 20), unconfirmed);
+    _stops[id] = timeout;
+    unawaited(
+      (kernel as RunsBackgroundTasks).stopTask(id).then<void>((accepted) {
+        if (!accepted) unconfirmed();
+      }, onError: (Object _) => unconfirmed()),
+    );
+    _stopChanged();
   }
 
   /// Whether stopping the running turn also stops running background tasks.
@@ -1067,7 +1132,13 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   };
 
   /// Whether [task] can be stopped directly by the user from the UI.
-  bool canStopTask(KernelTask task) => task.stoppable;
+  bool canStopTask(KernelTask task) =>
+      task.stoppable &&
+      _stops[task.id] == null &&
+      _transcript.tasks.any(
+        (t) =>
+            t.id == task.id && t.stoppable && t.status == CommandStatus.running,
+      );
 
   KernelTask? _runningTask(String? toolUseId) => toolUseId == null
       ? null
@@ -1110,7 +1181,9 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   VoidCallback? get resumeGoal => _goalCommand('resume');
 
   VoidCallback? _goalCommand(String word) =>
-      commands.any((c) => c.name == 'goal' && c.argumentHint.contains(word))
+      commands.any(
+        (c) => c.name == 'goal' && c.subcommands?.contains(word) == true,
+      )
       ? () => send(ComposerMessage(text: '/goal $word'), now: true)
       : null;
 
@@ -1653,6 +1726,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   @override
   void dispose() {
     _disposed = true;
+    _pruneStops(clear: true);
     draft.removeListener(_draftChanged);
     AutoKeepChangesSetting.changes?.removeListener(_autoKeepChanged);
     _quietTimer?.cancel();

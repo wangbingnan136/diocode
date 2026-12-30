@@ -76,6 +76,8 @@ class ServerPlugins {
         _mcpOpen(paramsOf(params));
     handlers[RemoteProtocol.pluginMcpUpdateSwitches] = (params, _) =>
         _mcpUpdateSwitches(paramsOf(params));
+    handlers[RemoteProtocol.pluginMcpAction] = (params, _) =>
+        _mcpAction(paramsOf(params));
     handlers[RemoteProtocol.pluginMcpClose] = (params, _) =>
         _mcpClose(paramsOf(params));
     unawaited(peer.done.then((_) => _closeAllMcpSessions()));
@@ -988,7 +990,39 @@ class ServerPlugins {
       if (_peer.isClosed) throw const RpcClosed();
     }
 
+    late final _RemoteMcpSession session;
+    Future<Map<String, Object?>> elicit(
+      String server,
+      Map<String, Object?> params,
+    ) async {
+      const cancelled = <String, Object?>{'action': 'cancel'};
+      if (!identical(_mcpSessions[sessionId], session) ||
+          excludeServers.contains(server) ||
+          session.isClosed) {
+        return cancelled;
+      }
+      try {
+        final response = await _peer.request(RemoteProtocol.pluginMcpElicit, {
+          'sessionId': sessionId,
+          'server': server,
+          'params': params,
+        }, session.closed);
+        if (session.isClosed || response is! Map) return cancelled;
+        return switch (response['action']) {
+          'accept' => {
+            'action': 'accept',
+            if (response['content'] is Map) 'content': response['content'],
+          },
+          'decline' => {'action': 'decline'},
+          _ => cancelled,
+        };
+      } on Object {
+        return cancelled;
+      }
+    }
+
     final bridge = McpBridge.discover(
+      elicit: args['interactive'] == true ? elicit : null,
       environment: env,
       cwd: cwd,
       flagSettings: flagSettings,
@@ -1006,7 +1040,7 @@ class ServerPlugins {
       return const {'sessionId': null, 'servers': <Object?>[]};
     }
 
-    final session = _RemoteMcpSession(bridge, excludeServers: excludeServers);
+    session = _RemoteMcpSession(bridge, excludeServers: excludeServers);
     final replaced = _mcpSessions.remove(sessionId);
     _mcpSessions[sessionId] = session;
     if (replaced != null) {
@@ -1084,6 +1118,64 @@ class ServerPlugins {
       return const {'found': false, 'servers': <Object?>[]};
     }
     return {'found': true, 'servers': servers};
+  }
+
+  Future<Map<String, Object?>> _mcpAction(Map<String, Object?> args) async {
+    final id = _validateSegment(
+      args['sessionId'],
+      'sessionId',
+      pattern: _hashPattern,
+    );
+    final session = _mcpSessions[id];
+    if (session == null || session.isClosed) return const {'found': false};
+    final bridge = session.bridge;
+    final action = args['action'];
+    if (action == 'mcp_status') {
+      return {
+        'found': true,
+        'servers': [
+          for (final server in bridge.statuses())
+            if (!session._excludeServers.contains(server['name'])) server,
+        ],
+      };
+    }
+    final name = args['server'];
+    if (name is! String ||
+        session._excludeServers.contains(name) ||
+        !bridge.serverNames.contains(name)) {
+      return const {'found': false};
+    }
+    switch (action) {
+      case 'mcp_toggle':
+        if (args['enabled'] is! bool) {
+          throw const FormatException('Missing enabled');
+        }
+        await bridge.toggle(name, args['enabled'] as bool);
+      case 'mcp_reconnect':
+        await bridge.reconnect(name);
+      case 'mcp_authenticate':
+        final attempt = _validateSegment(
+          args['attempt'],
+          'attempt',
+          pattern: _hashPattern,
+        );
+        final url = await bridge.authenticate(
+          name,
+          onFinished: () {
+            if (identical(_mcpSessions[id], session) && !session.isClosed) {
+              _peer.notify(RemoteProtocol.pluginMcpAuthDone, {
+                'sessionId': id,
+                'attempt': attempt,
+              });
+            }
+          },
+        );
+        if (session.isClosed) return const {'found': false};
+        return {'found': true, if (url != null) 'authUrl': url.toString()};
+      default:
+        throw const FormatException('Unsupported MCP action');
+    }
+    return {'found': !session.isClosed};
   }
 
   Future<Map<String, Object?>> _mcpClose(Map<String, Object?> args) async {
@@ -1874,6 +1966,8 @@ class _RemoteMcpSession {
   Future<void>? _closing;
   bool _closed = false;
 
+  final _done = Completer<void>();
+  Future<void> get closed => _done.future;
   bool get isClosed => _closed;
 
   Future<McpHttpServer?> _openServer() {
@@ -1930,6 +2024,7 @@ class _RemoteMcpSession {
 
   Future<void> close() => _closing ??= () async {
     _closed = true;
+    _done.complete();
     final endpoints = List<McpEndpoint>.of(_endpoints.values);
     _endpoints.clear();
     final server = _server;

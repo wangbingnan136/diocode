@@ -45,23 +45,28 @@ const _decline = 'Decline';
 
 /// The fields of [schema]; empty when it asks for none (a confirmation).
 List<ElicitationField> elicitationFields(Object? schema) {
-  if (schema is! Map) return const [];
-  final properties = schema['properties'];
-  if (properties is! Map) return const [];
-  final required = {...?(schema['required'] as List?)?.map((e) => '$e')};
+  if (schema == null) return const [];
+  if (schema is! Map) throw const FormatException('Invalid form');
+  final properties = schema['properties'] ?? const {};
+  final required = schema['required'] ?? const [];
+  if (properties is! Map ||
+      required is! List ||
+      required.any((key) => key is! String || properties[key] is! Map)) {
+    throw const FormatException('Invalid form fields');
+  }
   String? text(Object? value) => switch (value) {
     final String text when text.trim().isNotEmpty => text.trim(),
     _ => null,
   };
   List<({Object value, String label})> optionsOf(Map property) {
     if (property['enum'] case final List values) {
-      final names = property['enumNames'] as List?;
+      final names = property['enumNames'];
       return [
         for (final (i, value) in values.indexed)
           if (value != null)
             (
               value: value as Object,
-              label: names != null && i < names.length
+              label: names is List && i < names.length
                   ? '${names[i]}'
                   : '$value',
             ),
@@ -202,7 +207,8 @@ Object? _value(ElicitationField field, List<String> picks) {
       final text = picks.firstOrNull?.trim() ?? '';
       return text.isEmpty ? null : text;
     case ElicitationKind.number:
-      return num.tryParse(picks.firstOrNull?.trim() ?? '');
+      final n = num.tryParse(picks.firstOrNull?.trim() ?? '');
+      return n != null && n.isFinite ? n : null;
     case ElicitationKind.integer:
       return int.tryParse(picks.firstOrNull?.trim() ?? '');
   }

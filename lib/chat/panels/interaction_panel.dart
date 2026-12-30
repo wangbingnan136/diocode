@@ -228,6 +228,8 @@ class _InteractionPanelState extends State<InteractionPanel>
 
   InteractionAnswer _answer({required bool dismissed}) {
     switch (widget.request) {
+      case QuestionRequest(isForm: true) when dismissed:
+        return const QuestionAnswer([], skipped: true);
       case QuestionRequest():
         return QuestionAnswer([
           for (final (i, step) in _steps.indexed)
@@ -433,6 +435,7 @@ class _InteractionPanelState extends State<InteractionPanel>
     final total = _steps.length;
     final (icon, color) = _icon;
     final dismiss = switch (widget.request) {
+      QuestionRequest(isForm: true) => context.l10n.commonCancel,
       QuestionRequest() => context.l10n.interactionSkip,
       ApprovalRequest() => context.l10n.interactionDeny,
     };

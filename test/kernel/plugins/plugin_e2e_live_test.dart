@@ -54,7 +54,12 @@ String? _locateLiveAntigravity() {
   return null;
 }
 
-bool _isExecutable(String path) => File(path).existsSync();
+PluginSource _smokeSource(String id) {
+  final root = Platform.environment['BAOCODE_PLUGINS_DIR'];
+  return root == null
+      ? BundledPluginSource(id)
+      : LocalPluginSource(p.absolute(root, id));
+}
 
 Map<String, String> _envWithCommonBins() {
   final env = Map<String, String>.of(Platform.environment);
@@ -1260,8 +1265,92 @@ export default defineKernel({
       },
     );
 
+    test('a slow steer acknowledgement never duplicates a message', () async {
+      final out = File(p.join(temp.path, 'delivery.txt'));
+      final kernelDir = Directory(p.join(temp.path, 'delayed'))..createSync();
+      File(p.join(kernelDir.path, 'package.json')).writeAsStringSync(
+        jsonEncode({
+          'name': 'delayed',
+          'version': '1.0.0',
+          'type': 'module',
+          'peerDependencies': {'@baocode/kernel-sdk': '^0.1.0'},
+          'baocode': {
+            'type': 'kernel',
+            'apiVersion': 2,
+            'id': 'delayed',
+            'label': 'Delayed',
+            'entry': './index.ts',
+            'capabilities': ['queue'],
+          },
+        }),
+      );
+      File(p.join(kernelDir.path, 'index.ts')).writeAsStringSync('''
+import { defineKernel } from "@baocode/kernel-sdk";
+import { appendFileSync } from "node:fs";
+const log=(op,turn)=>appendFileSync(${jsonEncode(out.path)},op+" "+turn.id+" "+turn.text+"\\n");
+export default defineKernel({capabilities:["queue"],createSession(){return {
+ async send(turn,emit){log("send",turn);emit.turnStarted(turn.id);
+ if(turn.text==="first")await Bun.sleep(18200);
+ emit.assistantDone(turn.id+":reply","ok",{final:true});emit.turnEnded(turn.id)},
+ async steer(turn){log("steer",turn);await Bun.sleep(16000);log("ack",turn);return true}
+}}});
+''');
+      await manager.install(LocalPluginSource(kernelDir.path, link: true));
+      final project = Directory(p.join(temp.path, 'project'))..createSync();
+      final t = await PluginClaudeTransport.start(
+        ClaudeLaunch(cwd: project.path),
+        pluginId: 'delayed',
+        label: 'Delayed',
+        store: SessionStore(
+          sessionId: 'audit',
+          cwd: project.path,
+          file: p.join(temp.path, 'history.jsonl'),
+        ),
+        brief: const ForeignBrief(),
+        environment: {'HOME': temp.path, 'PATH': Platform.environment['PATH']!},
+        createKernel: (ctx) => manager.createSession('delayed', ctx)!,
+      );
+      final sub = t.messages.listen((m) {
+        if (m['type'] == 'result') expect(m['is_error'], isFalse);
+      });
+      try {
+        final first = _sendTransportTurn(
+          t,
+          'u1',
+          'first',
+          timeout: const Duration(seconds: 28),
+        );
+        for (var i = 0; i < 60 && !out.existsSync(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(out.existsSync(), true);
+        t.write({
+          'type': 'user',
+          'uuid': 'u2',
+          'priority': 'next',
+          'message': {
+            'role': 'user',
+            'content': [
+              {'type': 'text', 'text': 'second'},
+            ],
+          },
+        });
+        await first;
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        expect(out.readAsStringSync(), contains("ack u2"));
+        expect(out.readAsStringSync(), isNot(contains("send u2")));
+      } finally {
+        await sub.cancel();
+        t.close();
+        await t.exited;
+      }
+    }, timeout: const Timeout(Duration(seconds: 40)));
+
     group('Live installed CLI smoke checks', () {
       final liveAgy = _locateLiveAntigravity();
+      final liveCodex =
+          Platform.environment['BAOCODE_CODEX_TEST_BINARY'] ??
+          '/usr/local/bin/codex';
       test('antigravity: checkHealth, refreshPluginStatus, and raw ACP initialize in isolated temp dir', () async {
         final iso = Directory.systemTemp.createTempSync('plg-agy-iso-');
         final isoHome = Directory(p.join(iso.path, 'home'))
@@ -1309,7 +1398,7 @@ export default defineKernel({
           if (iso.existsSync()) iso.deleteSync(recursive: true);
         });
         await isoManager.initialize();
-        await isoManager.install(const BundledPluginSource('antigravity'));
+        await isoManager.install(_smokeSource('antigravity'));
         await isoManager.updateConfig('antigravity', {
           'binaryPath': liveAgy!,
           'autoWarm': false,
@@ -1426,11 +1515,29 @@ export default defineKernel({
           '[antigravity smoke] bin=${p.basename(liveAgy)} '
           'version=${health.version} stage=${panel.setupStage?.name}',
         );
-      }, skip: liveAgy != null ? null : 'antigravity 1.5.32 binary absent');
+      }, skip: liveAgy != null ? null : 'Antigravity CLI absent');
       test(
         'codex: checkHealth ready with version and refreshPluginModels',
         () async {
-          await manager.install(const BundledPluginSource('codex'));
+          final home = Directory(p.join(temp.path, 'codex-home'))..createSync();
+          final manager = _createManager(
+            temp: home,
+            hostDir: hostDir,
+            bunPath: bunPath!,
+            environment: {
+              'PATH': Platform.environment['PATH']!,
+              'HOME': home.path,
+              'CODEX_HOME': home.path,
+              'BAOCODE_DATA_DIR': home.path,
+            },
+          );
+          addTearDown(() async {
+            await manager.disposeAll();
+            manager.dispose();
+          });
+          await manager.initialize();
+          await manager.install(_smokeSource('codex'));
+          await manager.updateConfig('codex', {'binaryPath': liveCodex});
           final health = await manager.checkHealth('codex');
           expect(
             health.isReady,
@@ -1461,9 +1568,7 @@ export default defineKernel({
             '[codex smoke] version=${health.version} models=${models.length}',
           );
         },
-        skip: _isExecutable('/usr/local/bin/codex')
-            ? null
-            : '/usr/local/bin/codex absent',
+        skip: File(liveCodex).existsSync() ? null : 'Codex CLI absent',
       );
     });
   });

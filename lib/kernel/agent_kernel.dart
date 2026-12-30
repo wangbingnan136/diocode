@@ -341,7 +341,8 @@ abstract interface class ReportsUsageLimit {
 
 /// Runs tasks beside the conversation (see [TasksReported]).
 abstract interface class RunsBackgroundTasks {
-  void stopTask(String taskId);
+  /// True when the request was accepted. Only a task report confirms the end.
+  Future<bool> stopTask(String taskId);
 
   /// Moves the running command or subagent started by [toolUseId] to the
   /// background, so the turn goes on.
@@ -353,7 +354,7 @@ abstract interface class RunsBackgroundTasks {
 
 /// Can have the turn it is at take up a message, without stopping it.
 abstract interface class SteersTurns {
-  /// False where [turn] has to wait for the end of the one running.
+  /// False only if [turn] was not received. An error leaves delivery unknown.
   Future<bool> steer(KernelTurn turn);
 }
 

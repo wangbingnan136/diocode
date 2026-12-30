@@ -16,6 +16,8 @@ import 'package:baocode/chat/composer/composer_picker.dart';
 import 'package:baocode/chat/composer/session_model_picker.dart';
 import 'package:baocode/chat/panels/activity_strip.dart';
 import 'package:baocode/chat/panels/interaction_panel.dart';
+import 'package:baocode/customize/customize_opener.dart';
+import 'package:baocode/customize/customizations.dart';
 import 'package:baocode/chat/panels/context_usage_panel.dart';
 import 'package:baocode/chat/panels/mcp_servers_panel.dart';
 import 'package:baocode/chat/panels/queue_panel.dart';
@@ -231,6 +233,28 @@ void main() {
     expect(session.queued, isEmpty);
     expect(find.byType(QueuePanel), findsNothing);
     expect(session.isStreaming, isTrue);
+  });
+
+  testWidgets('editing a queued message separates it from an existing draft', (
+    tester,
+  ) async {
+    final (:session, cli: _) = await pumpScripted(
+      tester,
+      cli: FakeCli(
+        answers: {
+          'cancel_async_message': {'cancelled': true},
+        },
+      ),
+    );
+    session.send(const ComposerMessage(text: 'queued'));
+    await tester.pump();
+    session.draft.restore('existing', const []);
+    await tester.pump();
+    final taking = session.editQueued(session.queued.single.$1);
+    await tester.pump();
+    await taking;
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(session.draft.content, 'existing\n\nqueued');
   });
 
   testWidgets('messages sent while the agent works wait over the composer, '
@@ -1328,6 +1352,192 @@ void main() {
     expect(find.text('Disabled'), findsOneWidget);
     expect(find.byType(Switch), findsNothing);
     expect(session.mcpServers!.first.status, McpServerStatus.disabled);
+  });
+
+  testWidgets(
+    'desktop commands open local panels and enter Plan before sending',
+    (tester) async {
+      final cli = FakeCli(
+        answers: const {
+          'get_usage': {'rate_limits_available': false},
+        },
+      );
+      late final KernelDescriptor desc;
+      desc = KernelDescriptor(
+        id: 'codex',
+        label: 'Codex',
+        icon: Icons.terminal,
+        description: '',
+        create: (ctx) => ClaudeCodeKernel(desc, ctx, start: (_) async => cli),
+      );
+      final session = ChatSession(
+        kernel: desc,
+        kernels: [desc],
+        historyCount: 0,
+      );
+      addTearDown(session.dispose);
+      CustomizationKind? configured;
+      var changes = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: CustomizeOpener(
+            open: (kind, {pluginId}) => configured = kind,
+            child: ChatScreen(session: session, onShowChanges: () => changes++),
+          ),
+        ),
+      );
+      Future<void> enter(String text) async {
+        await tester.tap(find.byType(MarkdownEditor).last);
+        final editor = tester.widget<MarkdownEditor>(
+          find.byType(MarkdownEditor).last,
+        );
+        editor.controller.text = text;
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+
+      await enter('/mcp ');
+      expect(find.byType(McpServersPanel), findsOneWidget);
+      await tester.tap(find.text('Add or configure MCP servers'));
+      expect(configured, CustomizationKind.mcps);
+      await enter('/mcp disable missing');
+      expect(cli.requests('mcp_toggle'), isEmpty);
+      expect(
+        tester
+            .widget<MarkdownEditor>(find.byType(MarkdownEditor).last)
+            .controller
+            .text,
+        contains('missing'),
+      );
+      await enter('/context ');
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(ContextUsagePanel), findsOneWidget);
+      expect(find.byType(McpServersPanel), findsNothing);
+      await enter('/diff ');
+      expect(changes, 1);
+      await enter('/plan ');
+      expect(session.modes!.selected.id, 'plan');
+      await enter('/plan off');
+      expect(session.modes!.selected.id, 'agent');
+      expect(cli.users, isEmpty);
+      await enter('/plan describe only');
+      expect(
+        (cli.users.single['message'] as Map)['content'].toString(),
+        contains('describe only'),
+      );
+      expect(
+        (cli.users.single['message'] as Map)['content'].toString(),
+        isNot(contains('/plan')),
+      );
+      await enter('/plan hold this');
+      expect(cli.users, hasLength(1));
+      expect(
+        tester
+            .widget<MarkdownEditor>(find.byType(MarkdownEditor).last)
+            .controller
+            .text,
+        contains('hold this'),
+      );
+    },
+  );
+
+  testWidgets('Esc never submits a partially filled MCP form', (tester) async {
+    final (:session, :cli) = await pumpScripted(tester);
+    void openForm() => cli.push({
+      'type': 'control_request',
+      'request_id': 'form',
+      'request': {
+        'subtype': 'elicitation',
+        'mcp_server_name': 'remote-test',
+        'message': 'Choose a color',
+        'requested_schema': {
+          'type': 'object',
+          'required': ['color'],
+          'properties': {
+            'color': {
+              'type': 'string',
+              'enum': ['indigo', 'green'],
+            },
+            'optional': {'type': 'boolean'},
+          },
+        },
+      },
+    });
+    openForm();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.tap(find.text('indigo'));
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(find.text('Leave blank'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+    cli.push({'type': 'control_cancel_request', 'request_id': 'form'});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Leave blank'), findsNothing);
+    // A different server connection can start numbering requests at one again.
+    openForm();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(find.text('Leave blank'), findsNothing);
+    await tester.tap(find.text('indigo'));
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(find.text('Leave blank'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(cli.responses.last, {'action': 'cancel'});
+    expect(session.isStreaming, isTrue);
+  });
+
+  testWidgets('MCP cancels a pending login and reports failed starts', (
+    tester,
+  ) async {
+    final cli = FakeCli(
+      answers: {
+        'mcp_status': {
+          'mcpServers': [
+            {'name': 'pending', 'status': 'signing-in'},
+            {'name': 'other', 'status': 'needs-auth'},
+          ],
+        },
+      },
+      refused: {'mcp_authenticate'},
+    );
+    final (:session, cli: _) = await pumpScripted(tester, cli: cli);
+    session.refreshMcpServers();
+    await tester.pump();
+    await tester.tap(find.byType(MarkdownEditor).last);
+    tester
+            .widget<MarkdownEditor>(find.byType(MarkdownEditor).last)
+            .controller
+            .text =
+        '/mcp ';
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.byType(MarkdownEditor).last);
+    tester
+            .widget<MarkdownEditor>(find.byType(MarkdownEditor).last)
+            .controller
+            .text =
+        '/mcp disable other';
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(cli.requests('mcp_toggle').single['enabled'], isFalse);
+    expect(cli.requests('mcp_toggle').single['serverName'], 'other');
+    await tester.tap(find.text('Cancel sign-in'));
+    await tester.pump();
+    expect(cli.requests('mcp_reconnect').single['serverName'], 'pending');
+    await tester.tap(find.text('Sign in'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(
+      find.textContaining('Couldn’t open the MCP sign-in page'),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('the MCP servers panel opens with /mcp', (tester) async {

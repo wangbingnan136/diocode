@@ -273,6 +273,7 @@ Future<ClaudeCodeTransport> _startRemotePlugin(
         attachMcp: mcpServer.attach,
         briefLoader: sessionBridge.loadBrief,
         mcpServersLoader: sessionBridge.loadMcpServers,
+        mcpControls: sessionBridge.mcpControls,
         onFlagSettingsChanged: sessionBridge.onFlagSettingsChanged,
         handoffWriter: sessionBridge.writeHandoff,
         flushStore: store.flush,

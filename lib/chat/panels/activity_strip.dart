@@ -741,7 +741,12 @@ class _TaskRow extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         Text(
-          context.l10n.stripRunningElapsed(elapsed),
+          switch (task.stopState) {
+            TaskStopState.stopped => context.l10n.toolStopped,
+            TaskStopState.stopping => context.l10n.toolStopping,
+            TaskStopState.unconfirmed => context.l10n.taskStopUnconfirmed,
+            null => context.l10n.stripRunningElapsed(elapsed),
+          },
           style: TextStyle(
             color: AppColors.textMuted,
             fontSize: DockBar.fontSize,
@@ -750,8 +755,12 @@ class _TaskRow extends StatelessWidget {
         const SizedBox(width: 8),
         if (onStop case final stop?)
           _IconAction(
-            icon: Icons.stop_rounded,
-            tooltip: context.l10n.chatStop,
+            icon: task.stopState == TaskStopState.unconfirmed
+                ? Icons.refresh_rounded
+                : Icons.stop_rounded,
+            tooltip: task.stopState == TaskStopState.unconfirmed
+                ? context.l10n.taskRetryStop
+                : context.l10n.chatStop,
             onTap: stop,
           ),
       ],

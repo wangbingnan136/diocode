@@ -28,6 +28,7 @@ import '../../remote/remote_location.dart';
 import '../../settings/user_settings.dart';
 import '../antigravity_swarm.dart';
 import '../../tool_plugins/addon_commands.dart';
+import '../../update/version.dart' show AppVersion;
 import '../../usage/agy_usage_meter.dart';
 import '../../usage/claude_usage_meter.dart';
 import '../../usage/usage_ledger.dart';
@@ -433,6 +434,7 @@ class ClaudeCodeKernel
   DateTime? _turnStarted;
   final Map<String, KernelTurn> _sent = {};
   final Set<String> _queued = {};
+  final Set<String> _awaitingWrite = {};
   int _rewindingCount = 0;
 
   /// Turns stopped here: the CLI's word that it took one up (sent just
@@ -456,13 +458,9 @@ class ClaudeCodeKernel
   /// own (see [SessionRenamed]).
   final List<String> _sentTitles = [];
 
-  // What the CLI offers and has in effect. The catalog of the last session
-  // to start stands in until this one's arrives; before any has this run,
-  // Claude Code's own models as [modelCache] kept them.
-  static _Catalog? _last;
-  static _Catalog get _lastCatalog => _last ??= _Catalog(models: _keptModels());
-  static set _lastCatalog(_Catalog catalog) => _last = catalog;
-  _Catalog _catalog = _lastCatalog;
+  // Models can be reused. Commands and their actions belong to one workspace.
+  static List<_ModelInfo>? _lastModels;
+  _Catalog _catalog = _Catalog(models: _lastModels ??= _keptModels());
 
   /// Where Claude Code's own models are kept between runs (main.dart sets
   /// it), so the picker lists them while every session is on a provider's:
@@ -470,7 +468,7 @@ class ClaudeCodeKernel
   static GlobalStorage? get modelCache => _modelCache;
   static set modelCache(GlobalStorage? storage) {
     _modelCache = storage;
-    _last = null;
+    _lastModels = null;
     _modelCacheFingerprint = null;
     _modelsFreshThisRun = false;
     _modelRefreshWanted = false;
@@ -631,7 +629,7 @@ class ClaudeCodeKernel
     if (shouldInvalidate) {
       _modelCacheEpoch++;
       _modelsFreshThisRun = false;
-      _last = null;
+      _lastModels = null;
       if (storage != null) {
         try {
           await storage.set(modelCacheKey, null);
@@ -720,7 +718,7 @@ class ClaudeCodeKernel
       final models = [
         for (final raw in listed) _ModelInfo.from(raw.cast<String, Object?>()),
       ];
-      _lastCatalog = _lastCatalog.copyWith(models: models);
+      _lastModels = models;
       for (final kernel in List.of(_live)) {
         if (kernel._disposed || kernel._remoteHost != null) continue;
         kernel._catalog = kernel._catalog.copyWith(models: models);
@@ -1315,8 +1313,14 @@ class ClaudeCodeKernel
     _serverCheck = null;
     _updatingSwitches = null;
     _servers = null;
+    _serverRead++;
     _control?.failAll('Claude Code stopped');
     _control = null;
+    if (_transport case final TracksMessageDelivery delivery when !_disposed) {
+      for (final id in _queued.where(delivery.mayHaveDelivered).toList()) {
+        _deliveryUnknown(id);
+      }
+    }
     if (_transport case final transport?) {
       // A process that will not end is not waited on for ever.
       _stopped = transport.exited.timeout(
@@ -1328,6 +1332,7 @@ class ClaudeCodeKernel
     _transport = null;
     _launchedSdkTools = null;
     _sendsNow = false;
+    _awaitingWrite.clear();
     _interruptSparesBackground = false;
     _cliWorking = false;
     _releaseWanted = false;
@@ -1419,7 +1424,7 @@ class ClaudeCodeKernel
   bool get _working =>
       _turn != null ||
       _cliWorking ||
-      (_queued.isNotEmpty && !_queueKept) ||
+      (_queued.isNotEmpty && _queueKept == null) ||
       _permissions.isNotEmpty ||
       _starting != null;
 
@@ -1567,24 +1572,26 @@ class ClaudeCodeKernel
       // on the one before, behind that turn. The turn stops, and the process
       // with it (as the switch's confirmation says it restarts); the
       // messages queued go again after, on the new one.
-      final queued = [..._queued];
       cancel();
-      _queued.clear();
-      _held.clear();
       _teardown();
       _translator.endTasks();
       _setHealth(KernelHealth.idle);
-      for (final id in [...queued, turn.id]) {
+      _keepQueue(disconnected: true);
+    }
+    if (_queueKept == _QueueHold.disconnected && _turn == null && !turn.now) {
+      final queued = [..._queued];
+      _queued.clear();
+      _held.clear();
+      for (final id in queued) {
         if (_sent[id] case final queuedTurn?) _submit(queuedTurn);
       }
-      return;
     }
     _submit(turn);
   }
 
   /// Starts a turn with [turn], or queues it behind the one running.
   void _submit(KernelTurn turn) {
-    _queueKept = false;
+    _queueKept = null;
     final busy = _turn != null;
     final hold = busy && _holds;
     if (busy) {
@@ -1632,9 +1639,9 @@ class ClaudeCodeKernel
   /// turn: one of them waits there at a time (see [_holds]), the rest here.
   final Map<String, bool> _held = {};
 
-  /// Whether the CLI did not start with messages queued: they stay in
+  /// Whether the CLI went away with messages queued: they stay in
   /// [_held], the user's to send or take back, until their next message.
-  bool _queueKept = false;
+  _QueueHold? _queueKept;
 
   /// Whether a message queued now waits in [_held]: while another waits in
   /// the CLI (or for it to start), unless messages join the turn running
@@ -1659,17 +1666,19 @@ class ClaudeCodeKernel
       ..addAll(held);
   }
 
-  /// The CLI did not start: it was given nothing of what is queued, and will
-  /// never say it took it up.
-  void _keepQueue() {
+  /// A new process can take up the messages that never left this queue.
+  void _keepQueue({bool disconnected = false}) {
     _holdQueued();
-    _queueKept = _held.isNotEmpty;
+    if (_held.isEmpty) return;
+    _queueKept ??= disconnected
+        ? _QueueHold.disconnected
+        : _QueueHold.startFailed;
   }
 
   /// Gives the CLI the messages held for it, as far as [_holds] lets it: one
   /// waiting there was taken up, or taken back.
   void _release() {
-    if (_rewindingCount > 0 || _queueKept) return;
+    if (_rewindingCount > 0 || _queueKept != null) return;
     while (_held.isNotEmpty && !_holds) {
       final MapEntry(key: id, value: ask) = _held.entries.first;
       _held.remove(id);
@@ -1681,7 +1690,9 @@ class ClaudeCodeKernel
     // The message may wait for the CLI to start.
     final askEnded = _inAsk && !ask;
     _inAsk = ask;
+    if (_queued.contains(turn.id)) _awaitingWrite.add(turn.id);
     _whenReady((transport) {
+      _awaitingWrite.remove(turn.id);
       _agentTurn ??= turn.id;
       // Queued to go now, with tasks in the background: the CLI's interrupt
       // ends those too, so the CLI stops the turn for it itself, once the
@@ -1995,7 +2006,8 @@ class ClaudeCodeKernel
   @override
   Future<bool> cancelQueued(String turnId) async {
     if (!_queued.contains(turnId)) return false;
-    if (_held.remove(turnId) != null) {
+    final notWritten = _awaitingWrite.remove(turnId);
+    if (_held.remove(turnId) != null || notWritten) {
       _queued.remove(turnId);
       emit(ItemRemoved(nextSeq, turnId));
       return true;
@@ -2008,9 +2020,10 @@ class ClaudeCodeKernel
       return true;
     }
     try {
+      // Give a pending plugin steer time to confirm before deciding withdrawal.
       final response = await _control!.request('cancel_async_message', {
         'message_uuid': turnId,
-      });
+      }, Duration(seconds: _givenNow ? 100 : 60));
       if (response['cancelled'] != true) return false;
     } on Object {
       return false;
@@ -2309,7 +2322,13 @@ class ClaudeCodeKernel
   }
 
   @override
-  void stopTask(String taskId) => _tell('stop_task', {'task_id': taskId});
+  Future<bool> stopTask(String taskId) async {
+    if (!_running) return false;
+    final result = await _control!.request('stop_task', {
+      'task_id': taskId,
+    }, const Duration(seconds: 15));
+    return result['stopped'] != false;
+  }
 
   @override
   void moveToBackground(String toolUseId) =>
@@ -2325,6 +2344,7 @@ class ClaudeCodeKernel
   // message or tool call, or start a stopped CLI just to check a server.
   static int _serverSlot = 0;
   Timer? _serverCheck;
+  int _serverRead = 0;
   static final _transientConnection = RegExp(
     r'\b(?:ETIMEDOUT|ECONNREFUSED|ECONNRESET|UND_ERR_CONNECT_TIMEOUT|'
     r'EAI_AGAIN|connect(?:ion)? timed? ?out|timed out connecting)\b',
@@ -2341,10 +2361,7 @@ class ClaudeCodeKernel
     bool active() => !_disposed && _running && identical(control, _control);
     if (!active()) return;
     try {
-      final before = _servers;
-      final status = await control.request('mcp_status');
-      if (!active() || !identical(before, _servers)) return;
-      _applyServers(status);
+      if (!await _readServers(control) || !active()) return;
       final servers = _servers!;
       var attempted = false;
       for (final server in servers) {
@@ -2362,8 +2379,7 @@ class ClaudeCodeKernel
         }
       }
       if (attempted && active() && identical(servers, _servers)) {
-        final refreshed = await control.request('mcp_status');
-        if (active() && identical(servers, _servers)) _applyServers(refreshed);
+        await _readServers(control);
       }
     } on ControlError {
       // Unsupported transport, timeout, or the session was closed.
@@ -2374,14 +2390,17 @@ class ClaudeCodeKernel
   List<McpServer>? get mcpServers => _servers;
 
   @override
-  void refreshMcpServers() {
-    unawaited(
-      _request(
-        'mcp_status',
-        const {},
-        const Duration(seconds: 20),
-      ).then(_applyServers).catchError((_) {}),
-    );
+  void refreshMcpServers() => _readServers().ignore();
+
+  // A slow earlier snapshot must not undo a newer status or a user action.
+  Future<bool> _readServers([ControlChannel? current]) async {
+    final read = ++_serverRead;
+    final result = current == null
+        ? await _request('mcp_status', const {}, const Duration(seconds: 20))
+        : await current.request('mcp_status');
+    if (_disposed || read != _serverRead) return false;
+    _applyServers(result);
+    return true;
   }
 
   @override
@@ -2405,45 +2424,48 @@ class ClaudeCodeKernel
       'serverName': name,
     }, const Duration(seconds: 60));
     final url = Uri.tryParse('${response['authUrl'] ?? ''}');
-    if (url == null || !url.hasScheme) {
+    if (!McpServer.canOpenLink(url)) {
       refreshMcpServers();
       return null;
     }
     // The CLI takes the callback and reconnects: watch for it.
-    unawaited(_awaitSignIn(name));
+    if (_running) unawaited(_awaitSignIn(name, _control!));
     return url;
   }
 
-  Future<void> _awaitSignIn(String name) async {
+  Future<void> _awaitSignIn(String name, ControlChannel control) async {
     for (var i = 0; i < 60 && !_disposed && _running; i++) {
       await Future<void>.delayed(const Duration(seconds: 3));
-      if (!_running) return;
+      if (!_running || _control != control) return;
       try {
-        _applyServers(await _control!.request('mcp_status'));
+        if (!await _readServers(control)) continue;
       } on Object {
         return;
       }
-      final server = _servers?.where((s) => s.name == name).firstOrNull;
-      if (server == null || server.status != McpServerStatus.needsAuth) return;
+      final status = _servers?.where((s) => s.name == name).firstOrNull?.status;
+      if (status != McpServerStatus.needsAuth &&
+          status != McpServerStatus.signingIn) {
+        return;
+      }
     }
   }
 
   /// Runs [subtype] on a server, then reports where they all stand (a
   /// failure shows as the server's status).
   void _serverRequest(String subtype, Map<String, Object?> fields) {
-    unawaited(
-      _request(
-        subtype,
-        fields,
-        const Duration(seconds: 60),
-      ).then((_) {}).catchError((_) {}).whenComplete(refreshMcpServers),
-    );
+    final control = _control;
+    _request(subtype, fields, const Duration(seconds: 60)).whenComplete(() {
+      if (_running && (control == null || _control == control)) {
+        refreshMcpServers();
+      }
+    }).ignore();
   }
 
   /// Shows [name] as [status] until the CLI reports it.
   void _setServerStatus(String name, McpServerStatus status) {
     final servers = _servers;
     if (servers == null) return;
+    _serverRead++;
     _servers = [
       for (final server in servers)
         server.name == name
@@ -2475,6 +2497,7 @@ class ClaudeCodeKernel
         'connected' => McpServerStatus.connected,
         'failed' => McpServerStatus.failed,
         'needs-auth' => McpServerStatus.needsAuth,
+        'signing-in' => McpServerStatus.signingIn,
         'disabled' => McpServerStatus.disabled,
         _ => McpServerStatus.pending,
       },
@@ -2523,15 +2546,23 @@ class ClaudeCodeKernel
     if (permission == null || control == null) return;
     emit(InteractionResolved(nextSeq, requestId));
     if (permission.elicitation case (:final fields, :final url)?) {
+      if (answer is ApprovalAnswer &&
+          answer.decision != ApprovalDecision.deny &&
+          url != null) {
+        unawaited(
+          _openLink(url).catchError((_) => false).then((opened) {
+            if (_control == control) {
+              control.respond(requestId, {
+                'action': opened ? 'accept' : 'cancel',
+              });
+            }
+          }),
+        );
+        return;
+      }
       control.respond(requestId, switch (answer) {
         QuestionAnswer() => elicitationResult(fields, answer),
-        ApprovalAnswer(decision: ApprovalDecision.deny) => {
-          'action': 'decline',
-        },
-        ApprovalAnswer() => () {
-          if (url != null && url.isNotEmpty) unawaited(_openLink(url));
-          return {'action': 'accept'};
-        }(),
+        ApprovalAnswer() => {'action': 'decline'},
       });
       return;
     }
@@ -2931,6 +2962,7 @@ class ClaudeCodeKernel
         }
       case 'system' when message['subtype'] == 'commands_changed':
         _catalog = _catalog.copyWith(
+          commandProvider: _launchedProvider,
           commands: _commandsFrom(message['commands']),
         );
         emitInfoChanged();
@@ -3230,7 +3262,11 @@ class ClaudeCodeKernel
     final InteractionRequest interaction;
     var fields = const <ElicitationField>[];
     if (request['mode'] == 'url') {
-      final url = request['url'] as String? ?? '';
+      final url = request['url'];
+      if (url is! String || !McpServer.canOpenLink(Uri.tryParse(url))) {
+        _control?.respond(requestId, {'action': 'cancel'});
+        return;
+      }
       interaction = ApprovalRequest(
         id: requestId,
         title:
@@ -3240,20 +3276,39 @@ class ClaudeCodeKernel
         preview: TextPreview(url),
       );
     } else {
-      fields = elicitationFields(request['requested_schema']);
+      try {
+        fields = elicitationFields(request['requested_schema']);
+      } on FormatException {
+        _control?.respond(requestId, {'action': 'cancel'});
+        return;
+      }
       interaction = QuestionRequest(
         id: requestId,
         title: request['title'] as String? ?? '$server asks for input',
         questions: elicitationQuestions(message, fields),
+        isForm: true,
       );
     }
     _permissions[requestId] = _Permission(
       const {},
       const [],
       const [],
-      elicitation: (fields: fields, url: request['url'] as String?),
+      elicitation: (
+        fields: fields,
+        url: request['mode'] == 'url' ? request['url'] as String? : null,
+      ),
     );
     emit(InteractionRequested(nextSeq, interaction));
+  }
+
+  void _deliveryUnknown(String id) {
+    if (!_queued.remove(id)) return;
+    if (_sent[id] case final sent?) {
+      emit(ItemUpserted(nextSeq, id, _sentItem(sent)));
+    }
+    emit(
+      ItemUpserted(nextSeq, 'delivery:$id', const NoticeItem.deliveryUnknown()),
+    );
   }
 
   void _lifecycle(Map<String, Object?> message) {
@@ -3276,6 +3331,9 @@ class ClaudeCodeKernel
             !_stoppedTurns.contains(id)) {
           _beginTurn(id);
         }
+        _release();
+      case 'delivery_unknown':
+        _deliveryUnknown(id);
         _release();
       case 'cancelled':
         if (_queued.remove(id)) emit(ItemRemoved(nextSeq, id));
@@ -4064,6 +4122,13 @@ class ClaudeCodeKernel
 
   void _exited(int code, String stderr, {String? executable}) {
     final wasReady = _health.status == KernelHealthStatus.ready;
+    if (wasReady) {
+      for (final id in _queued.toList()) {
+        if (!_held.containsKey(id) && !_awaitingWrite.contains(id)) {
+          _deliveryUnknown(id);
+        }
+      }
+    }
     _teardown();
     if (!wasReady &&
         _starting != null &&
@@ -4088,15 +4153,7 @@ class ClaudeCodeKernel
       );
       _endTurn(interrupted: true);
     }
-    if (wasReady) {
-      for (final id in _queued) {
-        emit(ItemRemoved(nextSeq, id));
-      }
-      _queued.clear();
-      _held.clear();
-    } else {
-      _keepQueue();
-    }
+    _keepQueue(disconnected: wasReady);
     _translator.endTasks();
     if (_disposed) return;
     if (code == 0 && wasReady) {
@@ -4616,21 +4673,39 @@ class ClaudeCodeKernel
         if (raw is Map) raw.cast<Object?, Object?>(),
     ]);
     if (own) unawaited(_keepModels(listed));
-    _catalog = _lastCatalog = _catalog.copyWith(
+    _catalog = _catalog.copyWith(
+      commandProvider: _launchedProvider,
       commands: _commandsFrom(response['commands']),
       models: own
           ? [
               for (final raw in listed)
                 _ModelInfo.from(raw.cast<String, Object?>()),
             ]
-          : _lastCatalog.models,
+          : _lastModels ??= _keptModels(),
     );
+    if (own) _lastModels = _catalog.models;
     // Its mode is the one it was started in: what it changes later comes
     // in `init` and `status` messages.
     emitInfoChanged();
   }
 
-  static List<KernelCommand> _commandsFrom(Object? raw) => [
+  Set<String>? _subcommands(Map command) {
+    if (command.containsKey('subcommands')) {
+      final actions = command['subcommands'];
+      return actions is List ? actions.whereType<String>().toSet() : const {};
+    }
+    // Codex shipped these actions before the SDK had subcommands.
+    if (command['name'] == 'goal' && _launched?.pluginId == 'codex') {
+      final record = KernelPluginManager.current?.installedById('codex');
+      final version = AppVersion.tryParse(record?.manifest.version ?? '');
+      if (version != null && version >= const AppVersion(0, 2, 17)) {
+        return const {'pause', 'resume'};
+      }
+    }
+    return null;
+  }
+
+  List<KernelCommand> _commandsFrom(Object? raw) => [
     for (final command in raw as List? ?? const [])
       if (command is Map && command['name'] is String)
         KernelCommand(
@@ -4640,20 +4715,25 @@ class ClaudeCodeKernel
               ? Icons.keyboard_command_key_rounded
               : Icons.auto_awesome_outlined,
           argumentHint: '${command['argumentHint'] ?? ''}',
+          subcommands: _subcommands(command),
         ),
   ];
+
+  // Never inherit another provider's command actions from the last session.
+  List<KernelCommand> get _currentCommands =>
+      _catalog.commandProvider == _providerKey ? _catalog.commands : const [];
 
   final _addonSession = AddonSession();
   Set<String> get _nativeCommands => {
     ...ExtensionSwitches.current().disabledSkills,
-    for (final command in _catalog.commands) command.name,
+    for (final command in _currentCommands) command.name,
   };
 
   @override
   List<KernelCommand> get commands => _commandCache ??= [
     if (AddonCommands.enabled.isNotEmpty && _workspace?.ownPrompt != true)
       ...AddonCommands.commands(_activeKernelId, _nativeCommands),
-    for (final command in _catalog.commands)
+    for (final command in _currentCommands)
       if (!_catalog.terminalOnly.contains(command.name)) command,
   ];
   List<KernelCommand>? _commandCache;
@@ -6019,6 +6099,9 @@ class ClaudeCodeKernel
   }
 }
 
+// A failed first launch needs a new prompt first. A running session keeps FIFO.
+enum _QueueHold { startFailed, disconnected }
+
 /// A control request: its subtype and fields.
 typedef _Request = (String, Map<String, Object?>);
 
@@ -6101,20 +6184,24 @@ class _ModelInfo {
 
 class _Catalog {
   const _Catalog({
+    this.commandProvider = '',
     this.commands = const [],
     this.models = const [],
     this.terminalOnly = const [],
   });
 
+  final String commandProvider;
   final List<KernelCommand> commands;
   final List<_ModelInfo> models;
   final List<String> terminalOnly;
 
   _Catalog copyWith({
+    String? commandProvider,
     List<KernelCommand>? commands,
     List<_ModelInfo>? models,
     List<String>? terminalOnly,
   }) => _Catalog(
+    commandProvider: commandProvider ?? this.commandProvider,
     commands: commands ?? this.commands,
     models: models ?? this.models,
     terminalOnly: terminalOnly ?? this.terminalOnly,

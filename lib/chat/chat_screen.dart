@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../base/mouse_navigation.dart';
+import '../customize/customize_opener.dart';
+import '../customize/customizations.dart';
 import '../ide/ide_menu.dart';
 import '../ide/ide_notifications.dart';
 import '../platform/native_path.dart';
@@ -80,6 +82,7 @@ import 'widgets/context_meter.dart';
 import 'widgets/inline_rename_field.dart';
 import 'widgets/pixel_loader.dart';
 import 'widgets/plan_start.dart';
+import 'widgets/undo_toast.dart';
 
 /// Layout, top to bottom:
 /// - history + live turn: a virtual list that yields height;
@@ -114,6 +117,7 @@ class ChatScreen extends StatefulWidget {
     this.island,
     this.islandBorder,
     this.onOpenChange,
+    this.onShowChanges,
     this.onOpenCode,
     this.fileLinks,
     this.followPlan,
@@ -240,6 +244,9 @@ class ChatScreen extends StatefulWidget {
 
   /// The outline of the card ([island]): [Islands.border] by default.
   final Color? islandBorder;
+
+  /// Shows the current project's changes in the side panel or IDE.
+  final VoidCallback? onShowChanges;
 
   /// Opens a changed file's changes: against [original], its text before
   /// the agent changed it, or the file alone where that is not known.
@@ -603,11 +610,19 @@ class _ChatScreenState extends State<ChatScreen>
   Future<void> _signInMcpServer(McpServer server) async {
     try {
       final url = await _session.authenticateMcpServer(server);
-      if (url != null) await openExternal(url.toString());
+      if (!mounted || url == null) return;
+      if (await openExternal(url.toString())) return;
     } on Object {
-      // The panel's status says why; ask for it below.
+      // OAuth errors can contain sensitive URLs.
     } finally {
-      _session.refreshMcpServers();
+      if (mounted) _session.refreshMcpServers();
+    }
+    if (mounted) {
+      showUndoToast(
+        context,
+        context.l10n.mcpSignInFailed,
+        shown: const Duration(seconds: 4),
+      );
     }
   }
 
@@ -1022,9 +1037,12 @@ class _ChatScreenState extends State<ChatScreen>
   List<Suggestion> _commandSuggestions() {
     final commands = _session.commands;
     final mcpServers = _session.mcpServers;
-    final hasMcp = mcpServers != null && mcpServers.isNotEmpty;
-    if (!identical(commands, _commandSource) ||
+    final hasMcp = mcpServers != null;
+    final agent = _session.agentId;
+    if (agent != _commandAgent ||
+        !identical(commands, _commandSource) ||
         !identical(mcpServers, _mcpSource)) {
+      _commandAgent = agent;
       _commandSource = commands;
       _mcpSource = mcpServers;
       final aside = widget.onSideQuestion != null;
@@ -1056,6 +1074,21 @@ class _ChatScreenState extends State<ChatScreen>
             detail: context.l10n.mcpServers,
             icon: Codicons.server,
           ),
+        if (_usesCliPanels)
+          for (final (name, detail) in [
+            if (_session.context != null)
+              ('context', context.l10n.composerContextUsage),
+            if (widget.onShowChanges != null)
+              ('diff', context.l10n.sidePanelChanges),
+            if (agent == 'codex') ('plan', context.l10n.sidePanelPlan),
+          ])
+            if (!commands.any((command) => command.name == name))
+              Suggestion(
+                kind: SuggestionKind.command,
+                label: name,
+                detail: detail,
+                icon: Icons.keyboard_command_key_rounded,
+              ),
         for (final command in commands)
           if ((!aside || command.name != _asideCommand) &&
               (!fork || command.name != _forkCommand) &&
@@ -1063,9 +1096,16 @@ class _ChatScreenState extends State<ChatScreen>
             Suggestion(
               kind: SuggestionKind.command,
               label: command.name,
-              detail: command.argumentHint.isEmpty
-                  ? command.description
-                  : '${command.argumentHint}  ${command.description}',
+              detail: switch (command.name) {
+                'diff' when _usesCliPanels && widget.onShowChanges != null =>
+                  context.l10n.sidePanelChanges,
+                'context' when _usesCliPanels && _session.context != null =>
+                  context.l10n.composerContextUsage,
+                _ =>
+                  command.argumentHint.isEmpty
+                      ? command.description
+                      : '${command.argumentHint}  ${command.description}',
+              },
               icon: command.icon,
             ),
       ];
@@ -1122,22 +1162,107 @@ class _ChatScreenState extends State<ChatScreen>
 
   static const _mcpCommand = 'mcp';
 
-  /// Takes `/mcp` for the kernel's servers: true when it was, showing
-  /// their panel (and the way to sign in) rather than asking the agent,
-  /// which has no such command in this run.
-  bool _interceptMcp(ComposerMessage message) {
-    if (_session.mcpServers?.isNotEmpty != true) return false;
-    final text = message.text.trimLeft();
-    if (!text.startsWith(RegExp('^/$_mcpCommand(\\s|\$)'))) return false;
+  // Use the same actions as the panel, including for a remote workspace.
+  bool? _interceptMcp(ComposerMessage message) {
+    final servers = _session.mcpServers;
+    if (servers == null) return false;
+    final parts = message.text.trim().split(RegExp(r'\s+'));
+    if (parts.first != '/$_mcpCommand') return false;
     _openMcpPanel();
-    return true;
+    if (message.images.isNotEmpty || message.mentions.isNotEmpty) return null;
+    if (parts.length == 1 || (parts.length == 2 && parts.last == 'list')) {
+      return true;
+    }
+    final server = servers.where((s) => s.name == parts.last).firstOrNull;
+    if (parts.length == 3 && server != null) {
+      switch (parts[1]) {
+        case 'login':
+          unawaited(_signInMcpServer(server));
+          return true;
+        case 'reconnect':
+          _session.reconnectMcpServer(server);
+          return true;
+        case 'enable' || 'disable':
+          _session.setMcpServerEnabled(server, parts[1] == 'enable');
+          return true;
+      }
+    }
+    showUndoToast(
+      context,
+      context.l10n.mcpCheckCommand,
+      shown: const Duration(seconds: 4),
+    );
+    return null;
   }
 
-  bool _intercept(ComposerMessage message) =>
-      _interceptSideQuestion(message) ||
-      _interceptFork(message) ||
-      _interceptMcp(message);
+  bool get _usesCliPanels => const {
+    'codex',
+    'antigravity',
+    'antigravity-acp',
+  }.contains(_session.agentId);
 
+  bool? _intercept(ComposerMessage message) {
+    if (_interceptSideQuestion(message) || _interceptFork(message)) return true;
+    final text = message.text.trim();
+    if (text.startsWith('/$_mcpCommand')) return _interceptMcp(message);
+    if (!_usesCliPanels) return false;
+    if (text == '/context' && _session.context != null) {
+      if (!_contextPanelOpen) _toggleContextPanel();
+      return message.images.isEmpty ? true : null;
+    }
+    if (text == '/diff' && widget.onShowChanges != null) {
+      widget.onShowChanges!();
+      return message.images.isEmpty ? true : null;
+    }
+    if (_session.agentId != 'codex' ||
+        !RegExp(r'^/plan(?:\s|$)').hasMatch(text)) {
+      return false;
+    }
+    final body = text.substring('/plan'.length).trimLeft();
+    final modes = _session.modes;
+    final exit = body == 'off';
+    final hasAttachments =
+        message.images.isNotEmpty || message.mentions.isNotEmpty;
+    if (exit && modes?.selected.id != 'plan') {
+      return hasAttachments ? null : true;
+    }
+    final target = exit ? _beforePlan : 'plan';
+    final option = modes?.options.where((o) => o.id == target).firstOrNull;
+    if (!_session.isStreaming && modes != null && option != null) {
+      if (!exit && modes.selected.id != 'plan') _beforePlan = modes.selected.id;
+      modes.onSelected(option);
+      if (_session.modes?.selected.id == target) {
+        if (exit) return hasAttachments ? null : true;
+        if (body.isEmpty && !hasAttachments) return true;
+        return _sendPlanBody(message, text, body);
+      }
+    }
+    showUndoToast(
+      context,
+      context.l10n.planSwitchUnavailable,
+      shown: const Duration(seconds: 4),
+    );
+    return null;
+  }
+
+  String _beforePlan = 'agent';
+
+  bool? _sendPlanBody(ComposerMessage message, String text, String body) {
+    // Never turn inline text into a second command, especially !shell.
+    final sent = _session.send(
+      ComposerMessage(
+        text: body.startsWith('/') || body.startsWith('!') ? text : body,
+        mentions: message.mentions,
+        images: message.images,
+      ),
+      editor: widget.openEditor,
+      from: UserPlace.computer,
+      fromUser: true,
+    );
+    return sent == null ? null : true;
+  }
+
+  String? _commandAgent;
   List<KernelCommand>? _commandSource;
   List<McpServer>? _mcpSource;
   List<Suggestion> _commands = const [];
@@ -1782,7 +1907,10 @@ class _ChatScreenState extends State<ChatScreen>
                 child: switch (_session.pendingInteraction) {
                   final request? => InteractionPanel(
                     key: ObjectKey(request),
-                    stateKey: _session,
+                    // A reconnected server can reuse the previous form ID.
+                    stateKey: request is QuestionRequest && request.isForm
+                        ? request
+                        : _session,
                     request: request,
                     onAnswer: _answer,
                   ),
@@ -1988,6 +2116,10 @@ class _ChatScreenState extends State<ChatScreen>
               servers: servers,
               onClose: _toggleMcpPanel,
               onRefresh: _session.refreshMcpServers,
+              onConfigure: switch (CustomizeOpener.maybeOf(context)) {
+                final open? => () => open(CustomizationKind.mcps),
+                null => null,
+              },
               onSetEnabled: _session.setMcpServerEnabled,
               onReconnect: _session.reconnectMcpServer,
               onSignIn: (server) => unawaited(_signInMcpServer(server)),
@@ -2004,7 +2136,16 @@ class _ChatScreenState extends State<ChatScreen>
               onMove: _session.moveQueued,
               onEdit: (id) => unawaited(_session.editQueued(id)),
               onSendNow: _session.sendQueuedNow,
-              onRemove: _session.cancelQueued,
+              onRemove: (id) async {
+                final cancelled = await _session.cancelQueued(id);
+                if (!cancelled && mounted) {
+                  showUndoToast(
+                    context,
+                    context.l10n.queuedWithdrawFailed,
+                    shown: const Duration(seconds: 4),
+                  );
+                }
+              },
             ),
             _ => null,
           },

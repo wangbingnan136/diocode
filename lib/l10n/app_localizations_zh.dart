@@ -2581,6 +2581,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get toolStopping => '正在停止';
 
   @override
+  String get taskStopUnconfirmed => '未确认停止';
+
+  @override
+  String get taskRetryStop => '重试停止';
+
+  @override
+  String get queuedWithdrawFailed => '无法确认撤回，请先检查消息是否已发送。';
+
+  @override
+  String get queuedDeliveryUnknown => '未收到送达确认，请检查对话后再决定是否重发。';
+
+  @override
   String get toolStopped => '已停止';
 
   @override
@@ -3414,6 +3426,15 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get planSwitchUnavailable => '当前无法切换到计划模式。请等待本轮结束后重试，草稿已保留。';
+
+  @override
+  String get mcpConfigure => '添加或配置 MCP 服务器';
+
+  @override
+  String get mcpCheckCommand => '请对照列表检查服务器名称和操作，草稿已保留。';
+
+  @override
   String get mcpServers => 'MCP 服务器';
 
   @override
@@ -3447,6 +3468,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mcpSignIn => '登录';
+
+  @override
+  String get mcpSigningIn => '登录中';
+
+  @override
+  String get mcpCancelSignIn => '取消登录';
+
+  @override
+  String get mcpSignInFailed => '无法打开 MCP 登录页面，请刷新服务器列表后重试。';
 
   @override
   String get mcpEnable => '启用';
@@ -3488,7 +3518,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String queuedMessages(int count) {
-    return '$count 条排队中 · 当前任务结束后依次发送';
+    return '$count 条消息排队中 · 将按顺序发送';
   }
 
   @override

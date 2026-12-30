@@ -2913,6 +2913,7 @@ class ClaudeTranslator {
         _taskEnded(
           message['task_id'] as String,
           _taskStatus(message['status']) ?? CommandStatus.succeeded,
+          stopped: const {'stopped', 'killed'}.contains(message['status']),
           toolUseId: message['tool_use_id'] as String?,
           summary: _string(message['summary']),
           outputFile: _string(message['output_file']),
@@ -3023,6 +3024,7 @@ class ClaudeTranslator {
   void _taskEnded(
     String taskId,
     CommandStatus status, {
+    bool stopped = false,
     String? toolUseId,
     String? summary,
     String? outputFile,
@@ -3034,6 +3036,7 @@ class ClaudeTranslator {
     if (_tasks[taskId] case final task?) {
       _tasks[taskId] = task.copyWith(
         status: status,
+        stopState: stopped ? TaskStopState.stopped : null,
         summary: summary,
         outputFile: outputFile,
       );

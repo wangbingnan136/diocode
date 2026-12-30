@@ -123,7 +123,8 @@ class ChatComposer extends StatefulWidget {
 
   /// Takes a message the app handles itself, never the agent's (a side
   /// question, say): true when it was, and what is typed is gone.
-  final bool Function(ComposerMessage message)? onIntercept;
+  /// Null keeps the draft without submitting it.
+  final bool? Function(ComposerMessage message)? onIntercept;
   final VoidCallback? onCancel;
 
   /// Group of a [TapRegion] around this composer: its menus, which open in
@@ -845,6 +846,7 @@ class ChatComposerState extends State<ChatComposer>
     if (unreferred.isNotEmpty) {
       text = [unreferred.map(imageReference).join(' '), text].join(' ');
     }
+    if (_controller.text.trim().isNotEmpty) text = '\n\n$text';
     final content = composerContentFromText(
       text,
       ComposerVocabulary.read(context),
@@ -1778,13 +1780,13 @@ class ChatComposerState extends State<ChatComposer>
     final message = _buildMessage();
     if (message.text.isEmpty && message.images.isEmpty) return;
     _cancelPolish();
-    if (widget.onIntercept case final intercept? when intercept(message)) {
-      _pool = {};
-      _controller.clear();
-      _leaveHistory();
-      _saveDraft();
-      _dismissedTrigger = null;
-      return;
+    if (widget.onIntercept case final intercept?) {
+      final handled = intercept(message);
+      if (handled == null) return;
+      if (handled) {
+        clear();
+        return;
+      }
     }
     if (widget.onSubmit case final onSubmit?) {
       onSubmit(message);

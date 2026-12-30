@@ -524,6 +524,11 @@ abstract final class PluginEventCodec {
       _text(map, 'description'),
       _iconFor(_optional(map, 'icon'), Icons.terminal_rounded),
       argumentHint: _text(map, 'argumentHint'),
+      subcommands: map.containsKey('subcommands')
+          ? (map['subcommands'] is List
+                ? (map['subcommands'] as List).whereType<String>().toSet()
+                : const <String>{})
+          : null,
     );
   }
 

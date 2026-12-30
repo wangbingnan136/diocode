@@ -232,10 +232,16 @@ class _TerminalPreviewState extends State<TerminalPreview> {
     final l10n = context.l10n;
     final task = widget.task;
     final status = switch (task.status) {
+      CommandStatus.running when task.stopState == TaskStopState.stopping =>
+        l10n.toolStopping,
+      CommandStatus.running when task.stopState == TaskStopState.unconfirmed =>
+        l10n.taskStopUnconfirmed,
       CommandStatus.running => l10n.stripRunningElapsed(
         DateTime.now().difference(task.startedAt).inSeconds,
       ),
       CommandStatus.succeeded => l10n.sidePanelTaskCompleted,
+      CommandStatus.failed when task.stopState == TaskStopState.stopped =>
+        l10n.toolStopped,
       CommandStatus.failed => l10n.sidePanelTaskFailed,
     };
     return Column(
@@ -276,9 +282,13 @@ class _TerminalPreviewState extends State<TerminalPreview> {
               if (_canStop || (_running && !task.stoppable))
                 IdeActionButton(
                   icon: Codicons.debugStop,
-                  tooltip: _canStop
-                      ? l10n.chatStop
-                      : l10n.termStopTaskUnsupported,
+                  tooltip: switch (task.stopState) {
+                    TaskStopState.stopped => l10n.toolStopped,
+                    TaskStopState.stopping => l10n.toolStopping,
+                    TaskStopState.unconfirmed => l10n.taskRetryStop,
+                    null =>
+                      _canStop ? l10n.chatStop : l10n.termStopTaskUnsupported,
+                  },
                   onPressed: _canStop ? widget.onStop : null,
                 ),
             ],

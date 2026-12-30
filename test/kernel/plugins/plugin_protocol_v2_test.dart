@@ -1116,6 +1116,9 @@ void main() {
       });
       addTearDown(sub.cancel);
 
+      final initialized = transport.messages.firstWhere(
+        (msg) => (msg['response'] as Map?)?['request_id'] == 'init-1',
+      );
       transport.write({
         'type': 'control_request',
         'request_id': 'init-1',
@@ -1124,7 +1127,7 @@ void main() {
           'sdkMcpServers': ['baocode'],
         },
       });
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await initialized.timeout(const Duration(seconds: 5));
 
       expect(createParams, isNotNull);
       expect((createParams!['resume'] as Map?)?['id'], 'agy-legacy-9');

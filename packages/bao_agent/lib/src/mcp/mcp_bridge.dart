@@ -305,6 +305,7 @@ class McpBridge {
         entry.server
           ..status = 'disabled'
           ..error = null;
+        unawaited(_cancelSignIn(entry.server));
         unawaited(_disconnect(entry));
       } else if (entry.server.status == 'disabled') {
         entry.server
@@ -353,25 +354,41 @@ class McpBridge {
   /// Starts [name] anew.
   Future<void> reconnect(String name) async {
     final entry = _named(name);
+    await _cancelSignIn(entry.server);
     await _disconnect(entry);
     await _tryConnect(entry);
   }
 
+  Future<void> _cancelSignIn(McpServer server) async {
+    final url = server.urlIn(_environment);
+    if (url != null) await _oauth?.cancel(McpOAuth.keyOf(server.name, url));
+  }
+
   /// Begins signing in to [name]: the page the user is to open, or null when
   /// it needs no sign-in. [onSignedIn] once it is connected with it.
-  Future<Uri?> authenticate(String name, {void Function()? onSignedIn}) async {
+  Future<Uri?> authenticate(
+    String name, {
+    void Function()? onSignedIn,
+    void Function()? onFinished,
+  }) async {
     final server = _named(name).server;
     final url = server.urlIn(_environment);
-    if (url == null) return null;
-    return _oauth?.begin(
+    if (url == null || _closed || isServerDisabled(name)) return null;
+    final page = await _oauth?.begin(
       name,
       url,
       resourceMetadata: server.resourceMetadata,
       onSignedIn: (error) {
+        onFinished?.call();
         if (error != null || _closed) return;
         unawaited(reconnect(name).then((_) => onSignedIn?.call()));
       },
     );
+    if (_closed || isServerDisabled(name)) {
+      await _cancelSignIn(server);
+      return null;
+    }
+    return page;
   }
 
   /// [statuses] says why, where it fails.
@@ -557,7 +574,13 @@ class McpBridge {
 
   Map<String, Object?> _statusOf(_BridgedServer entry) {
     final server = entry.server;
-    final status = isServerDisabled(server.name) ? 'disabled' : server.status;
+    final url = server.urlIn(_environment);
+    final status = isServerDisabled(server.name)
+        ? 'disabled'
+        : url != null &&
+              _oauth?.signingIn(McpOAuth.keyOf(server.name, url)) == true
+        ? 'signing-in'
+        : server.status;
     final safeUrl = _redactedUrl(asString(server.config['url']));
     return {
       'name': server.name,
@@ -930,6 +953,7 @@ class McpBridge {
     if (_closed) return;
     _closed = true;
     await Future.wait([
+      if (_oauth != null) _oauth.close(),
       for (final entry in _servers.values) _disconnect(entry),
     ]);
   }

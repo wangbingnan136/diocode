@@ -90,6 +90,7 @@ class RemotePluginSessionBridge {
   const RemotePluginSessionBridge({
     required this.loadBrief,
     required this.loadMcpServers,
+    required this.mcpControls,
     required this.onFlagSettingsChanged,
     required this.writeHandoff,
     required this.close,
@@ -97,6 +98,7 @@ class RemotePluginSessionBridge {
 
   final Future<Map<String, Object?>?> Function() loadBrief;
   final Future<List<Map<String, Object?>>> Function() loadMcpServers;
+  final RemoteMcpControls mcpControls;
   final Future<void> Function(Map<String, Object?> merged)
   onFlagSettingsChanged;
   final Future<String?> Function(String markdown) writeHandoff;
@@ -869,6 +871,8 @@ class RemotePluginHost implements RemotePluginBridge {
     };
 
     final mcpToken = _nextToken();
+    late final RemoteMcpControls controls;
+    final signIns = <String, String?>{};
     RemoteClient? mcpClient;
     String? mcpSessionId;
     Future<List<Map<String, Object?>>>? openingMcp;
@@ -970,8 +974,14 @@ class RemotePluginHost implements RemotePluginBridge {
       return out;
     }
 
+    Future<void> closeSignIn(String attempt) async {
+      if (signIns.remove(attempt) case final id?) await closeLoopback(id);
+    }
+
     Future<void> closeMcpSession() async {
       transportClosed = true;
+      controls.ask = null;
+      controls.refresh = null;
       final tracked = _mcpSessions.remove(mcpToken);
       final client = tracked?.client ?? mcpClient;
       final activeSessionId = tracked?.sessionId ?? mcpSessionId;
@@ -979,6 +989,7 @@ class RemotePluginHost implements RemotePluginBridge {
       mcpSessionId = null;
       await Future.wait([
         closeMcpForwards(),
+        for (final attempt in signIns.keys.toList()) closeSignIn(attempt),
         if (client != null && activeSessionId != null && !client.peer.isClosed)
           client.pluginMcpClose(activeSessionId).catchError((Object _) {}),
       ]);
@@ -1070,6 +1081,7 @@ class RemotePluginHost implements RemotePluginBridge {
                 disabledTools: disabledTools,
                 deniedRules: deniedRules,
                 excludeServers: excludeServers,
+                interactive: controls.ask != null && !remoteLaunch.approvesAll,
                 env: proxyEnv.isEmpty ? null : proxyEnv,
               );
               if (opened == null) {
@@ -1094,6 +1106,37 @@ class RemotePluginHost implements RemotePluginBridge {
               }
               mcpClient = client;
               mcpSessionId = openedSessionId;
+              final bound = client;
+              client.bindPluginMcp(
+                openedSessionId,
+                elicit: (server, params, cancelled) async {
+                  if (transportClosed ||
+                      excludeServers.contains(server) ||
+                      remoteLaunch.approvesAll ||
+                      mcpClient != bound ||
+                      mcpSessionId != openedSessionId) {
+                    return const {'action': 'cancel'};
+                  }
+                  final ask = controls.ask;
+                  if (ask == null) return const {'action': 'cancel'};
+                  return ask(server, params, cancelled);
+                },
+                authDone: (attempt) {
+                  if (!signIns.containsKey(attempt) || mcpClient != bound) {
+                    return;
+                  }
+                  unawaited(closeSignIn(attempt));
+                  unawaited(controls.refresh?.call());
+                },
+              );
+              unawaited(
+                bound.peer.done.then((_) async {
+                  if (mcpClient != bound) return;
+                  for (final attempt in signIns.keys.toList()) {
+                    await closeSignIn(attempt);
+                  }
+                }),
+              );
               _mcpSessions[mcpToken] = (
                 host: hostName,
                 client: client,
@@ -1303,7 +1346,77 @@ class RemotePluginHost implements RemotePluginBridge {
       }
     }
 
+    controls = RemoteMcpControls((action, server, enabled) async {
+      if (transportClosed || excludeServers.contains(server)) return null;
+      if (mcpSessionId == null || mcpClient?.peer.isClosed != false) {
+        await loadMcpServers();
+      }
+      final client = mcpClient;
+      final id = mcpSessionId;
+      if (transportClosed ||
+          client == null ||
+          id == null ||
+          _mcpSessions[mcpToken]?.client != client) {
+        return null;
+      }
+      final login = action == 'mcp_authenticate';
+      final attempt = login ? _nextToken() : null;
+      if (attempt != null) signIns[attempt] = null;
+      try {
+        final reply = await client.pluginMcpAction(
+          id,
+          action,
+          server: server,
+          enabled: enabled,
+          attempt: attempt,
+        );
+        if (transportClosed ||
+            mcpClient != client ||
+            client.peer.isClosed ||
+            _mcpSessions[mcpToken]?.sessionId != id) {
+          throw StateError('MCP session closed');
+        }
+        if (attempt == null) return reply;
+        final raw = reply?['authUrl'];
+        if (raw == null) {
+          signIns.remove(attempt);
+          return reply;
+        }
+        final url = raw is String ? Uri.tryParse(raw) : null;
+        final redirect = url?.queryParameters['redirect_uri'];
+        final callback = redirect == null ? null : Uri.tryParse(redirect);
+        if (url == null ||
+            url.scheme != 'https' ||
+            url.userInfo.isNotEmpty ||
+            url.host.isEmpty ||
+            callback == null ||
+            callback.scheme != 'http' ||
+            callback.host != 'localhost' ||
+            callback.userInfo.isNotEmpty ||
+            !callback.hasPort ||
+            callback.port <= 0 ||
+            callback.port > 65535 ||
+            callback.path != '/callback') {
+          throw const FormatException('Invalid MCP sign-in callback');
+        }
+        final forward = await forwardLoopbackForHost(sshHost, callback.port);
+        if (!signIns.containsKey(attempt) ||
+            transportClosed ||
+            client.peer.isClosed ||
+            mcpClient != client ||
+            _mcpSessions[mcpToken]?.sessionId != id) {
+          await closeLoopback(forward.id);
+          throw StateError('MCP sign-in ended');
+        }
+        signIns[attempt] = forward.id;
+        return reply;
+      } on Object {
+        if (attempt != null) await closeSignIn(attempt);
+        rethrow;
+      }
+    });
     return RemotePluginSessionBridge(
+      mcpControls: controls,
       loadBrief: loadBrief,
       loadMcpServers: loadMcpServers,
       onFlagSettingsChanged: onFlagSettingsChanged,
@@ -1358,6 +1471,7 @@ class RemotePluginHost implements RemotePluginBridge {
         isRemote: true,
         briefLoader: sessionBridge.loadBrief,
         mcpServersLoader: sessionBridge.loadMcpServers,
+        remoteControls: sessionBridge.mcpControls,
         onFlagSettingsChanged: sessionBridge.onFlagSettingsChanged,
         createKernel: (context) {
           final session = _sessionFactory != null

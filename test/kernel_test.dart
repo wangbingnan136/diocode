@@ -199,6 +199,31 @@ class FakeCli implements ClaudeCodeTransport {
   Future<void> get exited async {}
 }
 
+class _DelayedServersCli extends FakeCli {
+  final requestsHeld = <String>[];
+  @override
+  void write(Map<String, Object?> message) {
+    if ((message['request'] as Map?)?['subtype'] == 'mcp_status') {
+      requestsHeld.add(message['request_id']! as String);
+    } else {
+      super.write(message);
+    }
+  }
+
+  void reply(int index, String status) => push({
+    'type': 'control_response',
+    'response': {
+      'request_id': requestsHeld[index],
+      'subtype': 'success',
+      'response': {
+        'mcpServers': [
+          {'name': 'docs', 'status': status},
+        ],
+      },
+    },
+  });
+}
+
 class _GatedSettingsCli extends FakeCli {
   final _pending = <Map<String, Object?>>[];
 
@@ -335,6 +360,58 @@ List<String> shown(Transcript transcript) => [
 ].where((line) => line.isNotEmpty).toList();
 
 void main() {
+  test(
+    'goal controls use declared actions and ignore argument hints',
+    () async {
+      final cli = FakeCli(
+        answers: const {
+          'initialize': {
+            'commands': [
+              {
+                'name': 'goal',
+                'argumentHint': 'pause and resume',
+                'subcommands': ['pause'],
+              },
+            ],
+          },
+        },
+      );
+      late final KernelDescriptor descriptor;
+      descriptor = KernelDescriptor(
+        id: 'demo',
+        label: 'Demo',
+        icon: Icons.terminal,
+        description: '',
+        create: (ctx) =>
+            ClaudeCodeKernel(descriptor, ctx, start: (_) async => cli),
+      );
+      final session = ChatSession(
+        kernel: descriptor,
+        kernels: [descriptor],
+        historyCount: 0,
+      );
+      addTearDown(session.dispose);
+      session.send(const ComposerMessage(text: 'hello'));
+      await pumpEventQueue();
+      expect(session.pauseGoal, isNotNull);
+      expect(session.resumeGoal, isNull);
+      cli.push({
+        'type': 'system',
+        'subtype': 'commands_changed',
+        'commands': [
+          {
+            'name': 'goal',
+            'argumentHint': 'unrelated',
+            'subcommands': ['resume'],
+          },
+        ],
+      });
+      await pumpEventQueue();
+      expect(session.pauseGoal, isNull);
+      expect(session.resumeGoal, isNotNull);
+    },
+  );
+
   test("BaoCode's own core for Antigravity's: the session's model, or one "
       'its roles pick', () async {
     Future<bool> builtinCore(Map<String, Object?> roles, String model) async {
@@ -3861,7 +3938,7 @@ void main() {
         start: (_) async => cli,
         openLink: (url) async {
           opened.add(url);
-          return true;
+          return !url.contains('unavailable.test');
         },
       );
       final transcript = Transcript();
@@ -3955,6 +4032,7 @@ void main() {
         'https://github.com/login/oauth?x=1',
       );
       kernel.answer('e3', const ApprovalAnswer(ApprovalDecision.allowOnce));
+      await pumpEventQueue();
       expect(cli.responses.last, {'action': 'accept'});
       expect(opened, ['https://github.com/login/oauth?x=1']);
       elicit('e4', {'mode': 'url', 'message': 'Again', 'url': 'https://x'});
@@ -3962,6 +4040,24 @@ void main() {
       kernel.answer('e4', const ApprovalAnswer(ApprovalDecision.deny));
       expect(cli.responses.last, {'action': 'decline'});
       expect(opened, hasLength(1));
+
+      elicit('bad', {'mode': 'url', 'url': 'file:///private/example'});
+      await pumpEventQueue();
+      expect(cli.responses.last, {'action': 'cancel'});
+      expect(transcript.pendingInteraction, isNull);
+      expect(opened, hasLength(1));
+      elicit('broken', {'mode': 'url', 'url': 'https://unavailable.test'});
+      await pumpEventQueue();
+      kernel.answer('broken', const ApprovalAnswer(ApprovalDecision.allowOnce));
+      await pumpEventQueue();
+      expect(cli.responses.last, {'action': 'cancel'});
+      expect(opened, hasLength(2));
+      elicit('malformed', {
+        'requested_schema': {'required': true},
+      });
+      await pumpEventQueue();
+      expect(transcript.pendingInteraction, isNull);
+      expect(cli.responses.last, {'action': 'cancel'});
 
       // Withdrawn by the CLI: no longer shown.
       elicit('e5', {'message': 'Sure?'});
@@ -4119,6 +4215,34 @@ void main() {
         expect(queued(), isEmpty);
       });
     }
+
+    test(
+      'a ready transport lost with a queue keeps unsent messages in order',
+      () async {
+        final cli = FakeCli();
+        final (:kernel, :transcript, events: _) = claude(cli);
+        addTearDown(kernel.dispose);
+        kernel
+          ..send(const KernelTurn(id: 'a', text: 'first'))
+          ..send(const KernelTurn(id: 'b', text: 'possibly sent'))
+          ..send(const KernelTurn(id: 'c', text: 'never sent'))
+          ..send(const KernelTurn(id: 'd', text: 'withdraw later'));
+        await pumpEventQueue();
+        expect(cli.users.map((m) => m['uuid']), ['a', 'b']);
+        cli.push(ClaudeExit.message(1, 'Disconnected'));
+        await pumpEventQueue();
+        expect(transcript.queued.map((q) => q.$1), ['c', 'd']);
+        expect(shown(transcript), contains('user: possibly sent'));
+        expect(
+          shown(transcript).join(' '),
+          contains('Delivery could not be confirmed'),
+        );
+        expect(await kernel.cancelQueued('d'), isTrue);
+        kernel.send(const KernelTurn(id: 'e', text: 'after reconnect'));
+        await pumpEventQueue();
+        expect(cli.users.map((m) => m['uuid']), ['a', 'b', 'c', 'e']);
+      },
+    );
 
     test('a CLI gone before it is ready leaves the queue, but for what was '
         'taken back', () async {
@@ -6907,6 +7031,52 @@ void main() {
         },
       );
 
+      test(
+        'project commands and goal actions do not leak into a new session',
+        () async {
+          final previous = KernelPluginManager.current;
+          final manager = FakeAntigravityPluginManager();
+          KernelPluginManager.current = manager;
+          addTearDown(() {
+            KernelPluginManager.current = previous;
+            manager.dispose();
+          });
+          const model = {'model': '@plugin:antigravity/default'};
+          final a = claude(
+            FakeCli(
+              answers: {
+                'initialize': {
+                  'commands': [
+                    {'name': 'workspace-a', 'description': 'A only'},
+                    {
+                      'name': 'goal',
+                      'description': 'Goal',
+                      'subcommands': ['pause'],
+                    },
+                  ],
+                },
+              },
+            ),
+            context: const KernelContext(cwd: '/project-a', settings: model),
+          ).kernel;
+          addTearDown(a.dispose);
+          a.prepare();
+          await pumpEventQueue();
+          expect(a.commands.map((c) => c.name), contains('workspace-a'));
+          final b = claude(
+            FakeCli(),
+            context: const KernelContext(cwd: '/project-b', settings: model),
+          ).kernel;
+          addTearDown(b.dispose);
+          expect(
+            b.commands.where(
+              (c) => c.name == 'workspace-a' || c.name == 'goal',
+            ),
+            isEmpty,
+          );
+        },
+      );
+
       test('on Antigravity plugin, Claude limits are hidden and plugin quota is used', () async {
         final previousPlugins = KernelPluginManager.current;
         KernelPluginManager.current = FakeAntigravityPluginManager();
@@ -8625,6 +8795,21 @@ void main() {
       expect(page, Uri.parse('https://example.com/authorize'));
       expect(cli.requests('mcp_authenticate').single['serverName'], 'linear');
       kernel.dispose();
+    });
+
+    test('late MCP snapshots cannot overwrite a newer refresh', () async {
+      final cli = _DelayedServersCli();
+      final (:kernel, transcript: _, events: _) = claude(cli);
+      addTearDown(kernel.dispose);
+      kernel.refreshMcpServers();
+      await pumpEventQueue();
+      kernel.refreshMcpServers();
+      await pumpEventQueue();
+      cli.reply(1, 'connected');
+      await pumpEventQueue();
+      cli.reply(0, 'failed');
+      await pumpEventQueue();
+      expect(kernel.mcpServers!.single.status, McpServerStatus.connected);
     });
 
     test('a foreground subagent can move to the background', () async {

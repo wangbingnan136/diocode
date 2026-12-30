@@ -87,6 +87,7 @@ class KernelCommand {
     this.description,
     this.icon, {
     this.argumentHint = '',
+    this.subcommands,
   });
 
   final String name;
@@ -95,6 +96,9 @@ class KernelCommand {
 
   /// What may follow it, e.g. `[low|medium|high]`.
   final String argumentHint;
+
+  /// Machine-readable actions. Null means the older command format.
+  final Set<String>? subcommands;
 }
 
 /// A file the kernel offers for an `@mention`, relative to the project.
@@ -488,7 +492,14 @@ class KernelActivity {
 }
 
 /// Where an MCP server stands, as its kernel reports it.
-enum McpServerStatus { connected, pending, failed, needsAuth, disabled }
+enum McpServerStatus {
+  connected,
+  pending,
+  failed,
+  needsAuth,
+  disabled,
+  signingIn,
+}
 
 /// An MCP server a kernel uses: tools it adds, and whether it is up.
 class McpServer {
@@ -513,6 +524,12 @@ class McpServer {
 
   /// The names of its tools, once connected.
   final List<String> tools;
+
+  static bool canOpenLink(Uri? url) =>
+      url != null &&
+      url.host.isNotEmpty &&
+      url.userInfo.isEmpty &&
+      (url.scheme == 'https' || url.scheme == 'http');
 
   bool get needsAttention =>
       status == McpServerStatus.failed || status == McpServerStatus.needsAuth;
@@ -568,6 +585,7 @@ class KernelTask {
     this.toolUseId,
     this.background = true,
     this.stoppable = true,
+    this.stopState,
     this.summary,
     this.outputFile,
   });
@@ -585,6 +603,7 @@ class KernelTask {
 
   /// Whether the user can stop this task directly from the UI via `stop_task`.
   final bool stoppable;
+  final TaskStopState? stopState;
 
   /// Its last progress line, or how it ended.
   final String? summary;
@@ -597,6 +616,7 @@ class KernelTask {
     String? summary,
     bool? background,
     bool? stoppable,
+    TaskStopState? stopState,
     String? description,
     String? outputFile,
   }) => KernelTask(
@@ -608,12 +628,15 @@ class KernelTask {
     toolUseId: toolUseId,
     background: background ?? this.background,
     stoppable: stoppable ?? this.stoppable,
+    stopState: stopState ?? this.stopState,
     summary: summary ?? this.summary,
     outputFile: outputFile ?? this.outputFile,
   );
 }
 
 enum KernelTaskKind { command, agent, other }
+
+enum TaskStopState { stopping, unconfirmed, stopped }
 
 // --- Goal -----------------------------------------------------------------------
 
@@ -756,9 +779,13 @@ class QuestionRequest extends InteractionRequest {
     required super.id,
     required super.title,
     required this.questions,
+    this.isForm = false,
   });
 
   final List<Question> questions;
+
+  /// Cancelling a form discards even the fields already filled in.
+  final bool isForm;
 }
 
 /// What an approval is for, as the user should see it.

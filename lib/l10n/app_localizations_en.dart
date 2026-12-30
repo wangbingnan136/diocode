@@ -2655,6 +2655,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get toolStopping => 'Stopping';
 
   @override
+  String get taskStopUnconfirmed => 'Stop unconfirmed';
+
+  @override
+  String get taskRetryStop => 'Retry stop';
+
+  @override
+  String get queuedWithdrawFailed =>
+      'Could not confirm withdrawal. Check whether the message was sent.';
+
+  @override
+  String get queuedDeliveryUnknown =>
+      'Delivery could not be confirmed. Check the conversation before resending.';
+
+  @override
   String get toolStopped => 'Stopped';
 
   @override
@@ -3517,6 +3531,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get planSwitchUnavailable =>
+      'Cannot switch Plan mode now. Try again when idle. Your draft has been kept.';
+
+  @override
+  String get mcpConfigure => 'Add or configure MCP servers';
+
+  @override
+  String get mcpCheckCommand =>
+      'Check the server name and action against the list. Your draft is still here.';
+
+  @override
   String get mcpServers => 'MCP servers';
 
   @override
@@ -3550,6 +3575,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mcpSignIn => 'Sign in';
+
+  @override
+  String get mcpSigningIn => 'Signing in';
+
+  @override
+  String get mcpCancelSignIn => 'Cancel sign-in';
+
+  @override
+  String get mcpSignInFailed =>
+      'Couldn’t open the MCP sign-in page. Refresh the server list and try again.';
 
   @override
   String get mcpEnable => 'Enable';
@@ -3595,10 +3630,10 @@ class AppLocalizationsEn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count queued',
-      one: '1 queued',
+      other: '$count messages queued',
+      one: '1 message queued',
     );
-    return '$_temp0 · sent when the agent is done';
+    return '$_temp0';
   }
 
   @override

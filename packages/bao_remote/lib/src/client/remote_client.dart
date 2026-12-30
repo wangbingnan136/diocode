@@ -372,6 +372,23 @@ class RemoteClient {
         outputChunk: args['outputChunk'] as String?,
       ));
     };
+    peer.handlers[RemoteProtocol.pluginMcpElicit] = (params, call) async {
+      final args = _map(params);
+      final ask = _mcpPrompts[args['sessionId']];
+      if (ask == null || args['server'] is! String || args['params'] is! Map) {
+        return const {'action': 'cancel'};
+      }
+      return ask(
+        args['server'] as String,
+        _map(args['params']),
+        call.cancelled,
+      );
+    };
+    handlers[RemoteProtocol.pluginMcpAuthDone] = (params) {
+      final args = _map(params);
+      final attempt = args['attempt'];
+      if (attempt is String) _mcpAuthDone[args['sessionId']]?.call(attempt);
+    };
     peer.handlers[RemoteProtocol.cliOpen] = (params, _) async {
       final args = _map(params);
       final open = onCode;
@@ -431,6 +448,8 @@ class RemoteClient {
 
   /// The connection is gone: what runs there is lost to the app.
   void _lost() {
+    _mcpPrompts.clear();
+    _mcpAuthDone.clear();
     for (final stream in [..._streams.values]) {
       stream.add(const _StreamEvent.error(RpcClosed()));
     }
@@ -1659,6 +1678,7 @@ class RemoteClient {
     Map<String, Set<String>> disabledTools = const {},
     Set<String>? deniedRules,
     List<String> excludeServers = const [],
+    bool interactive = false,
     Map<String, String>? env,
   }) async {
     try {
@@ -1678,6 +1698,7 @@ class RemoteClient {
             },
           if (deniedRules != null) 'deniedRules': deniedRules.toList(),
           if (excludeServers.isNotEmpty) 'excludeServers': excludeServers,
+          if (interactive) 'interactive': true,
           if (env != null && env.isNotEmpty) 'env': env,
         }),
       );
@@ -1728,10 +1749,64 @@ class RemoteClient {
     }
   }
 
+  final _mcpPrompts =
+      <
+        String,
+        Future<Map<String, Object?>> Function(
+          String server,
+          Map<String, Object?> params,
+          Future<void> cancelled,
+        )
+      >{};
+  final _mcpAuthDone = <String, void Function(String)>{};
+
+  /// Forms and OAuth completion stay with the transport that opened the bridge.
+  void bindPluginMcp(
+    String sessionId, {
+    Future<Map<String, Object?>> Function(
+      String,
+      Map<String, Object?>,
+      Future<void>,
+    )?
+    elicit,
+    void Function(String)? authDone,
+  }) {
+    if (elicit != null) _mcpPrompts[sessionId] = elicit;
+    if (authDone != null) _mcpAuthDone[sessionId] = authDone;
+  }
+
+  Future<Map<String, Object?>?> pluginMcpAction(
+    String sessionId,
+    String action, {
+    String? server,
+    bool? enabled,
+    String? attempt,
+  }) async {
+    try {
+      final response = _map(
+        await peer
+            .request(RemoteProtocol.pluginMcpAction, {
+              'sessionId': sessionId,
+              'action': action,
+              'server': ?server,
+              'enabled': ?enabled,
+              'attempt': ?attempt,
+            })
+            .timeout(const Duration(seconds: 45)),
+      );
+      return response['found'] == true ? response : null;
+    } on Object catch (error) {
+      if (_isMethodNotFound(error)) return null;
+      rethrow;
+    }
+  }
+
   /// Closes the remote MCP bridge session [sessionId] and all of its upstream
   /// connections. Silently ignored when the server does not implement
   /// [RemoteProtocol.pluginMcpClose].
   Future<void> pluginMcpClose(String sessionId) async {
+    _mcpPrompts.remove(sessionId);
+    _mcpAuthDone.remove(sessionId);
     try {
       await _call<void>(RemoteProtocol.pluginMcpClose, {
         'sessionId': sessionId,

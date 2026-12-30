@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:bao_remote/protocol.dart' show RemoteException, RpcError;
+
 import '../agent_kernel.dart';
 import '../kernel_event.dart';
 import '../kernel_types.dart';
@@ -62,6 +64,8 @@ class PluginKernel
   final Map<String, String> _pendingSettings = {};
   final Map<String, ({String id, String? model})> _pendingSelects = {};
   final Set<String> _sentTurnIds = {};
+  Future<bool>? _modeReady;
+  String? _retryMode;
   final Set<String> _activeTurnIds = {};
   final Completer<void> _stopped = Completer<void>();
 
@@ -211,6 +215,10 @@ class PluginKernel
       return;
     }
     try {
+      if (!await _waitForMode()) {
+        throw StateError('Mode change failed. Please retry your message.');
+      }
+      if (_disposed) return;
       await process.request('session/send', {
         'instanceId': instanceId,
         'turn': PluginEventCodec.encodeTurn(turn),
@@ -232,17 +240,25 @@ class PluginKernel
 
   @override
   Future<bool> steer(KernelTurn turn) async {
-    // Sent right after the first, which has it start.
     if (_disposed || !await _ensureCreated() || _disposed) return false;
+    if (!await _waitForMode() || _disposed) return false;
+    if (!_sentTurnIds.add(turn.id)) return true;
     try {
       final result = await process.request('session/steer', {
         'instanceId': instanceId,
         'turn': PluginEventCodec.encodeTurn(turn),
-      }, const Duration(seconds: 15));
-      return result is Map && result['steered'] == true;
-    } on Object {
-      return false;
+      }, const Duration(seconds: 75));
+      if (result case {'steered': final bool accepted}) {
+        if (accepted) return true;
+      } else {
+        throw const FormatException('Missing delivery confirmation');
+      }
+    } on RemoteException catch (error) {
+      if (error.code != RpcError.methodNotFound) rethrow;
     }
+    // Only an explicit refusal or an old host permits a second delivery.
+    _sentTurnIds.remove(turn.id);
+    return false;
   }
 
   @override
@@ -385,11 +401,48 @@ class PluginKernel
   /// Sets [model]'s fast-mode value directly (idempotent; does not toggle).
   void setFast(String model, String id) => _fast.selectValue(model, id);
 
+  Future<bool> _waitForMode() async {
+    if (_retryMode case final id?) _selectMode(id);
+    while (_modeReady != null) {
+      final pending = _modeReady!;
+      final applied = await pending;
+      if (_modeReady != pending) continue;
+      _modeReady = null;
+      if (!applied) _retryMode = _pendingSettings['mode'];
+      return applied;
+    }
+    return _retryMode == null;
+  }
+
+  void _selectMode(String id) {
+    _retryMode = null;
+    // A failed or delayed switch must never send a planning prompt as Agent.
+    final previous = _modeReady;
+    _modeReady = () async {
+      if (previous != null) await previous;
+      if (_disposed) return false;
+      try {
+        final reply = await process.request('session/select', {
+          'instanceId': instanceId,
+          'kind': 'mode',
+          'id': id,
+        }, const Duration(seconds: 15));
+        return reply is Map && reply['ok'] == true;
+      } on Object {
+        return false;
+      }
+    }();
+  }
+
   void _select(String kind, String id) {
     _pendingSettings[kind] = id;
     _pendingSelects[kind] = (id: id, model: null);
     emitInfoChanged();
     if (_disposed || !_created) return;
+    if (kind == 'mode') {
+      _selectMode(id);
+      return;
+    }
     unawaited(
       _fireAndIgnore(
         process.request('session/select', {
@@ -481,16 +534,13 @@ class PluginKernel
   bool usageLimitAppliesTo(String model) => _usageLimitApplies;
 
   @override
-  void stopTask(String taskId) {
-    if (_disposed || !_created) return;
-    unawaited(
-      _fireAndIgnore(
-        process.request('session/stopTask', {
-          'instanceId': instanceId,
-          'taskId': taskId,
-        }),
-      ),
-    );
+  Future<bool> stopTask(String taskId) async {
+    if (_disposed || !_created) return false;
+    final result = await process.request('session/stopTask', {
+      'instanceId': instanceId,
+      'taskId': taskId,
+    }, const Duration(seconds: 15));
+    return result is Map && result['ok'] == true;
   }
 
   @override
@@ -702,10 +752,7 @@ class PluginKernel
       };
       if (rawUrl == null || rawUrl.isEmpty) return null;
       final uri = Uri.tryParse(rawUrl);
-      if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
-        return null;
-      }
-      return uri;
+      return McpServer.canOpenLink(uri) ? uri : null;
     } on Object {
       return null;
     }
@@ -819,6 +866,8 @@ class PluginKernel
   }
 
   Future<bool> _create() async {
+    _modeReady = null;
+    _retryMode = null;
     _health = const KernelHealth(KernelHealthStatus.starting);
     emitInfoChanged();
     process.attachSession(
@@ -932,6 +981,10 @@ class PluginKernel
       for (final MapEntry(key: kind, value: pending)
           in _pendingSelects.entries) {
         if (sentSelects[kind] == pending) continue;
+        if (kind == 'mode') {
+          _selectMode(pending.id);
+          continue;
+        }
         unawaited(
           _fireAndIgnore(
             process.request('session/select', {

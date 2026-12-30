@@ -13,6 +13,7 @@ import 'package:baocode/kernel/kernel_types.dart';
 import 'package:baocode/kernel/plugins/kernel_plugin_manager.dart';
 import 'package:baocode/kernel/plugins/kernel_plugin_manager_io.dart';
 import 'package:baocode/kernel/plugins/plugin_claude_transport.dart';
+import 'package:baocode/kernel/plugins/plugin_event_codec.dart';
 import 'package:baocode/kernel/plugins/plugin_kernel.dart';
 import 'package:baocode/kernel/plugins/plugin_mcp_config.dart';
 import 'package:baocode/kernel/plugins/plugin_process.dart';
@@ -402,6 +403,134 @@ void main() {
       initialCapabilities: initialCapabilities,
     );
 
+    for (final mode in [
+      KernelPluginManifest.defaultProtocolMode,
+      KernelPluginManifest.claudeStreamProtocolMode,
+    ]) {
+      test(
+        'disconnecting one MCP server dismisses its forms alone ($mode)',
+        () async {
+          final controls = RemoteMcpControls(
+            (action, server, enabled) async => {},
+          );
+          final transport = await PluginClaudeTransport.start(
+            ClaudeLaunch(cwd: cwd),
+            pluginId: 'demo',
+            label: 'Demo',
+            protocolMode: mode,
+            store: SessionStore(sessionId: 'forms', cwd: cwd),
+            createKernel: (_) => fail('no agent turn is needed'),
+            environment: env,
+            remoteControls: controls,
+          );
+          addTearDown(transport.close);
+          final cancelled = <Object?>[];
+          final sub = transport.messages.listen((m) {
+            if (m['type'] == 'control_cancel_request') {
+              cancelled.add(m['request_id']);
+            }
+          });
+          addTearDown(sub.cancel);
+          final pending = Completer<void>();
+          final first = controls.ask!('one', {
+            'message': 'one?',
+          }, pending.future);
+          final second = controls.ask!('two', {
+            'message': 'two?',
+          }, pending.future);
+          await _control(transport, 'disable', 'mcp_toggle', {
+            'serverName': 'one',
+            'enabled': false,
+          });
+          expect(await first.timeout(const Duration(seconds: 2)), {
+            'action': 'cancel',
+          });
+          expect(cancelled, hasLength(1));
+          await _control(transport, 'reconnect', 'mcp_reconnect', {
+            'serverName': 'two',
+          });
+          expect(await second.timeout(const Duration(seconds: 2)), {
+            'action': 'cancel',
+          });
+          pending.complete();
+          await pumpEventQueue();
+          expect(cancelled.toSet(), hasLength(2));
+        },
+      );
+    }
+
+    test('subcommands are explicit and malformed declarations fail closed', () {
+      KernelCommand decode(Object? value) => PluginEventCodec.decodeCommand({
+        'name': 'goal',
+        'argumentHint': 'pause resume',
+        'subcommands': value,
+      })!;
+      expect(decode(['resume', 'resume', false]).subcommands, {'resume'});
+      expect(decode('pause').subcommands, isEmpty);
+      expect(
+        PluginEventCodec.decodeCommand({
+          'name': 'goal',
+          'argumentHint': 'pause',
+        })!.subcommands,
+        isNull,
+      );
+    });
+
+    test(
+      'a planning turn waits for mode confirmation and fails closed',
+      () async {
+        final pending = Completer<void>();
+        final selecting = Completer<void>();
+        final retrySent = Completer<void>();
+        var sends = 0;
+        final proc = makeProcess((ch, msg) async {
+          final id = msg['id'];
+          if (id == null) return;
+          switch (msg['method']) {
+            case 'initialize':
+              ch.sendResult(id, {'protocolVersion': 2});
+            case 'session/create':
+              ch.sendResult(id, {'sessionId': 'thread'});
+            case 'session/select':
+              if (selecting.isCompleted) {
+                ch.sendResult(id, {'ok': true});
+                break;
+              }
+              selecting.complete();
+              await pending.future;
+              ch.sendResult(id, {'ok': false});
+            case 'session/send':
+              retrySent.complete();
+              sends++;
+              ch.sendResult(id, {'ok': true});
+            default:
+              ch.sendResult(id, {'ok': true});
+          }
+        });
+        addTearDown(proc.stop);
+        final kernel = makeKernel(KernelContext(cwd: cwd), proc);
+        addTearDown(kernel.dispose);
+        expect(await kernel.ensureCreated(), isTrue);
+        final end = kernel.events.where((e) => e is TurnEnded).first;
+        kernel.mode.select('plan');
+        kernel.send(const KernelTurn(id: 'plan-1', text: 'prepare'));
+        await selecting.future.timeout(const Duration(seconds: 3));
+        await pumpEventQueue();
+        expect(sends, 0);
+        pending.complete();
+        expect(
+          (await end.timeout(
+            const Duration(seconds: 3),
+          ) as TurnEnded).interrupted,
+          isTrue,
+        );
+        expect(sends, 0);
+        kernel.send(const KernelTurn(id: 'plan-2', text: 'retry'));
+        await retrySent.future.timeout(const Duration(seconds: 3));
+        expect(sends, 1);
+      },
+    );
+
     test(
       'events mode publishes command changes and bridges MCP panel requests',
       () async {
@@ -755,6 +884,16 @@ void main() {
       expect(await request('stop_task', 'terminal:4'), {'stopped': true});
       expect(await request('stop_task', 'terminal:4'), {'stopped': false});
       report([]);
+      await pumpEventQueue();
+      expect(
+        translated
+            .whereType<TasksReported>()
+            .last
+            .tasks
+            .firstWhere((t) => t.id == 'terminal:4')
+            .stopState,
+        TaskStopState.stopped,
+      );
       report([
         {...running, 'id': 'terminal:5'},
       ]);

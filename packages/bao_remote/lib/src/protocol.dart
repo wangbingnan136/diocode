@@ -120,6 +120,9 @@ abstract final class RemoteProtocol {
   static const pluginMcpOpen = 'plugin.mcpOpen';
   static const pluginMcpUpdateSwitches = 'plugin.mcpUpdateSwitches';
   static const pluginMcpClose = 'plugin.mcpClose';
+  static const pluginMcpAction = 'plugin.mcpAction';
+  static const pluginMcpElicit = 'plugin.mcpElicit';
+  static const pluginMcpAuthDone = 'plugin.mcpAuthDone';
 
   // Review snapshots.
   static const reviewOpen = 'review/open';

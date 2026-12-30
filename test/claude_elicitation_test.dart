@@ -111,6 +111,26 @@ void main() {
     });
   });
 
+  test('non-finite numbers cannot be sent over JSON', () {
+    final requiredNumber = elicitationFields({
+      'properties': {
+        'value': {'type': 'number'},
+      },
+      'required': ['value'],
+    });
+    for (final invalid in ['NaN', 'Infinity', '1e9999']) {
+      expect(
+        elicitationResult(
+          requiredNumber,
+          QuestionAnswer([
+            [invalid],
+          ]),
+        ),
+        {'action': 'cancel'},
+      );
+    }
+  });
+
   test('a confirmation: accepted or declined', () {
     final questions = elicitationQuestions('Proceed?', const []);
     expect(questions.single.options.map((o) => o.label), ['Accept', 'Decline']);

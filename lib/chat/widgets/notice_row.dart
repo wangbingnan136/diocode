@@ -20,6 +20,7 @@ class NoticeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = switch (item.compaction) {
       final note? => note.describe(context.l10n),
+      null when item.deliveryUnknown => context.l10n.queuedDeliveryUnknown,
       null => item.text,
     };
     switch (item.kind) {

@@ -590,7 +590,16 @@ class PlanItem extends ChatItem {
 
 /// A line from the runtime, not the agent: shown apart from its messages.
 class NoticeItem extends ChatItem {
-  const NoticeItem(this.kind, this.text, {this.compaction});
+  const NoticeItem(this.kind, this.text, {this.compaction})
+    : deliveryUnknown = false;
+
+  const NoticeItem.deliveryUnknown()
+    : kind = NoticeKind.warning,
+      text = 'Delivery could not be confirmed. Check the conversation before resending.',
+      compaction = null,
+      deliveryUnknown = true;
+
+  final bool deliveryUnknown;
 
   final NoticeKind kind;
 

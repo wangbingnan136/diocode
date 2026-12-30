@@ -4760,6 +4760,30 @@ abstract class AppLocalizations {
   /// **'Stopping'**
   String get toolStopping;
 
+  /// No description provided for @taskStopUnconfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop unconfirmed'**
+  String get taskStopUnconfirmed;
+
+  /// No description provided for @taskRetryStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry stop'**
+  String get taskRetryStop;
+
+  /// No description provided for @queuedWithdrawFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not confirm withdrawal. Check whether the message was sent.'**
+  String get queuedWithdrawFailed;
+
+  /// No description provided for @queuedDeliveryUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivery could not be confirmed. Check the conversation before resending.'**
+  String get queuedDeliveryUnknown;
+
   /// No description provided for @toolStopped.
   ///
   /// In en, this message translates to:
@@ -6026,6 +6050,24 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{… 1 more line} other{… {count} more lines}}'**
   String interactionMoreLines(int count);
 
+  /// No description provided for @planSwitchUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot switch Plan mode now. Try again when idle. Your draft has been kept.'**
+  String get planSwitchUnavailable;
+
+  /// No description provided for @mcpConfigure.
+  ///
+  /// In en, this message translates to:
+  /// **'Add or configure MCP servers'**
+  String get mcpConfigure;
+
+  /// No description provided for @mcpCheckCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the server name and action against the list. Your draft is still here.'**
+  String get mcpCheckCommand;
+
   /// No description provided for @mcpServers.
   ///
   /// In en, this message translates to:
@@ -6091,6 +6133,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sign in'**
   String get mcpSignIn;
+
+  /// No description provided for @mcpSigningIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Signing in'**
+  String get mcpSigningIn;
+
+  /// No description provided for @mcpCancelSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel sign-in'**
+  String get mcpCancelSignIn;
+
+  /// No description provided for @mcpSignInFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t open the MCP sign-in page. Refresh the server list and try again.'**
+  String get mcpSignInFailed;
 
   /// No description provided for @mcpEnable.
   ///
@@ -6161,7 +6221,7 @@ abstract class AppLocalizations {
   /// No description provided for @queuedMessages.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{1 queued} other{{count} queued}} · sent when the agent is done'**
+  /// **'{count, plural, =1{1 message queued} other{{count} messages queued}}'**
   String queuedMessages(int count);
 
   /// No description provided for @queuedImages.

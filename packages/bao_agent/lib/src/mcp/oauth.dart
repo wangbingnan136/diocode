@@ -16,6 +16,24 @@ class McpOAuth {
   final String storeFile;
   final Map<String, String> environment;
 
+  final _callbacks = <String, HttpServer>{};
+  bool _closed = false;
+
+  bool signingIn(String key) => _callbacks.containsKey(key);
+
+  Future<void> cancel(String key) async {
+    await _callbacks.remove(key)?.close(force: true);
+  }
+
+  Future<void> close() async {
+    _closed = true;
+    final callbacks = _callbacks.values.toList();
+    _callbacks.clear();
+    await Future.wait([
+      for (final callback in callbacks) callback.close(force: true),
+    ]);
+  }
+
   Map<String, Object?>? _store;
 
   Map<String, Object?> get _tokens {
@@ -110,13 +128,13 @@ class McpOAuth {
           form ? 'application/x-www-form-urlencoded' : 'application/json',
         )
         ..set(HttpHeaders.acceptHeader, 'application/json');
-      request.add(
-        utf8.encode(
-          form
-              ? Uri(queryParameters: (body as Map).cast<String, String>()).query
-              : jsonEncode(body),
-        ),
+      final bytes = utf8.encode(
+        form
+            ? Uri(queryParameters: (body as Map).cast<String, String>()).query
+            : jsonEncode(body),
       );
+      request.contentLength = bytes.length;
+      request.add(bytes);
       final response = await request.close().timeout(
         const Duration(seconds: 30),
       );
@@ -189,98 +207,126 @@ class McpOAuth {
     final key = keyOf(name, server);
     final metadata = await _discover(server, resourceMetadata);
     final callback = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final redirect = 'http://localhost:${callback.port}/callback';
-    var clientId = asString(asMap(_tokens[key])['client_id']);
-    String? clientSecret = asString(asMap(_tokens[key])['client_secret']);
-    final registration = asString(metadata['registration_endpoint']);
-    final registeredFor = asString(asMap(_tokens[key])['redirect_uri']);
-    if ((clientId == null || registeredFor != redirect) &&
-        registration != null) {
-      final registered = await _post(Uri.parse(registration), {
-        'client_name': 'BaoCode',
-        'redirect_uris': [redirect],
-        'grant_types': ['authorization_code', 'refresh_token'],
-        'response_types': ['code'],
-        'token_endpoint_auth_method': 'none',
-      });
-      clientId = asString(registered['client_id']);
-      clientSecret = asString(registered['client_secret']);
-    }
-    if (clientId == null) {
-      await callback.close(force: true);
-      throw const HttpException('The server does not let this client register');
-    }
-    final verifier = _random(64);
-    final challenge = base64Url
-        .encode(sha256.convert(ascii.encode(verifier)).bytes)
-        .replaceAll('=', '');
-    final state = _random(32);
-    final scopes = asList(metadata['scopes']).whereType<String>().join(' ');
-    final authorize = Uri.parse('${metadata['authorization_endpoint']}');
-    final url = authorize.replace(
-      queryParameters: {
-        ...authorize.queryParameters,
-        'response_type': 'code',
-        'client_id': clientId,
-        'redirect_uri': redirect,
-        'code_challenge': challenge,
-        'code_challenge_method': 'S256',
-        'state': state,
-        'resource': server.toString(),
-        if (scopes.isNotEmpty) 'scope': scopes,
-      },
-    );
-    final tokenEndpoint = '${metadata['token_endpoint']}';
-    unawaited(() async {
-      Object? failure;
-      try {
-        await for (final request in callback.timeout(
-          const Duration(minutes: 10),
-        )) {
-          if (request.uri.path != '/callback') {
-            request.response.statusCode = 404;
-            await request.response.close();
-            continue;
-          }
-          final query = request.uri.queryParameters;
-          final ok = query['state'] == state && query['code'] != null;
-          request.response.headers.contentType = ContentType.html;
-          request.response.write(
-            ok
-                ? '<html><body style="font-family:sans-serif"><h3>Signed in to $name.</h3>You can close this window and return to BaoCode.</body></html>'
-                : '<html><body style="font-family:sans-serif"><h3>Sign-in failed.</h3>${const HtmlEscape().convert(query['error_description'] ?? query['error'] ?? 'Unexpected response')}</body></html>',
-          );
-          await request.response.close();
-          if (!ok) {
-            failure = query['error'] ?? 'Sign-in failed';
+    try {
+      if (_closed) throw StateError('MCP sign-in closed');
+      final previous = _callbacks[key];
+      _callbacks[key] = callback;
+      if (previous != null) await previous.close(force: true);
+      final redirect = 'http://localhost:${callback.port}/callback';
+      var clientId = asString(asMap(_tokens[key])['client_id']);
+      String? clientSecret = asString(asMap(_tokens[key])['client_secret']);
+      final registration = asString(metadata['registration_endpoint']);
+      final registeredFor = asString(asMap(_tokens[key])['redirect_uri']);
+      if ((clientId == null || registeredFor != redirect) &&
+          registration != null) {
+        final registered = await _post(Uri.parse(registration), {
+          'client_name': 'BaoCode',
+          'redirect_uris': [redirect],
+          'grant_types': ['authorization_code', 'refresh_token'],
+          'response_types': ['code'],
+          'token_endpoint_auth_method': 'none',
+        });
+        clientId = asString(registered['client_id']);
+        clientSecret = asString(registered['client_secret']);
+      }
+      if (clientId == null) {
+        throw const HttpException(
+          'The server does not let this client register',
+        );
+      }
+      final verifier = _random(64);
+      final challenge = base64Url
+          .encode(sha256.convert(ascii.encode(verifier)).bytes)
+          .replaceAll('=', '');
+      final state = _random(32);
+      final scopes = asList(metadata['scopes']).whereType<String>().join(' ');
+      final authorize = Uri.parse('${metadata['authorization_endpoint']}');
+      final url = authorize.replace(
+        queryParameters: {
+          ...authorize.queryParameters,
+          'response_type': 'code',
+          'client_id': clientId,
+          'redirect_uri': redirect,
+          'code_challenge': challenge,
+          'code_challenge_method': 'S256',
+          'state': state,
+          'resource': server.toString(),
+          if (scopes.isNotEmpty) 'scope': scopes,
+        },
+      );
+      final tokenEndpoint = '${metadata['token_endpoint']}';
+      if (_callbacks[key] != callback) {
+        throw StateError('MCP sign-in cancelled');
+      }
+      unawaited(() async {
+        Object? failure;
+        try {
+          await for (final request in callback.timeout(
+            const Duration(minutes: 10),
+          )) {
+            if (request.uri.path != '/callback') {
+              request.response.statusCode = 404;
+              await request.response.close();
+              continue;
+            }
+            final query = request.uri.queryParameters;
+            request.response.headers.contentType = ContentType.html;
+            if (query['state'] != state || query['code'] == null) {
+              request.response.write('<h3>Sign-in failed.</h3>');
+              await request.response.close();
+              failure = 'Sign-in failed';
+              break;
+            }
+            try {
+              final tokens = await _post(Uri.parse(tokenEndpoint), {
+                'grant_type': 'authorization_code',
+                'code': query['code']!,
+                'redirect_uri': redirect,
+                'client_id': clientId!,
+                'code_verifier': verifier,
+                'resource': server.toString(),
+                'client_secret': ?clientSecret,
+              }, form: true);
+              if (_callbacks[key] != callback ||
+                  asString(tokens['access_token'])?.isNotEmpty != true) {
+                throw const HttpException('MCP sign-in failed');
+              }
+              _keep(key, tokens, {
+                'client_id': clientId,
+                'client_secret': ?clientSecret,
+                'token_endpoint': tokenEndpoint,
+                'redirect_uri': redirect,
+                'resource': server.toString(),
+              });
+              request.response.write(
+                '<h3>Signed in to ${const HtmlEscape().convert(name)}.</h3>Return to DioCode.',
+              );
+            } on Object {
+              request.response.write('<h3>Sign-in failed.</h3>');
+              rethrow;
+            } finally {
+              await request.response.close();
+            }
             break;
           }
-          final tokens = await _post(Uri.parse(tokenEndpoint), {
-            'grant_type': 'authorization_code',
-            'code': query['code']!,
-            'redirect_uri': redirect,
-            'client_id': clientId!,
-            'code_verifier': verifier,
-            'resource': server.toString(),
-            'client_secret': ?clientSecret,
-          }, form: true);
-          _keep(key, tokens, {
-            'client_id': clientId,
-            'client_secret': ?clientSecret,
-            'token_endpoint': tokenEndpoint,
-            'redirect_uri': redirect,
-            'resource': server.toString(),
-          });
-          break;
+        } on Object catch (error) {
+          failure = error;
+        } finally {
+          if (_callbacks[key] == callback) {
+            _callbacks.remove(key);
+          } else {
+            failure ??= 'Sign-in cancelled';
+          }
+          await callback.close(force: true);
         }
-      } on Object catch (error) {
-        failure = error;
-      } finally {
-        await callback.close(force: true);
-      }
-      onSignedIn(failure);
-    }());
-    return url;
+        onSignedIn(failure);
+      }());
+      return url;
+    } on Object {
+      if (_callbacks[key] == callback) _callbacks.remove(key);
+      await callback.close(force: true);
+      rethrow;
+    }
   }
 
   void _keep(

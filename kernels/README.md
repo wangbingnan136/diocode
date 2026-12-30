@@ -161,6 +161,8 @@ v2 additions (11): `swarm`, `subagents`, `quota`, `auxiliary`, `remote`, `auth`,
 
 DioCode's own: `autoApprove` (its approvals have `auto`, by which the agent itself judges what is safe). BaoCode and older versions pass over a name they do not know.
 
+A command may declare its supported actions in `subcommands` (for example `{name: "goal", subcommands: ["pause", "resume"]}`). An empty array explicitly disables all actions. The desktop never interprets localized argument hints as permissions.
+
 ### Host → Runner Requests
 
 | Method | Params | Result |

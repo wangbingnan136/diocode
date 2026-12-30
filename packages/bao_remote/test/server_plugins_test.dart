@@ -1040,6 +1040,56 @@ done
       },
     );
 
+    test(
+      'MCP actions are scoped, exclude SDK servers, and stop at close',
+      () async {
+        final home = Directory.systemTemp.createTempSync('baocode-mcp-scope-');
+        addTearDown(() => home.deleteSync(recursive: true));
+        final project = Directory(p.join(home.path, 'repo'))..createSync();
+        final harness = await _PluginHarness.start(
+          env: {'HOME': home.path, 'PATH': Platform.environment['PATH'] ?? ''},
+        );
+        addTearDown(harness.close);
+        final client = harness.client;
+        final opened = await client.pluginMcpOpen(
+          cwd: project.path,
+          sessionId: 'one',
+          strict: true,
+          excludeServers: ['internal'],
+          flagSettings: {
+            'mcpServers': {
+              'demo': {'command': 'false'},
+              'internal': {'command': 'false'},
+            },
+          },
+        );
+        expect(opened!.sessionId, 'one');
+        Future<Map?> action(String method, {String? server, bool? enabled}) =>
+            client.pluginMcpAction(
+              'one',
+              method,
+              server: server,
+              enabled: enabled,
+            );
+        expect(
+          await action('mcp_toggle', server: 'internal', enabled: false),
+          isNull,
+        );
+        expect(await action('mcp_reconnect', server: 'gone'), isNull);
+        expect(
+          await action('mcp_toggle', server: 'demo', enabled: false),
+          containsPair('found', true),
+        );
+        final status = await action('mcp_status');
+        expect(
+          (status!['servers'] as List).single,
+          containsPair('status', 'disabled'),
+        );
+        await client.pluginMcpClose('one');
+        expect(await action('mcp_status'), isNull);
+      },
+    );
+
     test('bridges stdio, http, local, and plugin MCP servers with filtering, strict mode, dynamic switches, and close cleanup', () async {
       final home = Directory.systemTemp.createTempSync('baocode-mcp-home-');
       addTearDown(() => home.deleteSync(recursive: true));
@@ -1425,6 +1475,7 @@ done
           ),
           isNull,
         );
+        expect(await client.pluginMcpAction('s1', 'mcp_status'), isNull);
         await client.pluginMcpClose('s1');
       },
     );

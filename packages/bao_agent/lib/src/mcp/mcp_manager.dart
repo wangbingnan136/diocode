@@ -687,6 +687,7 @@ class McpManager {
 
   Future<void> close() async {
     await Future.wait([
+      oauth.close(),
       for (final server in servers.values) _disconnect(server),
     ]);
   }

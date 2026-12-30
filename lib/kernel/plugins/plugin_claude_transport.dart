@@ -199,6 +199,24 @@ final class RemoteWorkspaceHostCallbacks {
   final void Function(RemoteMcpCallResult result) onCallFinished;
 }
 
+/// The remote host owns the MCP connections. The desktop owns their dialogs.
+class RemoteMcpControls {
+  RemoteMcpControls(this.action);
+  final Future<Map<String, Object?>?> Function(
+    String action,
+    String? server,
+    bool? enabled,
+  )
+  action;
+  Future<Map<String, Object?>> Function(
+    String,
+    Map<String, Object?>,
+    Future<void>,
+  )?
+  ask;
+  Future<void> Function()? refresh;
+}
+
 /// Configuration for running a **local** desktop plugin (`isRemote == false`)
 /// against a remote SSH/WSL workspace via an in-process MCP handler.
 final class RemoteWorkspaceConfig {
@@ -209,6 +227,7 @@ final class RemoteWorkspaceConfig {
     this.serverName = 'remote',
     this.briefLoader,
     this.mcpServersLoader,
+    this.mcpControls,
     this.onFlagSettingsChanged,
     this.handoffWriter,
     this.flushStore,
@@ -233,6 +252,7 @@ final class RemoteWorkspaceConfig {
 
   /// Optional override for loading forwarded remote user MCP servers.
   final Future<List<Map<String, Object?>>> Function()? mcpServersLoader;
+  final RemoteMcpControls? mcpControls;
 
   /// Optional callback invoked when `apply_flag_settings` updates settings.
   final FutureOr<void> Function(Map<String, Object?> settings)?
@@ -266,7 +286,8 @@ final class RemoteWorkspaceConfig {
 /// - stamps every emitted and persisted `assistant` entry with
 ///   `'kernelId': pluginId` so `ClaudeTranslator.kernelIdOf` renders
 ///   `KernelSwitchItem` pills accurately on live switch and history replay.
-class PluginClaudeTransport implements ClaudeCodeTransport {
+class PluginClaudeTransport
+    implements ClaudeCodeTransport, TracksMessageDelivery {
   PluginClaudeTransport._({
     required this.launch,
     required this.pluginId,
@@ -279,6 +300,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
     this.mcpMemoryDir,
     this.onModelsChanged,
     this.isRemote = false,
+    this._remoteControls,
     RemoteWorkspaceConfig? remoteWorkspace,
     ForeignBrief? brief,
     Future<Map<String, Object?>?> Function()? briefLoader,
@@ -317,6 +339,8 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
          ...McpBridge.deniedRulesFromSettings(launch.settings),
          ...launch.switches.denyRules,
        } {
+    _remoteControls?.ask = launch.approvesAll ? null : _elicit;
+    _remoteControls?.refresh = _tellMcpServers;
     if (remoteWorkspace != null) {
       _remoteMcpHandler = remoteWorkspace.attachMcp(
         RemoteWorkspaceHostCallbacks(
@@ -363,6 +387,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
     onFlagSettingsChanged,
     Map<String, String>? environment,
     bool isRemote = false,
+    RemoteMcpControls? remoteControls,
     RemoteWorkspaceConfig? remoteWorkspace,
   }) async {
     if (store == null && !isRemote && !Directory(launch.cwd).existsSync()) {
@@ -388,6 +413,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
       mcpMemoryDir: mcpMemoryDir,
       onModelsChanged: onModelsChanged,
       isRemote: isRemote,
+      remoteControls: remoteControls ?? remoteWorkspace?.mcpControls,
       remoteWorkspace: remoteWorkspace,
       brief: brief,
       briefLoader: briefLoader,
@@ -439,6 +465,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
   final ForeignBrief? _injectedBrief;
   final Future<Map<String, Object?>?> Function()? _briefLoader;
   final Future<List<Map<String, Object?>>> Function()? _mcpServersLoader;
+  final RemoteMcpControls? _remoteControls;
   final FutureOr<void> Function(Map<String, Object?> settings)?
   _onFlagSettingsChanged;
   final Map<String, String>? _environment;
@@ -489,6 +516,12 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
   }
 
   final List<Map<String, Object?>> _queue = [];
+  final _unconfirmed = <String>{};
+
+  @override
+  bool mayHaveDelivered(String id) =>
+      !_isClaudeStream && (_unconfirmed.contains(id) || _store.contains(id));
+
   final Map<String, _PendingInteraction> _interactions = {};
   final Map<String, _TrackedCall> _calls = {};
   final Set<String> _completedTextItems = {};
@@ -518,7 +551,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
   /// the swarm they show in.
   var _agentTasks = <String?, String>{};
   SwarmSnapshot? _swarm;
-  final _stoppingCommands = <String>{};
+  final _stoppingCommands = <String, DateTime>{};
   String? _backgroundSession;
   StreamSubscription<KernelEvent>? _pluginSub;
   _ActiveTurn? _turn;
@@ -666,10 +699,19 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         };
         if (_isClaudeStream) {
           _enqueueRawUserMessage(message);
-        } else if (_turn case final turn? when joins) {
-          _join(turn, message, now: message['priority'] == 'now');
         } else {
-          _queue.add(message);
+          final id = message['uuid'] as String? ?? newUuid();
+          if (mayHaveDelivered(id) || _queue.any((m) => m['uuid'] == id)) {
+            return;
+          }
+          final queued = {...message, 'uuid': id};
+          _queue.insert(
+            message['priority'] == 'now' ? 0 : _queue.length,
+            queued,
+          );
+          if (_turn case final turn? when joins) {
+            _join(turn, queued);
+          }
           _next();
         }
     }
@@ -712,10 +754,9 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         }
       }
     }
-    if (subtype == 'interrupt') _giveUpElicitations();
     if (await _bridgeAction(id, subtype, request)) return;
     if (_isClaudeStream) {
-      if (subtype == 'interrupt') {
+      if (subtype == 'interrupt' && request['send_now'] != true) {
         _cancelRemoteWorkspace();
       }
       await _handleRawControl(id, subtype is String ? subtype : '', request);
@@ -752,13 +793,12 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         final uuid = request['message_uuid'];
         final index = _queue.indexWhere((m) => m['uuid'] == uuid);
         if (index < 0) return;
-        final message = _queue.removeAt(index);
-        if (_turn case final turn?) {
-          _join(turn, message, now: true);
-        } else {
-          _queue.insert(0, message);
-          _next();
+        final message = _queue.removeAt(index)..['priority'] = 'now';
+        _queue.insert(0, message);
+        if (_turn case final turn? when turn.steering?.message != message) {
+          _join(turn, message);
         }
+        _next();
       case 'stop_task':
         final shown = request['task_id'];
         final agent = _agentTask(shown);
@@ -771,29 +811,22 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
             plugin is! RunsBackgroundTasks ||
             !_hasCapability(plugin, KernelCapability.backgroundTasks) ||
             plugin.sessionId != _backgroundSession ||
-            !_stoppingCommands.add(taskId)) {
+            (_stoppingCommands[taskId]?.isAfter(DateTime.now()) ?? false)) {
           _respond(id, {'stopped': false});
           return;
         }
+        final until = DateTime.now().add(const Duration(seconds: 15));
+        _stoppingCommands[taskId] = until;
+        var accepted = false;
         try {
-          if (plugin is PluginKernel) {
-            // Wait for the RPC so a failed stop can be retried from the panel.
-            final result = await plugin.process.request('session/stopTask', {
-              'instanceId': plugin.instanceId,
-              'taskId': taskId,
-            }, const Duration(seconds: 15));
-            if (result case {'ok': false}) throw StateError('Stop failed');
-          } else {
-            (plugin as RunsBackgroundTasks).stopTask(taskId);
-          }
-          if (!_closed) _respond(id, {'stopped': true});
+          accepted = await (plugin as RunsBackgroundTasks).stopTask(taskId);
         } on Object {
-          if (identical(plugin, _plugin) &&
-              plugin.sessionId == _backgroundSession) {
-            _stoppingCommands.remove(taskId);
-          }
-          if (!_closed) _respond(id, {'stopped': false});
+          // The session offers retry if the stop could not be requested.
         }
+        if (!accepted && identical(_stoppingCommands[taskId], until)) {
+          _stoppingCommands.remove(taskId);
+        }
+        if (!_closed) _respond(id, {'stopped': accepted});
       case 'set_model':
         final raw = request['model'];
         if (raw is String && raw.isNotEmpty && raw != pluginDefaultModelId) {
@@ -921,7 +954,15 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         final uuid = request['message_uuid'];
         final index = _queue.indexWhere((m) => m['uuid'] == uuid);
         if (index >= 0) {
-          _queue.removeAt(index);
+          final message = _queue.removeAt(index);
+          // Once sent, withdrawal is only certain on an explicit refusal.
+          final pending = _turn?.steering;
+          if (pending != null &&
+              pending.message == message &&
+              await pending.accepted.future) {
+            _respond(id, {'cancelled': false});
+            return;
+          }
           _emit({
             'type': 'command_lifecycle',
             'command_uuid': uuid,
@@ -946,6 +987,8 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
           'name': cmd.name,
           'description': cmd.description,
           if (cmd.argumentHint.isNotEmpty) 'argumentHint': cmd.argumentHint,
+          if (cmd.subcommands case final actions?)
+            'subcommands': actions.toList(),
         },
     ];
   }
@@ -967,10 +1010,35 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         }.contains(action)) {
       return false;
     }
+    if (action == 'mcp_reconnect' ||
+        (action == 'mcp_toggle' && request['enabled'] == false)) {
+      _giveUpElicitations(name);
+    }
     // One that has its own way with them, the bridge's among them.
     final own = action == 'mcp_toggle'
         ? KernelCapability.mcpServers
         : KernelCapability.mcp;
+    if (_sdkServers.contains(name) || name == _remoteServerName) return false;
+    if (_remoteControls case final remote?) {
+      // The native plugin keeps its own servers. Only handle names on the bridge.
+      try {
+        final reply = await remote.action(
+          action as String,
+          name,
+          request['enabled'] as bool?,
+        );
+        if (reply == null) return false;
+        if (!_closed) {
+          _respond(id, {
+            if (reply['authUrl'] case final String url) 'authUrl': url,
+          });
+        }
+        if (action != 'mcp_authenticate') await _tellMcpServers();
+      } on Object {
+        if (!_closed) _refuse(id, 'Remote MCP action failed');
+      }
+      return true;
+    }
     if (!_isClaudeStream && _hasCapability(_plugin, own)) return false;
     final McpBridge? bridge;
     try {
@@ -1024,42 +1092,63 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
   /// cancelled with the turn it is asked in.
   Future<Map<String, Object?>> _elicit(
     String server,
-    Map<String, Object?> params,
-  ) async {
-    const cancelled = <String, Object?>{'action': 'cancel'};
-    if (_closed) return cancelled;
-    final givenUp = Completer<Map<String, Object?>>();
-    _elicitations.add(givenUp);
+    Map<String, Object?> params, [
+    Future<void>? cancelled,
+  ]) async {
+    const cancel = <String, Object?>{'action': 'cancel'};
+    if (_closed || launch.approvesAll || params['message'] is! String) {
+      return cancel;
+    }
+    final url = params['url'];
+    if (url != null || params['mode'] == 'url') {
+      final link = url is String ? Uri.tryParse(url) : null;
+      if (!McpServer.canOpenLink(link)) {
+        return cancel;
+      }
+    }
+    final reply = _requestHostControl('elicitation', {
+      'mcp_server_name': server,
+      'message': params['message'],
+      'mode': url != null ? 'url' : 'form',
+      'requested_schema': ?params['requestedSchema'],
+      'url': ?url,
+      'elicitation_id': ?params['elicitationId'],
+    }, const Duration(hours: 1));
+    final id = _lastSentControlId!;
+    _elicitations[id] = server;
+    unawaited(cancelled?.then((_) => _cancelElicitation(id)));
     try {
-      final answer = await Future.any([
-        givenUp.future,
-        _requestHostControl('elicitation', {
-          'mcp_server_name': server,
-          'message': params['message'],
-          'mode': params['mode'] ?? (params['url'] != null ? 'url' : 'form'),
-          'requested_schema': ?params['requestedSchema'],
-          'url': ?params['url'],
-          'elicitation_id': ?params['elicitationId'],
-        }, const Duration(hours: 1)),
-      ]);
+      final response = await reply;
+      if (_elicitations.remove(id) == null) return cancel;
       return {
-        'action': answer['action'] ?? 'cancel',
-        'content': ?answer['content'],
+        'action': response['action'] ?? 'cancel',
+        'content': ?response['content'],
       };
     } on Object {
-      return cancelled;
-    } finally {
-      _elicitations.remove(givenUp);
+      _cancelElicitation(id);
+      return cancel;
     }
   }
 
-  final _elicitations = <Completer<Map<String, Object?>>>{};
+  final _elicitations = <String, String>{};
 
-  void _giveUpElicitations() {
-    for (final waiting in [..._elicitations]) {
-      waiting.complete(const {'action': 'cancel'});
+  void _cancelElicitation(String id) {
+    if (_elicitations.remove(id) == null) return;
+    _emit({'type': 'control_cancel_request', 'request_id': id});
+    _controlToHost.receive({
+      'type': 'control_response',
+      'response': {
+        'request_id': id,
+        'subtype': 'success',
+        'response': {'action': 'cancel'},
+      },
+    });
+  }
+
+  void _giveUpElicitations([String? server]) {
+    for (final id in _elicitations.keys.toList()) {
+      if (server == null || _elicitations[id] == server) _cancelElicitation(id);
     }
-    _elicitations.clear();
   }
 
   // The panel reads status immediately after an action. Await the plugin RPC
@@ -1122,9 +1211,11 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
           in refreshed ?? source.mcpServers ?? const <McpServer>[])
         {
           'name': server.name,
-          'status': server.status == McpServerStatus.needsAuth
-              ? 'needs-auth'
-              : server.status.name,
+          'status': switch (server.status) {
+            McpServerStatus.needsAuth => 'needs-auth',
+            McpServerStatus.signingIn => 'signing-in',
+            _ => server.status.name,
+          },
           if (server.error != null) 'error': server.error,
           if (server.scope != null) 'scope': server.scope,
           if (server.version != null) 'serverInfo': {'version': server.version},
@@ -1174,11 +1265,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         return;
       }
       if (authenticate) {
-        if (url != null &&
-            (!url.hasAuthority ||
-                url.host.isEmpty ||
-                url.userInfo.isNotEmpty ||
-                (url.scheme != 'https' && url.scheme != 'http'))) {
+        if (url != null && !McpServer.canOpenLink(url)) {
           _refuse(id, 'Invalid MCP sign-in response');
           return;
         }
@@ -1215,6 +1302,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
   }
 
   void _cancelRemoteWorkspace() {
+    _giveUpElicitations();
     _cancelAllInteractions();
     final onCancel = _remoteWorkspace?.onCancel;
     if (onCancel != null) {
@@ -1233,34 +1321,57 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
     _plugin?.cancel();
   }
 
-  /// Has the [turn] running take up [message]. Where it cannot (a command, an
-  /// agent with no way to), that waits for the turn's end, stopped for one
-  /// sent [now].
-  void _join(
-    _ActiveTurn turn,
-    Map<String, Object?> message, {
-    required bool now,
-  }) {
-    turn.joining.add(() async {
-      final uuid = message['uuid'] as String? ?? newUuid();
-      final content = _contentOf(message);
-      final plugin = _plugin;
-      final joined =
-          !turn.cancelled &&
-          plugin is SteersTurns &&
-          await (plugin! as SteersTurns).steer(
-            _buildKernelTurn(uuid, content, plugin: plugin),
-          );
-      if (_closed) return;
-      if (joined) {
-        _closeOpen();
-        _takeUp(uuid, content);
+  // Keep the slot while awaiting delivery. A refused message blocks later
+  // additions from overtaking it, and a withdrawal can still find it.
+  void _join(_ActiveTurn turn, Map<String, Object?> message) {
+    if (turn.ending) return;
+    turn.joining = turn.joining.then((_) async {
+      if (_closed ||
+          turn.cancelled ||
+          turn.ending ||
+          _queue.firstOrNull != message) {
         return;
       }
-      _queue.insert(now ? 0 : _queue.length, message);
-      if (now && identical(_turn, turn)) _interrupt();
-      _next(); // The turn may have ended meanwhile.
-    }());
+      final uuid = message['uuid'] as String;
+      final content = _contentOf(message);
+      final plugin = _plugin;
+      final accepted = Completer<bool>();
+      _unconfirmed.add(uuid);
+      turn.steering = (message: message, accepted: accepted);
+      final bool joined;
+      try {
+        joined =
+            plugin is SteersTurns &&
+            await (plugin! as SteersTurns).steer(
+              _buildKernelTurn(uuid, content, plugin: plugin),
+            );
+      } on Object {
+        accepted.complete(true);
+        if (_closed) return;
+        _queue.remove(message);
+        _emit({
+          'type': 'command_lifecycle',
+          'command_uuid': uuid,
+          'state': 'delivery_unknown',
+        });
+        return;
+      } finally {
+        turn.steering = null;
+      }
+      _unconfirmed.remove(uuid);
+      accepted.complete(joined);
+      if (_closed) return;
+      if (joined) {
+        _queue.remove(message);
+        _closeOpen();
+        _takeUp(uuid, content);
+      } else if (message['priority'] == 'now' &&
+          _queue.contains(message) &&
+          !turn.ending &&
+          !turn.cancelled) {
+        _interrupt();
+      }
+    });
   }
 
   // --- Turn execution --------------------------------------------------------
@@ -1388,15 +1499,15 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
       }
     }
     // What it took up last may be told only now: it is still of this turn.
-    while (turn.joining.isNotEmpty) {
-      await turn.joining.removeAt(0);
-    }
+    turn.ending = true;
+    await turn.joining;
 
     if (_closed) {
       _turn = null;
       return;
     }
 
+    _giveUpElicitations();
     _closeOpen(stopReason: 'end_turn');
     _flushPendingRemoteCalls();
     _cancelAllInteractions();
@@ -1645,6 +1756,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
       if (_effort case final e? when e.isNotEmpty) 'effort': e,
       if (_contextSize case final c? when c.isNotEmpty) 'context': c,
       if (_fast case final f? when f.isNotEmpty) 'fast': f,
+      if (!_isClaudeStream && _mode == 'plan') 'mode': 'plan',
     };
     final workspace = KernelWorkspace(
       folders: launch.folderInstructions ? launch.directories : const [],
@@ -1932,7 +2044,9 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         plugin is SelectsMode) {
       final modeSource = (plugin as SelectsMode).mode;
       if (_mode == 'plan') {
-        final planOpt = _matchOption(modeSource.options, const ['plan']);
+        final planOpt = pluginId == 'codex' && modeSource.options.isEmpty
+            ? 'plan'
+            : _matchOption(modeSource.options, const ['plan']);
         if (planOpt != null) {
           if (modeSource.selected != planOpt) modeSource.select(planOpt);
           applied = true;
@@ -1944,7 +2058,11 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
           'default',
           'build',
         ]);
-        if (agentOpt != null) modeSource.select(agentOpt);
+        if (agentOpt != null) {
+          modeSource.select(agentOpt);
+        } else if (pluginId == 'codex' && modeSource.options.isEmpty) {
+          modeSource.select('agent');
+        }
       }
     }
 
@@ -2192,7 +2310,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
       final next = reported[task.id];
       if (next?.status == CommandStatus.running) continue;
       _backgroundCommands.remove(task.id);
-      final stopped = _stoppingCommands.remove(task.id);
+      final stopped = _stoppingCommands.remove(task.id) != null;
       final call = _calls[task.toolUseId];
       final output = call?.claudeId == toolId ? call?.lastOutput : null;
       _emit({
@@ -2209,6 +2327,9 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         'output_file': ?(next?.outputFile ?? task.outputFile),
       });
     }
+    _stoppingCommands.removeWhere(
+      (id, _) => !reported.containsKey(id) && !_agentTasks.containsValue(id),
+    );
     for (final task in reported.values) {
       if (task.status != CommandStatus.running) continue;
       final previous = _backgroundCommands[task.id]?.task;
@@ -3559,6 +3680,22 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
   }
 
   Future<List<Map<String, Object?>>> _bridgedMcpStatuses() async {
+    if (_remoteControls case final remote?) {
+      try {
+        final reply = await remote.action('mcp_status', null, null);
+        if (reply?['servers'] case final List servers when !_closed) {
+          return [
+            for (final item in servers.whereType<Map>())
+              if (!_sdkServers.contains(item['name']) &&
+                  item['name'] != _remoteServerName)
+                item.cast<String, Object?>(),
+          ];
+        }
+      } on Object {
+        // An older or disconnected host may still have plugin-reported statuses.
+      }
+      return const [];
+    }
     final McpBridge? bridge;
     try {
       bridge = await _ensureMcpBridge();
@@ -3608,6 +3745,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
       if (hostStatus == 'disabled' ||
           hostStatus == 'failed' ||
           hostStatus == 'needs-auth' ||
+          hostStatus == 'signing-in' ||
           (pluginStatus == 'pending' && hostStatus == 'connected')) {
         merged['status'] = hostStatus;
         if (entry['error'] != null) {
@@ -4132,6 +4270,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
     if (out['type'] == 'system' && out['subtype'] == 'session_state_changed') {
       _streamRunning = out['state'] == 'running';
     } else if (out['type'] == 'result') {
+      _giveUpElicitations();
       _streamRunning = false;
       _pruneRemoteCalls(clearStreamTools: true);
       unawaited(_flushRemoteStore());
@@ -5295,6 +5434,8 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
   void close() {
     if (_closed) return;
     _closed = true;
+    _remoteControls?.ask = null;
+    _remoteControls?.refresh = null;
     _queue.clear();
     _hostControlIds.clear();
     _pluginControlIds.clear();
@@ -5313,7 +5454,6 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
     for (final endpoint in endpoints) {
       unawaited(endpoint.close().catchError((Object _) {}));
     }
-    _giveUpElicitations();
     final mcpBridge = _mcpBridge;
     _mcpBridge = null;
     if (mcpBridge != null) {
@@ -5366,7 +5506,9 @@ class _ActiveTurn {
   bool cancelled = false;
 
   /// The messages on their way into it (see [PluginClaudeTransport._join]).
-  final List<Future<void>> joining = [];
+  bool ending = false;
+  Future<void> joining = Future.value();
+  ({Map<String, Object?> message, Completer<bool> accepted})? steering;
 
   String? error;
 }

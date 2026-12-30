@@ -99,7 +99,14 @@ for raw in sys.stdin:
     elif method == "tools/call":
         params = msg.get("params", {})
         args = params.get("arguments", {}) or {}
-        if params.get("name") == "remote_echo":
+        if params.get("name") == "remote_echo" and args.get("msg") == "ask":
+            print(json.dumps({"jsonrpc":"2.0","id":"question","method":"elicitation/create",
+                              "params":{"message":"Choose a color","requestedSchema":{"type":"object",
+                              "properties":{"color":{"type":"string"}}}}}), flush=True)
+            answer = json.loads(sys.stdin.readline()).get("result", {})
+            text = answer.get("content", {}).get("color", answer.get("action"))
+            result = {"content":[{"type":"text","text":text}]}
+        elif params.get("name") == "remote_echo":
             result = {
                 "content": [{"type": "text", "text": f"ECHO:{args.get('msg', '')}:FROM_DOCKER"}],
                 "isError": False,
@@ -428,6 +435,9 @@ class _SessionDriver {
             onCanUseTool?.call(toolName, input) ??
             {'behavior': 'allow', 'updatedInput': input};
         _respondControl(reqId, decision);
+      } else if (subtype == 'elicitation') {
+        // The test answers or interrupts after inspecting the form.
+        return;
       } else if (subtype == 'mcp_message') {
         final serverName = '${req['server_name'] ?? ''}';
         sdkServerCalls.add(serverName);
@@ -2451,6 +2461,165 @@ void main() {
     }, serverName: 'docker-echo');
     expect(echoCall['isError'], isNot(isTrue));
     expect(_resultText(echoCall), contains('ECHO:hello-ssh:FROM_DOCKER'));
+    for (final cancel in [false, true]) {
+      final before = session.messages.length;
+      final call = session.callTool('remote_echo', {
+        'msg': 'ask',
+      }, serverName: 'docker-echo');
+      final prompts = session.messages
+          .skip(before)
+          .where(
+            (msg) => (msg['request'] as Map?)?['subtype'] == 'elicitation',
+          );
+      await until(
+        () => prompts.isNotEmpty,
+        timeout: const Duration(seconds: 12),
+      );
+      final prompt = prompts.single;
+      final request = prompt['request']! as Map;
+      expect(request['mcp_server_name'], 'docker-echo');
+      expect(request['message'], 'Choose a color');
+      final id = prompt['request_id']! as String;
+      if (cancel) {
+        await session.control('interrupt');
+      } else {
+        // Sending a queued message now isn't a cancellation of this prompt.
+        await session.control('interrupt', {
+          'send_now': true,
+          'message_uuid': 'missing',
+        });
+        session._respondControl(id, {
+          'action': 'accept',
+          'content': {'color': 'blue'},
+        });
+      }
+      expect(_resultText(await call), cancel ? 'cancel' : 'blue');
+      if (cancel) {
+        expect(
+          session.messages.where(
+            (m) =>
+                m['type'] == 'control_cancel_request' && m['request_id'] == id,
+          ),
+          hasLength(1),
+        );
+      }
+    }
+    final status = await session.control('mcp_status');
+    expect(
+      (status['mcpServers'] as List).where((m) => m['name'] == 'docker-echo'),
+      hasLength(1),
+    );
+  }, timeout: _e2eTimeout);
+
+  test('remote MCP sign-in forwards one loopback callback and closes it', () async {
+    // All endpoints and credentials are disposable fixtures in this container.
+    await writeRemoteText('$_remoteProj/auth.py', r'''
+import json, http.server
+class Handler(http.server.BaseHTTPRequestHandler):
+    def reply(self, item):
+        self.send_response(200)
+        self.send_header("Content-Type","application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(item).encode())
+    def do_GET(self):
+        base="http://127.0.0.1:%d" % self.server.server_port
+        if "oauth-protected-resource" in self.path:
+            return self.reply({"authorization_servers":[base]})
+        self.reply({"authorization_endpoint":"https://auth.example.test/login",
+                    "token_endpoint":base+"/token","registration_endpoint":base+"/register"})
+    def do_POST(self):
+        body=self.rfile.read(int(self.headers.get("content-length","0")))
+        if self.path=="/register":
+            return self.reply({"client_id":"test-only"})
+        if self.path=="/token" and b"code=test-only" in body:
+            open("signed-in","w").write("received")
+            return self.reply({"access_token":"fixture","token_type":"Bearer"})
+        self.send_error(401)
+server=http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler)
+open("auth-port","w").write(str(server.server_port))
+server.serve_forever()
+''');
+    await dockerExec(
+      'cd $_remoteProj; python3 auth.py </dev/null >auth.log 2>&1 &',
+    );
+    final port = (await dockerExec(
+      'cd $_remoteProj; for i in 1 2 3 4 5; do test -s auth-port && break; sleep 1; done; cat auth-port',
+    )).stdout.toString().trim();
+    await writeRemoteText(
+      '$_remoteProj/.mcp.json',
+      jsonEncode({
+        'mcpServers': {
+          'auth-demo': {'type': 'http', 'url': 'http://127.0.0.1:$port/mcp'},
+        },
+      }),
+    );
+    final session = await startRemoteSession();
+    addTearDown(session.close);
+    Future<Uri> signIn() async {
+      final auth = await session.control('mcp_authenticate', {
+        'serverName': 'auth-demo',
+      });
+      final status = await session.control('mcp_status');
+      expect(
+        (status['mcpServers'] as List).singleWhere(
+          (m) => m['name'] == 'auth-demo',
+        )['status'],
+        'signing-in',
+      );
+      return Uri.parse(auth['authUrl']! as String);
+    }
+
+    Future<void> expectReleased(int port) async {
+      for (var tries = 0; ; tries++) {
+        try {
+          final closed = await ServerSocket.bind(
+            InternetAddress.loopbackIPv4,
+            port,
+          );
+          await closed.close();
+          return;
+        } on SocketException {
+          if (tries >= 50) rethrow;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+
+    final cancelled = await signIn();
+    await session.control('mcp_reconnect', {'serverName': 'auth-demo'});
+    await expectReleased(
+      Uri.parse(cancelled.queryParameters['redirect_uri']!).port,
+    );
+    expect(
+      (await dockerExec('cd $_remoteProj; test ! -e signed-in')).exitCode,
+      0,
+    );
+    final url = await signIn();
+    expect(url.host, 'auth.example.test');
+    final target = Uri.parse(url.queryParameters['redirect_uri']!);
+    expect(target.host, 'localhost');
+    final client = HttpClient()..findProxy = (_) => 'DIRECT';
+    addTearDown(() => client.close(force: true));
+    final request = await client.getUrl(
+      target.replace(
+        host: '127.0.0.1',
+        queryParameters: {
+          'state': url.queryParameters['state']!,
+          'code': 'test-only',
+        },
+      ),
+    );
+    final response = await request.close();
+    expect(response.statusCode, 200);
+    expect(
+      await utf8.decodeStream(response),
+      contains('Signed in to auth-demo'),
+    );
+    final received = await dockerExec(
+      'cd $_remoteProj; for i in 1 2 3 4 5; do test -s signed-in && break; sleep 1; done; cat signed-in',
+    );
+    expect(received.stdout, 'received');
+    await expectReleased(target.port);
   }, timeout: _e2eTimeout);
 
   test('8. Remote SessionStore persistence & cross-plugin handoff', () async {

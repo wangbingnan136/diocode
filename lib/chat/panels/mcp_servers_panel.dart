@@ -23,8 +23,10 @@ class McpServersPanel extends StatelessWidget {
     required this.onSetEnabled,
     required this.onReconnect,
     required this.onSignIn,
+    this.onConfigure,
   });
 
+  final VoidCallback? onConfigure;
   final List<McpServer> servers;
   final VoidCallback onClose;
   final VoidCallback onRefresh;
@@ -49,12 +51,14 @@ class McpServersPanel extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          if (servers.isNotEmpty)
-            Text(
-              context.l10n.mcpConnectedOf(connected, servers.length),
-              style: TextStyle(color: AppColors.textFaint, fontSize: 11),
-            ),
-          const Spacer(),
+          Expanded(
+            child: servers.isEmpty
+                ? const SizedBox.shrink()
+                : Text(
+                    context.l10n.mcpConnectedOf(connected, servers.length),
+                    style: TextStyle(color: AppColors.textFaint, fontSize: 11),
+                  ),
+          ),
           _HeaderIcon(
             icon: Icons.refresh_rounded,
             tooltip: context.l10n.mcpRefresh,
@@ -71,9 +75,25 @@ class McpServersPanel extends StatelessWidget {
       child: servers.isEmpty
           ? Padding(
               padding: EdgeInsets.fromLTRB(4, 4, 4, 2),
-              child: Text(
-                context.l10n.mcpNoServers,
-                style: TextStyle(color: AppColors.textFaint, fontSize: 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    context.l10n.mcpNoServers,
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                  ),
+                  if (onConfigure != null) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: PanelButton(
+                        onTap: onConfigure,
+                        label: context.l10n.mcpConfigure,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             )
           : Column(
@@ -106,7 +126,12 @@ class _ServerRow extends StatelessWidget {
   final VoidCallback onSignIn;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) =>
+        _row(context, stackAction: bounds.maxWidth < 300),
+  );
+
+  Widget _row(BuildContext context, {required bool stackAction}) {
     // As upstream's MCP server list.
     final colors = themeColors;
     final l10n = context.l10n;
@@ -117,6 +142,10 @@ class _ServerRow extends StatelessWidget {
         l10n.mcpConnecting,
       ),
       McpServerStatus.failed => (colors['errorForeground'], l10n.mcpFailed),
+      McpServerStatus.signingIn => (
+        colors['progressBar.background'],
+        l10n.mcpSigningIn,
+      ),
       McpServerStatus.needsAuth => (
         colors['list.warningForeground'],
         l10n.mcpNeedsSignIn,
@@ -131,6 +160,10 @@ class _ServerRow extends StatelessWidget {
     final action = switch (server.status) {
       McpServerStatus.failed => PanelButton(
         label: l10n.mcpReconnect,
+        onTap: onReconnect,
+      ),
+      McpServerStatus.signingIn => PanelButton(
+        label: l10n.mcpCancelSignIn,
         onTap: onReconnect,
       ),
       McpServerStatus.needsAuth => PanelButton(
@@ -158,9 +191,12 @@ class _ServerRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Flexible(
+                    IdeHover(
+                      message: server.name,
                       child: Text(
                         server.name,
                         maxLines: 1,
@@ -168,7 +204,6 @@ class _ServerRow extends StatelessWidget {
                         style: TextStyle(color: AppColors.text, fontSize: 13),
                       ),
                     ),
-                    const SizedBox(width: 8),
                     Text(label, style: TextStyle(color: color, fontSize: 11.5)),
                   ],
                 ),
@@ -196,10 +231,17 @@ class _ServerRow extends StatelessWidget {
                       ),
                     ),
                   ),
+                if (stackAction && action != null) ...[
+                  const SizedBox(height: 4),
+                  action,
+                ],
               ],
             ),
           ),
-          if (action != null) ...[const SizedBox(width: 8), action],
+          if (!stackAction && action != null) ...[
+            const SizedBox(width: 8),
+            action,
+          ],
           const SizedBox(width: 8),
           IdeHover(
             message: server.status == McpServerStatus.disabled

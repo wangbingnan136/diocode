@@ -168,7 +168,10 @@ class _FakePluginKernel
   final List<String> stoppedTasks = [];
 
   @override
-  void stopTask(String taskId) => stoppedTasks.add(taskId);
+  Future<bool> stopTask(String taskId) async {
+    stoppedTasks.add(taskId);
+    return true;
+  }
 
   @override
   void moveToBackground(String toolUseId) {}
@@ -436,6 +439,57 @@ InstalledPluginRecord _record(
 );
 
 void main() {
+  test(
+    'goal actions follow the running provider, including legacy Codex',
+    () async {
+      final previous = KernelPluginManager.current;
+      final manager = _FakePluginManager(
+        installed: [_record('codex'), _record('antigravity')],
+      );
+      KernelPluginManager.current = manager;
+      addTearDown(() {
+        KernelPluginManager.current = previous;
+        manager.dispose();
+      });
+      final transport = _StubTransport();
+      final kernel = ClaudeCodeKernel(
+        KernelRegistry.claudeCode,
+        const KernelContext(
+          cwd: '/tmp',
+          settings: {'model': '@plugin:codex/default'},
+        ),
+        providers: ModelProviders.memory(),
+        start: (_) async => transport,
+      );
+      addTearDown(kernel.dispose);
+      kernel.send(const KernelTurn(id: 'one', text: 'hello'));
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      void commands(Map<String, Object?> cmd) => transport._out.add({
+        'type': 'system',
+        'subtype': 'commands_changed',
+        'commands': [cmd],
+      });
+      commands({'name': 'goal', 'argumentHint': '目标'});
+      await pumpEventQueue();
+      expect(kernel.commands.singleWhere((c) => c.name == 'goal').subcommands, {
+        'pause',
+        'resume',
+      });
+      commands({
+        'name': 'goal',
+        'argumentHint': 'pause resume',
+        'subcommands': [],
+      });
+      await pumpEventQueue();
+      expect(
+        kernel.commands.singleWhere((c) => c.name == 'goal').subcommands,
+        isEmpty,
+      );
+      kernel.model.select('@plugin:antigravity/default');
+      expect(kernel.commands.where((c) => c.name == 'goal'), isEmpty);
+    },
+  );
+
   group('plugin_model_ref', () {
     test('encodes and parses plugin model refs including nested slashes', () {
       expect(pluginModelRef('codex'), '@plugin:codex/default');
@@ -4143,6 +4197,7 @@ void main() {
   group('a message sent while a plugin agent works', () {
     late _FakePluginKernel plugin;
     late ChatSession session;
+    late ClaudeCodeKernel kernel;
     late SessionStore store;
 
     Future<void> pump() =>
@@ -4188,7 +4243,10 @@ void main() {
       final temp = await Directory.systemTemp.createTemp('pct-joins-');
       addTearDown(() => temp.delete(recursive: true));
       final manager = _FakePluginManager(
-        installed: [_record('demo', capabilities: offers)],
+        installed: [
+          _record('demo', capabilities: offers),
+          _record('other'),
+        ],
       );
       final previousManager = KernelPluginManager.current;
       KernelPluginManager.current = manager;
@@ -4203,13 +4261,13 @@ void main() {
         label: 'Claude Code',
         icon: Icons.auto_awesome_rounded,
         description: '',
-        create: (ctx) => ClaudeCodeKernel(
+        create: (ctx) => kernel = ClaudeCodeKernel(
           descriptor,
           ctx,
           providers: ModelProviders.memory(),
           start: (launch) => PluginClaudeTransport.start(
             launch,
-            pluginId: 'demo',
+            pluginId: launch.pluginId!,
             label: 'Demo Plugin',
             store: store,
             remoteWorkspace: saves == null
@@ -4283,6 +4341,120 @@ void main() {
       },
     );
 
+    test(
+      'immediate withdrawal before the queued write is not delivered',
+      () async {
+        await start(QueuedMessages.duringTurn);
+        session.send(const ComposerMessage(text: 'immediate withdrawal'));
+        expect(await session.cancelQueued(session.queued.single.$1), isTrue);
+        await pump();
+        end();
+        await pump();
+        expect(plugin.sentTurns, hasLength(1));
+        expect(plugin.steered, isEmpty);
+      },
+    );
+
+    test('a confirmed delivery wins over concurrent withdrawal', () async {
+      await start(QueuedMessages.duringTurn);
+      final answer = Completer<bool>();
+      plugin.steers = answer.future;
+      session.send(const ComposerMessage(text: 'already accepted'));
+      await pump();
+      final cancel = session.cancelQueued(session.queued.single.$1);
+      await pump();
+      answer.complete(true);
+      expect(await cancel, isFalse);
+      end();
+      await pump();
+      expect(shown().where((t) => t == '> already accepted'), hasLength(1));
+      expect(plugin.sentTurns, hasLength(1));
+    });
+
+    test(
+      'withdrawal during a steer never requeues a refused message',
+      () async {
+        await start(QueuedMessages.duringTurn);
+        final answer = Completer<bool>();
+        plugin.steers = answer.future;
+        session.send(const ComposerMessage(text: 'withdraw'));
+        await pump();
+        final cancel = session.cancelQueued(session.queued.single.$1);
+        await pump();
+        answer.complete(false);
+        expect(await cancel, isTrue);
+        end();
+        await pump();
+        expect(plugin.sentTurns, hasLength(1));
+        expect(session.queued, isEmpty);
+      },
+    );
+
+    test('provider switch does not replay an unconfirmed delivery', () async {
+      await start(QueuedMessages.duringTurn);
+      final answer = Completer<bool>();
+      final first = plugin..steers = answer.future;
+      session.send(const ComposerMessage(text: 'in flight'));
+      await pump();
+      expect(first.steered.single.text, 'in flight');
+      kernel.model.select('@plugin:other/default');
+      session.send(const ComposerMessage(text: 'on other'));
+      await pump();
+      answer.complete(true);
+      await pump();
+      expect(first.disposed, isTrue);
+      expect(plugin.sentTurns.map((t) => t.text), ['on other']);
+      expect(session.queued, isEmpty);
+      expect(shown().where((s) => s == '> in flight'), hasLength(1));
+      expect(
+        [for (var i = 0; i < session.itemCount; i++) session.itemAt(i)]
+            .whereType<NoticeItem>()
+            .last
+            .kind,
+        NoticeKind.warning,
+      );
+    });
+
+    test('a lost confirmation never starts another turn', () async {
+      await start(QueuedMessages.duringTurn);
+      final answer = Completer<bool>();
+      plugin.steers = answer.future;
+      session.send(const ComposerMessage(text: 'uncertain'));
+      await pump();
+      answer.completeError(TimeoutException('no reply'));
+      await pump();
+      end();
+      await pump();
+      expect(plugin.sentTurns, hasLength(1));
+      expect(session.queued, isEmpty);
+      expect(shown().last, '> uncertain');
+      expect(
+        [for (var i = 0; i < session.itemCount; i++) session.itemAt(i)]
+            .whereType<NoticeItem>()
+            .last
+            .kind,
+        NoticeKind.warning,
+      );
+    });
+
+    test('rejected additions keep message order', () async {
+      await start(QueuedMessages.duringTurn);
+      final a = Completer<bool>();
+      final b = Completer<bool>();
+      plugin.steers = a.future;
+      session.send(const ComposerMessage(text: 'one'));
+      await pump();
+      plugin.steers = b.future;
+      session.send(const ComposerMessage(text: 'two'));
+      await pump();
+      b.complete(false);
+      await pump();
+      a.complete(false);
+      await pump();
+      end();
+      await pump();
+      expect(plugin.sentTurns.map((t) => t.text), ['first', 'one']);
+    });
     test('waits where the agent cannot take it, and is sent after', () async {
       await start(QueuedMessages.duringTurn);
       session.send(const ComposerMessage(text: '/compact'));
@@ -4364,24 +4536,27 @@ void main() {
       }
     });
 
-    test('sent as a remote project is saved after a turn, it is not left', () async {
-      await start(
-        QueuedMessages.duringTurn,
-        saves: () => Future.delayed(const Duration(milliseconds: 80)),
-      );
-      end();
-      await pump();
-      // The turn is over for the agent, not yet here: its no comes after both.
-      plugin.steers = Future.delayed(
-        const Duration(milliseconds: 80),
-        () => false,
-      );
-      session.send(const ComposerMessage(text: 'just after'));
-      await Future<void>.delayed(const Duration(milliseconds: 160));
-      expect(plugin.steered, hasLength(1));
-      expect(plugin.sentTurns.last.text, 'just after');
-      expect(session.isStreaming, isTrue);
-    });
+    test(
+      'sent as a remote project is saved after a turn, it is not left',
+      () async {
+        await start(
+          QueuedMessages.duringTurn,
+          saves: () => Future.delayed(const Duration(milliseconds: 80)),
+        );
+        end();
+        await pump();
+        // The agent is done. Nothing should be steered into this turn.
+        plugin.steers = Future.delayed(
+          const Duration(milliseconds: 80),
+          () => false,
+        );
+        session.send(const ComposerMessage(text: 'just after'));
+        await Future<void>.delayed(const Duration(milliseconds: 160));
+        expect(plugin.steered, isEmpty);
+        expect(plugin.sentTurns.last.text, 'just after');
+        expect(session.isStreaming, isTrue);
+      },
+    );
 
     test('is asked in the plugin\'s own words', () async {
       await start(QueuedMessages.afterTurn);

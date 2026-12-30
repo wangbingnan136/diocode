@@ -75,8 +75,14 @@ class _FakeBackgroundKernel implements AgentKernel, RunsBackgroundTasks {
   @override
   void release() {}
 
+  bool accepts = true;
+  int stopCalls = 0;
+
   @override
-  void stopTask(String taskId) {}
+  Future<bool> stopTask(String taskId) async {
+    stopCalls++;
+    return accepts;
+  }
 
   @override
   void moveToBackground(String toolUseId) {}
@@ -98,6 +104,48 @@ Widget _app() => const MaterialApp(
 );
 
 void main() {
+  testWidgets(
+    'stop waits for the task, permits retry, and clears on a final report',
+    (tester) async {
+      final kernel = _FakeBackgroundKernel(interruptStopsBackgroundTasks: true);
+      final session = ChatSession(
+        kernel: kernel.descriptor,
+        kernels: [kernel.descriptor],
+        historyCount: 0,
+      );
+      addTearDown(session.dispose);
+      kernel.startRunningTask();
+      await tester.pump();
+      final task = session.tasks!.single;
+      session.stopTask(task);
+      session.stopTask(task);
+      await tester.pump();
+      expect(kernel.stopCalls, 1);
+      expect(session.tasks!.single.stopState, TaskStopState.stopping);
+      expect(session.terminalTasks.single.stoppable, isFalse);
+      kernel.startRunningTask();
+      await tester.pump(const Duration(seconds: 21));
+      expect(session.tasks!.single.stopState, TaskStopState.unconfirmed);
+      expect(session.canStopTask(task), isTrue);
+      kernel.accepts = false;
+      session.stopTask(task);
+      await tester.pump();
+      expect(session.tasks!.single.stopState, TaskStopState.unconfirmed);
+      kernel.accepts = true;
+      session.stopTask(task);
+      kernel.emit(
+        TasksReported(++kernel._seq, [
+          task.copyWith(status: CommandStatus.succeeded),
+        ]),
+      );
+      await tester.pump();
+      expect(session.tasks, isEmpty);
+      expect(session.terminalTasks.single.stopState, isNull);
+      expect(session.canStopTask(task), isFalse);
+      expect(kernel.stopCalls, 3);
+    },
+  );
+
   testWidgets(
     'built-in core stops immediately without confirmation when background '
     'tasks are running',

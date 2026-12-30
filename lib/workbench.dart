@@ -5669,6 +5669,12 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
             : null,
         onOpenChange: (change, original) =>
             _openChange(thread, change, original),
+        onShowChanges: embedded
+            ? () => _ide?.runCommand('workbench.view.scm')
+            : () => _sidePanel.showSection(
+                thread.session,
+                SidePanelSection.changes,
+              ),
         onOpenCode: (path, start, end) => _openCode(thread, path, start, end),
         fileLinks: _fileLinks(thread, embedded: embedded),
         followPlan: () => _windowInFront,

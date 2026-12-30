@@ -1505,6 +1505,10 @@
   "toolReadingOutput": "Reading output",
   "toolReadOutput": "Read output",
   "toolStopping": "Stopping",
+  "taskStopUnconfirmed": "Stop unconfirmed",
+  "taskRetryStop": "Retry stop",
+  "queuedWithdrawFailed": "Could not confirm withdrawal. Check whether the message was sent.",
+  "queuedDeliveryUnknown": "Delivery could not be confirmed. Check the conversation before resending.",
   "toolStopped": "Stopped",
   "toolListingTasks": "Listing background tasks",
   "toolListedTasks": "Listed background tasks",
@@ -2309,6 +2313,9 @@
       }
     }
   },
+  "planSwitchUnavailable": "Cannot switch Plan mode now. Try again when idle. Your draft has been kept.",
+  "mcpConfigure": "Add or configure MCP servers",
+  "mcpCheckCommand": "Check the server name and action against the list. Your draft is still here.",
   "mcpServers": "MCP servers",
   "mcpConnectedOf": "{connected} of {total} connected",
   "@mcpConnectedOf": {
@@ -2330,6 +2337,9 @@
   "mcpDisabled": "Disabled",
   "mcpReconnect": "Reconnect",
   "mcpSignIn": "Sign in",
+  "mcpSigningIn": "Signing in",
+  "mcpCancelSignIn": "Cancel sign-in",
+  "mcpSignInFailed": "Couldn’t open the MCP sign-in page. Refresh the server list and try again.",
   "mcpEnable": "Enable",
   "mcpDisable": "Disable",
   "mcpTest": "Test connection",
@@ -2355,7 +2365,7 @@
   "mcpNoLog": "It wrote nothing.",
   "mcpSignInHint": "Sign in from a chat's MCP servers panel, or with /mcp.",
   "mcpProbeNote": "Started and greeted with MCP's initialize, as `claude mcp list` checks it.",
-  "queuedMessages": "{count, plural, =1{1 queued} other{{count} queued}} · sent when the agent is done",
+  "queuedMessages": "{count, plural, =1{1 message queued} other{{count} messages queued}}",
   "@queuedMessages": {
     "placeholders": {
       "count": {

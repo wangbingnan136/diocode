@@ -118,7 +118,7 @@ class _FakeKernel implements AgentKernel, RunsBackgroundTasks {
   bool get interruptStopsBackgroundTasks => false;
 
   @override
-  void stopTask(String taskId) {}
+  Future<bool> stopTask(String taskId) async => true;
 
   @override
   void moveToBackground(String toolUseId) {}
