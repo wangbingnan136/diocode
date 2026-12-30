@@ -790,6 +790,9 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   String? itemIdAt(int index) =>
       index < _transcript.length ? _transcript.idAt(index) : null;
 
+  /// The current position of a message, or null if it left the conversation.
+  int? indexOfItem(String id) => _transcript.indexOf(id);
+
   // --- Projections ------------------------------------------------------------
 
   @override
