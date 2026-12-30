@@ -1649,8 +1649,11 @@ void main() {
 
       // Simulate KernelPluginManager.reload() dropping process1 and stopping it.
       activeProcess = process2;
+      final idle = transport.messages.firstWhere(
+        (m) => m['subtype'] == 'session_state_changed' && m['state'] == 'idle',
+      );
       await process1.stop(reason: 'Plugin "agy-stop" was reloaded.');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await idle.timeout(const Duration(seconds: 5));
 
       expect(process1.activeInstances, 0);
       final errorResult = emitted.firstWhere(
@@ -1670,6 +1673,9 @@ void main() {
 
       // Passive follow-up control requests (like ClaudeCodeKernel._refreshContext)
       // must not respawn process1 or eagerly spawn process2.
+      Future<Map<String, Object?>> reply(String id) => transport.messages
+          .firstWhere((m) => (m['response'] as Map?)?['request_id'] == id);
+      final replies = Future.wait([reply('ctx-1'), reply('int-1')]);
       transport.write({
         'type': 'control_request',
         'request_id': 'ctx-1',
@@ -1680,17 +1686,20 @@ void main() {
         'request_id': 'int-1',
         'request': {'subtype': 'interrupt'},
       });
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await replies.timeout(const Duration(seconds: 5));
       expect(process1Starts, 1);
       expect(process2Starts, 0);
 
       // Next user turn binds cleanly to process2 instead of reviving process1.
+      final recovered = transport.messages.firstWhere(
+        (m) => m['type'] == 'result' && m['result'] == 'recovered',
+      );
       transport.write({
         'type': 'user',
         'uuid': 'u2',
         'message': {'role': 'user', 'content': 'retry'},
       });
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await recovered.timeout(const Duration(seconds: 5));
       expect(process1Starts, 1);
       expect(process2Starts, 1);
       expect(
@@ -1762,8 +1771,11 @@ void main() {
       });
       await firstRawMessage.future.timeout(const Duration(seconds: 5));
 
+      final idle = transport.messages.firstWhere(
+        (m) => m['subtype'] == 'session_state_changed' && m['state'] == 'idle',
+      );
       await process.stop(reason: 'Plugin "agy-early-stop" was disabled.');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await idle.timeout(const Duration(seconds: 5));
 
       expect(
         emitted.any(

@@ -253,6 +253,20 @@ fi
 short_hash="$(printf '%s' "$bin_hash" | cut -c1-12)"
 printf '%s-%s\n' "$safe_version" "$short_hash" > "$remote_dir/VERSION"
 
+# Docker Desktop can publish the randomly assigned port after docker run returns.
+mapped_ssh_port() {
+  attempt=0
+  while [ "$attempt" -lt 20 ]; do
+    mapped="$(docker port "$1" 22/tcp 2>/dev/null | awk -F: 'NR == 1 { print $NF }')"
+    if [ -n "$mapped" ]; then
+      printf '%s\n' "$mapped"
+      return
+    fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+  done
+}
+
 label_val="remote-plugin-run"
 if [ "$mode" = "up" ]; then
   label_val="remote-plugin-up"
@@ -284,7 +298,7 @@ if [ "$bastion" = 1 ]; then
     -e "SSH_KEY=$(cat "$work/testkey.pub")" \
     "$image_name" >/dev/null
 
-  bastion_port="$(docker port "$bastion_container" 22/tcp | head -n 1 | awk -F: '{ print $NF }')"
+  bastion_port="$(mapped_ssh_port "$bastion_container")"
   if [ -z "$bastion_port" ]; then
     echo "Failed to resolve mapped SSH port for $bastion_container" >&2
     docker logs "$bastion_container" >&2 || true
@@ -344,7 +358,7 @@ else
     -e "SSH_KEY=$(cat "$work/testkey.pub")" \
     "$image_name" >/dev/null
 
-  port="$(docker port "$container" 22/tcp | head -n 1 | awk -F: '{ print $NF }')"
+  port="$(mapped_ssh_port "$container")"
   if [ -z "$port" ]; then
     echo "Failed to resolve mapped SSH port for $container" >&2
     docker logs "$container" >&2 || true
