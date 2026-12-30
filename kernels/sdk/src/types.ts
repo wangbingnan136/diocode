@@ -1281,6 +1281,8 @@ export interface KernelSession {
   cancelQueued?(turnId: string): Promise<boolean> | boolean;
   sendQueuedNow?(turnId: string): Promise<void> | void;
   moveQueued?(turnId: string, index: number): Promise<void> | void;
+  /** Has the turn under way take up a message; false where that has to wait for its end. */
+  steer?(turn: KernelTurn): Promise<boolean> | boolean;
   startBuilding?(): Promise<void> | void;
   refreshUsage?(force?: boolean): Promise<void> | void;
   mcp?(params: McpActionParams): Promise<unknown> | unknown;

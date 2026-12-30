@@ -2768,6 +2768,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get goalNeedsYou => 'Waiting for you';
 
   @override
+  String get goalPaused => 'Paused';
+
+  @override
+  String get goalPause => 'Pause, and stop this turn';
+
+  @override
+  String get goalResume => 'Go on toward it';
+
+  @override
   String get goalMet => 'Met';
 
   @override

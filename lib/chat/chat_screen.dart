@@ -1962,6 +1962,8 @@ class _ChatScreenState extends State<ChatScreen>
               },
               onSet: _session.canSend ? _setGoal : null,
               onClear: _session.canSend ? _session.clearGoal : null,
+              onPause: _session.canSend ? _session.pauseGoal : null,
+              onResume: _session.canSend ? _session.resumeGoal : null,
               onDismiss: _session.dismissGoal,
             ),
             null => null,

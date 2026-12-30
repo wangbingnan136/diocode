@@ -26,6 +26,7 @@ import 'package:path/path.dart' as p;
 
 import '../../conversation/chat_models.dart';
 import '../agent_kernel.dart';
+import '../antigravity_swarm.dart' show SwarmSnapshot;
 import '../claude_code/claude_code_translator.dart' show ClaudeTranslator;
 import '../claude_code/claude_code_transport.dart';
 import '../extension_switches.dart';
@@ -512,6 +513,11 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
   AgentKernel? _plugin;
   String? _reportedCommands;
   final _backgroundCommands = <String, ({KernelTask task, String? toolId})>{};
+
+  /// The plugin's subagents that can be stopped, by their conversation, and
+  /// the swarm they show in.
+  var _agentTasks = <String?, String>{};
+  SwarmSnapshot? _swarm;
   final _stoppingCommands = <String>{};
   String? _backgroundSession;
   StreamSubscription<KernelEvent>? _pluginSub;
@@ -654,8 +660,14 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
           _controlToHost.receive(message);
         }
       case 'user':
+        final joins = switch (message['priority']) {
+          'now' || 'next' => true,
+          _ => false,
+        };
         if (_isClaudeStream) {
           _enqueueRawUserMessage(message);
+        } else if (_turn case final turn? when joins) {
+          _join(turn, message, now: message['priority'] == 'now');
         } else {
           _queue.add(message);
           _next();
@@ -732,12 +744,29 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         });
       case 'interrupt':
         _respond(id);
-        _interrupt();
+        if (request['send_now'] != true) {
+          _interrupt();
+          return;
+        }
+        // For a queued message to be taken up: gone from here, it is by now.
+        final uuid = request['message_uuid'];
+        final index = _queue.indexWhere((m) => m['uuid'] == uuid);
+        if (index < 0) return;
+        final message = _queue.removeAt(index);
+        if (_turn case final turn?) {
+          _join(turn, message, now: true);
+        } else {
+          _queue.insert(0, message);
+          _next();
+        }
       case 'stop_task':
-        final taskId = request['task_id'];
+        final shown = request['task_id'];
+        final agent = _agentTask(shown);
+        final taskId = agent ?? shown;
         final plugin = _plugin;
         if (taskId is! String ||
-            _backgroundCommands[taskId]?.task.stoppable != true ||
+            (agent == null &&
+                _backgroundCommands[taskId]?.task.stoppable != true) ||
             plugin == null ||
             plugin is! RunsBackgroundTasks ||
             !_hasCapability(plugin, KernelCapability.backgroundTasks) ||
@@ -1204,6 +1233,36 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
     _plugin?.cancel();
   }
 
+  /// Has the [turn] running take up [message]. Where it cannot (a command, an
+  /// agent with no way to), that waits for the turn's end, stopped for one
+  /// sent [now].
+  void _join(
+    _ActiveTurn turn,
+    Map<String, Object?> message, {
+    required bool now,
+  }) {
+    turn.joining.add(() async {
+      final uuid = message['uuid'] as String? ?? newUuid();
+      final content = _contentOf(message);
+      final plugin = _plugin;
+      final joined =
+          !turn.cancelled &&
+          plugin is SteersTurns &&
+          await (plugin! as SteersTurns).steer(
+            _buildKernelTurn(uuid, content, plugin: plugin),
+          );
+      if (_closed) return;
+      if (joined) {
+        _closeOpen();
+        _takeUp(uuid, content);
+        return;
+      }
+      _queue.insert(now ? 0 : _queue.length, message);
+      if (now && identical(_turn, turn)) _interrupt();
+      _next(); // The turn may have ended meanwhile.
+    }());
+  }
+
   // --- Turn execution --------------------------------------------------------
 
   void _next() {
@@ -1265,6 +1324,8 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
       'effort': _effort,
       'permissionMode': _mode,
       'tools': const <String>[],
+      // See `_join`.
+      'capabilities': const ['interrupt_send_now_v1'],
     });
     _emit({
       'type': 'system',
@@ -1325,6 +1386,10 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
       } on Object catch (error) {
         turn.error ??= _cleanError(error);
       }
+    }
+    // What it took up last may be told only now: it is still of this turn.
+    while (turn.joining.isNotEmpty) {
+      await turn.joining.removeAt(0);
     }
 
     if (_closed) {
@@ -1929,6 +1994,10 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
         'readonly',
         'read-only',
       ],
+      // Not `auto-edit`, which is another thing.
+      'auto' when options.any((option) => option.id == 'auto') => const [
+        'auto',
+      ],
       _ => const ['default', 'ask', 'on-request', 'prompt'],
     };
     return _matchOption(options, candidates);
@@ -2059,6 +2128,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
           turn.done.complete(event);
         }
       case SwarmReported(:final swarm):
+        _swarm = swarm;
         if (swarm != null) {
           _emit({
             'type': 'system',
@@ -2091,10 +2161,28 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
     }
   }
 
+  /// The plugin's own task of a subagent the chat shows as the worker [shown]
+  /// of its swarm; null for any other, or one that cannot be stopped.
+  String? _agentTask(Object? shown) {
+    if (shown is! String || !ClaudeTranslator.isSwarmWorkerId(shown)) {
+      return null;
+    }
+    final name = shown.substring(ClaudeTranslator.swarmWorkerPrefix.length);
+    final worker = _swarm?.members.where((m) => m.name == name).firstOrNull;
+    return _agentTasks[worker?.conversationId];
+  }
+
   // TasksReported is a complete snapshot. Only background commands need Bash
   // task messages here. Subagents already have their own cards and swarm state.
   void _reportBackgroundCommands(List<KernelTask> tasks, {bool reset = false}) {
     _backgroundSession = _plugin?.sessionId;
+    _agentTasks = {
+      for (final task in tasks)
+        if (task.kind == KernelTaskKind.agent &&
+            task.status == CommandStatus.running &&
+            task.stoppable)
+          task.toolUseId: task.id,
+    };
     final reported = {
       for (final task in tasks)
         if (task.background && task.kind == KernelTaskKind.command)
@@ -2167,6 +2255,7 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
       _reportBackgroundCommands(const [], reset: true);
     }
     _backgroundCommands.clear();
+    _agentTasks = {};
     _stoppingCommands.clear();
     _backgroundSession = null;
   }
@@ -3112,6 +3201,8 @@ class PluginClaudeTransport implements ClaudeCodeTransport {
               'rules': [
                 {'toolName': toolName},
               ],
+              // What it allows is the agent's to say.
+              'label': request.alwaysAllowLabel,
             },
           ];
     final response = await _sendCanUseTool(request.id, {
@@ -5273,6 +5364,10 @@ class _ActiveTurn {
   double startCostUsd;
   bool statsCostUpdated = false;
   bool cancelled = false;
+
+  /// The messages on their way into it (see [PluginClaudeTransport._join]).
+  final List<Future<void>> joining = [];
+
   String? error;
 }
 

@@ -8016,6 +8016,19 @@ void main() {
           'durationMs': 5000,
         });
         expect(replay([set, checked, met]).goal, isNull);
+
+        // Left for now (Codex's `/goal pause`): no check of it, and no end.
+        final paused = status({
+          'condition': 'lint clean',
+          'met': false,
+          'paused': true,
+          'reason': 'Paused.',
+        });
+        final left = replay([set, paused]).goal!;
+        expect((left.state, left.paused), (GoalState.active, true));
+        expect((left.checks, left.lastReason), (0, null));
+        expect(left.setAt, DateTime.utc(2026, 10, 5, 10).toLocal());
+        expect(replay([set, paused, set]).goal!.paused, isFalse);
       });
 
       test(

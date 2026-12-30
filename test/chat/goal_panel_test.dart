@@ -11,6 +11,8 @@ void main() {
     GoalActivity activity = GoalActivity.working,
     ValueChanged<String>? onSet,
     VoidCallback? onClear,
+    VoidCallback? onPause,
+    VoidCallback? onResume,
     VoidCallback? onDismiss,
   }) => tester.pumpWidget(
     MaterialApp(
@@ -24,6 +26,8 @@ void main() {
               activity: activity,
               onSet: onSet,
               onClear: onClear,
+              onPause: onPause,
+              onResume: onResume,
               onDismiss: onDismiss ?? () {},
             ),
           ),
@@ -144,6 +148,52 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(dismissed, 1);
+  });
+
+  testWidgets('it is left for now and gone on with, where the agent can', (
+    tester,
+  ) async {
+    final done = <String>[];
+    Future<void> show(KernelGoal goal, GoalActivity activity) => pump(
+      tester,
+      goal,
+      activity: activity,
+      onPause: () => done.add('pause'),
+      onResume: () => done.add('resume'),
+    );
+    final setAt = DateTime.now().subtract(const Duration(seconds: 27));
+    await show(KernelGoal('tests pass', setAt: setAt), GoalActivity.working);
+    await tester.tap(find.byIcon(Icons.pause_rounded));
+
+    final paused = KernelGoal('tests pass', setAt: setAt, paused: true);
+    await show(paused, GoalActivity.waiting);
+    expect(find.text('Paused'), findsOneWidget);
+    expect(find.text(' · 27s'), findsOneWidget);
+    // At work on something else: its own time does not go on.
+    await show(paused, GoalActivity.working);
+    expect(find.text('Paused'), findsOneWidget);
+    expect(find.textContaining(' · '), findsNothing);
+    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+
+    // One it gave up on can be taken up again too; one met cannot.
+    const failed = KernelGoal('tests pass', state: GoalState.failed);
+    await show(failed, GoalActivity.waiting);
+    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+    expect(done, ['pause', 'resume', 'resume']);
+    await show(
+      const KernelGoal('tests pass', state: GoalState.met),
+      GoalActivity.waiting,
+    );
+    expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+
+    // Claude Code has no such commands.
+    for (final goal in [paused, failed, const KernelGoal('tests pass')]) {
+      await pump(tester, goal);
+      expect(find.byIcon(Icons.pause_rounded), findsNothing);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
+    }
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('one that cannot be met stays until dismissed', (tester) async {

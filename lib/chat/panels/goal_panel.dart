@@ -44,6 +44,8 @@ class GoalPanel extends StatefulWidget {
     this.stateKey,
     this.onSet,
     this.onClear,
+    this.onPause,
+    this.onResume,
     required this.onDismiss,
     this.metShownFor = const Duration(seconds: 6),
   });
@@ -59,6 +61,11 @@ class GoalPanel extends StatefulWidget {
 
   /// Clears the goal; null when it cannot be now.
   final VoidCallback? onClear;
+
+  /// Has the agent leave the goal for now, or go on toward one it left or gave
+  /// up on; null when it cannot be now, or not by this agent.
+  final VoidCallback? onPause;
+  final VoidCallback? onResume;
 
   /// Hides a goal that is over.
   final VoidCallback onDismiss;
@@ -146,6 +153,7 @@ class _GoalPanelState extends State<GoalPanel> {
   void _tick() {
     final counting =
         widget.goal.state == GoalState.active &&
+        !widget.goal.paused &&
         widget.activity != GoalActivity.waiting &&
         widget.goal.setAt != null &&
         TickerMode.valuesOf(context).enabled;
@@ -232,6 +240,7 @@ class _GoalPanelState extends State<GoalPanel> {
                 final borderRadius = BorderRadius.circular(radius);
                 final working =
                     goal.state == GoalState.active &&
+                    !goal.paused &&
                     widget.activity == GoalActivity.working;
                 return OpticalHoverRim.card(
                   borderRadius: borderRadius,
@@ -322,6 +331,21 @@ class _GoalPanelState extends State<GoalPanel> {
               ),
               const SizedBox(width: 8),
               _buildState(context),
+              if (switch (goal) {
+                    KernelGoal(state: GoalState.met) => null,
+                    KernelGoal(state: GoalState.active, paused: false) => (
+                      Icons.pause_rounded,
+                      l10n.goalPause,
+                      widget.onPause,
+                    ),
+                    _ => (
+                      Icons.play_arrow_rounded,
+                      l10n.goalResume,
+                      widget.onResume,
+                    ),
+                  }
+                  case (final icon, final tooltip, final onTap?))
+                _IconAction(icon: icon, tooltip: tooltip, onTap: onTap),
               if (over)
                 _IconAction(
                   icon: Icons.close_rounded,
@@ -366,6 +390,7 @@ class _GoalPanelState extends State<GoalPanel> {
         l10n.goalFailed,
         style: style.copyWith(color: AppColors.removed),
       ),
+      GoalState.active when goal.paused => Text(l10n.goalPaused, style: style),
       GoalState.active => switch (widget.activity) {
         GoalActivity.working => ShimmerText(
           l10n.goalWorking,
@@ -385,6 +410,7 @@ class _GoalPanelState extends State<GoalPanel> {
     final setAt = goal.setAt;
     final until = switch (widget.activity) {
       GoalActivity.waiting => _stoppedAt,
+      _ when goal.paused => null, // At work on something else.
       _ => DateTime.now(),
     };
     if (goal.state != GoalState.active || setAt == null || until == null) {

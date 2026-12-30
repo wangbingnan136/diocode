@@ -8,6 +8,7 @@ import 'package:baocode/chat/chat_models.dart';
 import 'package:baocode/chat/chat_session.dart';
 import 'package:baocode/chat/widgets/kernel_switch_block.dart';
 import 'package:baocode/kernel/agent_kernel.dart';
+import 'package:baocode/kernel/antigravity_swarm.dart';
 import 'package:baocode/kernel/claude_code/claude_code_kernel.dart';
 import 'package:baocode/kernel/claude_code/claude_code_transport.dart';
 import 'package:baocode/kernel/claude_code/claude_code_translator.dart';
@@ -18,6 +19,7 @@ import 'package:baocode/kernel/plugins/kernel_plugin_manager.dart';
 import 'package:baocode/kernel/plugins/plugin_claude_transport.dart';
 import 'package:baocode/kernel/transcript.dart';
 import 'package:baocode/models/model_providers.dart' show ModelProviders;
+import 'package:baocode/kernel/queued_messages.dart' show QueuedMessages;
 import 'package:baocode/remote/remote_plugin_setup_card.dart';
 import 'package:baocode/usage/usage_ledger.dart';
 import 'package:flutter/material.dart' show Icons;
@@ -36,7 +38,9 @@ class _FakePluginKernel
         AcceptsImages,
         ProvidesCommands,
         RenamesSession,
-        ManagesMcpServers {
+        ManagesMcpServers,
+        RunsBackgroundTasks,
+        SteersTurns {
   _FakePluginKernel(
     this.context, {
     Set<KernelCapability>? capabilities,
@@ -150,6 +154,27 @@ class _FakePluginKernel
 
   @override
   void cancel() => cancelled = true;
+
+  /// What it answers to a message for the turn it is at.
+  FutureOr<bool> steers = false;
+  final List<KernelTurn> steered = [];
+
+  @override
+  Future<bool> steer(KernelTurn turn) async {
+    steered.add(turn);
+    return steers;
+  }
+
+  final List<String> stoppedTasks = [];
+
+  @override
+  void stopTask(String taskId) => stoppedTasks.add(taskId);
+
+  @override
+  void moveToBackground(String toolUseId) {}
+
+  @override
+  bool get interruptStopsBackgroundTasks => true;
 
   @override
   void restart() {}
@@ -384,6 +409,10 @@ InstalledPluginRecord _record(
   String label = 'Demo',
   bool enabled = true,
   PluginIconSpec? icon,
+  Set<KernelCapability> capabilities = const {
+    KernelCapability.model,
+    KernelCapability.effort,
+  },
 }) => InstalledPluginRecord(
   id: id,
   name: id,
@@ -399,7 +428,7 @@ InstalledPluginRecord _record(
     description: '$label plugin',
     entry: 'index.ts',
     icon: icon,
-    capabilities: const {KernelCapability.model, KernelCapability.effort},
+    capabilities: capabilities,
     platforms: const [],
     configSchema: const [],
     hasRuntimeDependencies: false,
@@ -4110,6 +4139,351 @@ void main() {
       expect(await write('t2'), closeTo(one * 2, 2));
     },
   );
+
+  group('a message sent while a plugin agent works', () {
+    late _FakePluginKernel plugin;
+    late ChatSession session;
+    late SessionStore store;
+
+    Future<void> pump() =>
+        Future<void>.delayed(const Duration(milliseconds: 40));
+
+    /// The conversation as it shows, the messages waiting last, in brackets.
+    List<String> shown() => [
+      for (var i = 0; i < session.itemCount; i++)
+        ...switch (session.itemAt(i)) {
+          UserMessageItem(:final text) => ['> $text'],
+          AssistantTextItem(:final text) => [text],
+          _ => const [],
+        },
+      for (final (_, message) in session.queued) '[${message.text}]',
+    ];
+
+    void say(String id, String text) => plugin
+      ..push(
+        ItemUpserted(
+          plugin.nextSeq,
+          id,
+          const AssistantTextItem(''),
+          streaming: true,
+        ),
+      )
+      ..push(TextDelta(plugin.nextSeq, id, 0, text));
+
+    void end({bool interrupted = false}) => plugin.push(
+      TurnEnded(
+        plugin.nextSeq,
+        plugin.sentTurns.last.id,
+        interrupted: interrupted,
+      ),
+    );
+
+    Future<void> start(
+      QueuedMessages setting, {
+      Set<KernelCapability> offers = const {},
+      Future<void> Function()? saves,
+    }) async {
+      QueuedMessages.current = () => setting;
+      addTearDown(() => QueuedMessages.current = () => QueuedMessages.fallback);
+      final temp = await Directory.systemTemp.createTemp('pct-joins-');
+      addTearDown(() => temp.delete(recursive: true));
+      final manager = _FakePluginManager(
+        installed: [_record('demo', capabilities: offers)],
+      );
+      final previousManager = KernelPluginManager.current;
+      KernelPluginManager.current = manager;
+      addTearDown(() {
+        KernelPluginManager.current = previousManager;
+        manager.dispose();
+      });
+      store = SessionStore(sessionId: 'joins', cwd: temp.path);
+      late final KernelDescriptor descriptor;
+      descriptor = KernelDescriptor(
+        id: 'claude-code',
+        label: 'Claude Code',
+        icon: Icons.auto_awesome_rounded,
+        description: '',
+        create: (ctx) => ClaudeCodeKernel(
+          descriptor,
+          ctx,
+          providers: ModelProviders.memory(),
+          start: (launch) => PluginClaudeTransport.start(
+            launch,
+            pluginId: 'demo',
+            label: 'Demo Plugin',
+            store: store,
+            remoteWorkspace: saves == null
+                ? null
+                : RemoteWorkspaceConfig(
+                    host: 'devbox',
+                    remoteCwd: '/srv/repo',
+                    attachMcp: (_) =>
+                        (_) async => null,
+                    flushStore: saves,
+                  ),
+            createKernel: (kctx) => plugin = _FakePluginKernel(
+              kctx,
+              capabilities: {
+                KernelCapability.model,
+                KernelCapability.commands,
+                KernelCapability.permission,
+                KernelCapability.backgroundTasks,
+              },
+              permissions: [
+                for (final id in ['default', 'auto-edit', 'auto'])
+                  KernelOption(id, id, Icons.shield_outlined, ''),
+              ],
+            ),
+          ),
+        ),
+      );
+      session = ChatSession(
+        kernel: descriptor,
+        kernels: [descriptor],
+        kernelContext: KernelContext(
+          cwd: temp.path,
+          settings: const {'model': '@plugin:demo/default'},
+        ),
+        historyCount: 0,
+      );
+      addTearDown(session.dispose);
+      session.send(const ComposerMessage(text: 'first'));
+      await pump();
+      say('a', 'Half');
+      await pump();
+    }
+
+    test(
+      'joins the turn, where the setting and the agent have it so',
+      () async {
+        await start(QueuedMessages.duringTurn);
+        plugin.steers = true;
+        session.send(const ComposerMessage(text: 'and this'));
+        await pump();
+        expect(plugin.steered.single.text, 'and this');
+        expect(shown(), ['> first', 'Half', '> and this']);
+        say('b', 'Both done');
+        plugin.push(
+          ItemCompleted(
+            plugin.nextSeq,
+            'b',
+            item: const AssistantTextItem('Both done'),
+          ),
+        );
+        end();
+        await pump();
+        expect(shown(), ['> first', 'Half', '> and this', 'Both done']);
+        expect(session.isStreaming, isFalse);
+        expect(plugin.sentTurns, hasLength(1));
+        expect(plugin.cancelled, isFalse);
+        expect(
+          [for (final entry in store.chain) entry['type']],
+          ['user', 'assistant', 'user', 'assistant'],
+        );
+      },
+    );
+
+    test('waits where the agent cannot take it, and is sent after', () async {
+      await start(QueuedMessages.duringTurn);
+      session.send(const ComposerMessage(text: '/compact'));
+      await pump();
+      expect(plugin.steered, hasLength(1));
+      expect(shown(), ['> first', 'Half', '[/compact]']);
+      end();
+      await pump();
+      expect(plugin.sentTurns.last.text, '/compact');
+      expect(session.isStreaming, isTrue);
+      expect(plugin.cancelled, isFalse);
+    });
+
+    test('waits by default, and joins once sent now', () async {
+      await start(QueuedMessages.afterTurn);
+      plugin.steers = true;
+      session
+        ..send(const ComposerMessage(text: 'one'))
+        ..send(const ComposerMessage(text: 'two'));
+      await pump();
+      expect(plugin.steered, isEmpty);
+      // The first is given already, the second held here.
+      for (final text in ['two', 'one']) {
+        final id = session.queued.firstWhere((q) => q.$2.text == text).$1;
+        session.sendQueuedNow(id);
+        await pump();
+        expect(plugin.steered.last.text, text);
+      }
+      expect(shown(), ['> first', 'Half', '> two', '> one']);
+      expect(plugin.cancelled, isFalse);
+      end();
+      await pump();
+      expect(session.isStreaming, isFalse);
+      expect(plugin.sentTurns, hasLength(1));
+    });
+
+    test('sent now, one it cannot take stops the turn', () async {
+      await start(QueuedMessages.afterTurn);
+      for (final now in [true, false]) {
+        plugin.cancelled = false;
+        final text = 'next $now';
+        session.send(ComposerMessage(text: text), now: now);
+        await pump();
+        if (!now) {
+          expect(plugin.cancelled, isFalse);
+          session.sendQueuedNow(session.queued.single.$1);
+          await pump();
+        }
+        expect(plugin.cancelled, isTrue);
+        end(interrupted: true);
+        await pump();
+        expect(plugin.sentTurns.last.text, text);
+        expect(session.isStreaming, isTrue);
+      }
+      end();
+      await pump();
+      expect(session.isStreaming, isFalse);
+    });
+
+    test('taken up as the turn ends, it is still of that turn', () async {
+      await start(QueuedMessages.duringTurn);
+      for (final taken in [true, false]) {
+        final answer = Completer<bool>();
+        plugin.steers = answer.future;
+        session.send(ComposerMessage(text: 'late $taken'));
+        await pump();
+        end();
+        await pump();
+        answer.complete(taken);
+        await pump();
+        expect(shown().last, '> late $taken');
+        expect(session.isStreaming, !taken);
+        expect(plugin.sentTurns, hasLength(taken ? 1 : 2));
+        if (taken) {
+          session.send(const ComposerMessage(text: 'more'));
+          await pump();
+          plugin.sentTurns.removeAt(0);
+        }
+      }
+    });
+
+    test('sent as a remote project is saved after a turn, it is not left', () async {
+      await start(
+        QueuedMessages.duringTurn,
+        saves: () => Future.delayed(const Duration(milliseconds: 80)),
+      );
+      end();
+      await pump();
+      // The turn is over for the agent, not yet here: its no comes after both.
+      plugin.steers = Future.delayed(
+        const Duration(milliseconds: 80),
+        () => false,
+      );
+      session.send(const ComposerMessage(text: 'just after'));
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(plugin.steered, hasLength(1));
+      expect(plugin.sentTurns.last.text, 'just after');
+      expect(session.isStreaming, isTrue);
+    });
+
+    test('is asked in the plugin\'s own words', () async {
+      await start(QueuedMessages.afterTurn);
+      plugin.push(
+        InteractionRequested(
+          plugin.nextSeq,
+          const ApprovalRequest(
+            id: 'a1',
+            title: 'Run command',
+            toolName: 'commandExecution',
+            preview: CommandPreview('touch x'),
+            alwaysAllowLabel: 'Always allow: touch …',
+          ),
+        ),
+      );
+      await pump();
+      final approval = session.pendingInteraction! as ApprovalRequest;
+      expect(approval.alwaysAllowLabel, 'Always allow: touch …');
+      session.answer(const ApprovalAnswer(ApprovalDecision.allowAlways));
+      await pump();
+      expect(
+        (plugin.answers.single.$2 as ApprovalAnswer).decision,
+        ApprovalDecision.allowAlways,
+      );
+      plugin.push(
+        InteractionRequested(
+          plugin.nextSeq,
+          const QuestionRequest(
+            id: 'q1',
+            title: '',
+            questions: [Question(prompt: 'Which?', options: [])],
+          ),
+        ),
+      );
+      await pump();
+      expect(session.pendingInteraction!.title, 'Demo has a question');
+    });
+
+    test('approves by itself only where the plugin says it can', () async {
+      for (final offers in [true, false]) {
+        await start(
+          QueuedMessages.afterTurn,
+          offers: {if (offers) KernelCapability.autoApprove},
+        );
+        final options = session.permissions!.options;
+        expect(options.any((option) => option.id == 'auto'), offers);
+        if (!offers) continue;
+        session.permissions!.onSelected(
+          options.firstWhere((option) => option.id == 'auto'),
+        );
+        await pump();
+        expect(plugin.selectedPermissions.last, 'auto');
+      }
+    });
+
+    test('stopping a subagent stops its task at the plugin alone', () async {
+      await start(QueuedMessages.afterTurn);
+      SwarmMember member(String id, SwarmMemberRole role) => SwarmMember(
+        conversationId: 'thread-$id',
+        role: role,
+        name: id,
+        status: SwarmMemberStatus.working,
+      );
+      KernelTask task(String id, {bool stoppable = true}) => KernelTask(
+        id: 'agent:1:$id',
+        toolUseId: 'thread-$id',
+        kind: KernelTaskKind.agent,
+        description: id,
+        status: CommandStatus.running,
+        startedAt: DateTime.now(),
+        stoppable: stoppable,
+      );
+      plugin
+        ..push(
+          SwarmReported(
+            plugin.nextSeq,
+            SwarmSnapshot(
+              swarmId: 's',
+              title: 's',
+              members: [
+                member('lead', SwarmMemberRole.coordinator),
+                member('Euclid', SwarmMemberRole.worker),
+                member('Newton', SwarmMemberRole.worker),
+              ],
+            ),
+          ),
+        )
+        ..push(
+          TasksReported(plugin.nextSeq, [
+            task('Euclid'),
+            task('Newton', stoppable: false),
+          ]),
+        );
+      await pump();
+      for (final id in ['swarm-worker:Newton', 'swarm-worker:Euclid']) {
+        session.stopOf(id)!();
+        await pump();
+      }
+      expect(plugin.stoppedTasks, ['agent:1:Euclid']);
+      expect(plugin.cancelled, isFalse);
+    });
+  });
 
   group(
     'a message sent right after a stop, the stopped turn at its end still',
