@@ -258,6 +258,9 @@ mapped_ssh_port() {
   attempt=0
   while [ "$attempt" -lt 20 ]; do
     mapped="$(docker port "$1" 22/tcp 2>/dev/null | awk -F: 'NR == 1 { print $NF }')"
+    if [ -z "$mapped" ]; then
+      mapped="$(docker inspect --format '{{json (index .NetworkSettings.Ports "22/tcp")}}' "$1" 2>/dev/null | sed -n 's/.*"HostPort":"\([0-9][0-9]*\)".*/\1/p')"
+    fi
     if [ -n "$mapped" ]; then
       printf '%s\n' "$mapped"
       return
