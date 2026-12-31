@@ -180,6 +180,79 @@ void main() {
     );
   });
 
+  test('ends where it was gone back to, with nothing sent since', () async {
+    final sessions = ClaudeSessions(
+      cacheFile: p.join(temp.path, 'cache.json'),
+      configDir: temp.path,
+    );
+    // What Claude Code (2.1.358) writes as it goes back.
+    Map<String, Object?> back(String? leaf, String cut) => {
+      'type': 'last-prompt',
+      'lastPrompt': 'Turn 2',
+      'leafUuid': leaf,
+      'explicit': true,
+      'rewound': true,
+      'cutUuid': cut,
+    };
+    final turns = [
+      user('u1', null, 'Turn 1'),
+      assistant('a1', 'u1', 'Answer 1'),
+      user('u2', 'a1', 'Turn 2'),
+      assistant('a2', 'u2', 'Answer 2'),
+    ];
+    // It follows with lines of its own, none of the conversation's.
+    const after = [
+      {'type': 'last-prompt', 'lastPrompt': 'Turn 2'},
+      {'type': 'cost-state', 'totalCostUSD': 0.1},
+    ];
+    Future<void> reads(
+      String name,
+      List<Map<String, Object?>> lines,
+      List<String> expected,
+    ) async {
+      final path = writeSession(name, lines).path;
+      final whole = await ClaudeSessions.read(path);
+      expect([for (final e in whole) e['uuid']], expected, reason: name);
+      final page = await ClaudeSessions.readPage(path, turns: 100);
+      expect([for (final e in page.entries) e['uuid']], expected, reason: name);
+      final found = await ClaudeSessions.searchEarlier(
+        path,
+        'Turn',
+        caseSensitive: true,
+      );
+      expect(
+        [for (final hit in found) hit.promptUuid],
+        [
+          for (final id in expected)
+            if (id.startsWith('u')) id,
+        ],
+        reason: name,
+      );
+      if (expected.isEmpty) {
+        await expectLater(sessions.fork(name, '$name-copy'), throwsStateError);
+      } else {
+        final copy = await ClaudeSessions.read(
+          await sessions.fork(name, '$name-copy'),
+        );
+        expect([for (final e in copy) e['uuid']], expected, reason: name);
+      }
+    }
+
+    await reads('back', [...turns, back('a1', 'u2'), ...after], ['u1', 'a1']);
+    await reads('to-the-start', [...turns, back(null, 'u1'), ...after], []);
+    await reads(
+      'gone-on',
+      [...turns, back('a1', 'u2'), user('u3', 'a1', 'Turn 3')],
+      ['u1', 'a1', 'u3'],
+    );
+    // Not to where nothing is: as if it had not been said.
+    await reads(
+      'astray',
+      [...turns, back('missing', 'u2')],
+      ['u1', 'a1', 'u2', 'a2'],
+    );
+  });
+
   test("a fork tells where Antigravity's session stood after the turns kept, "
       'for that to be forked too', () async {
     Map<String, Object?> agy(String synced, String? step) => {

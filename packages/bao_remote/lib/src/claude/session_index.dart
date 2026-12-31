@@ -51,6 +51,10 @@ class SessionIndex {
   static const int flagGoal = 4;
   static const int flagPrompt = 8;
 
+  /// Not a message: the conversation was gone back to the one the row names
+  /// as its parent (none, to before the first).
+  static const int flagRewound = 16;
+
   final String path;
   int size;
   int modified;
@@ -197,7 +201,13 @@ class SessionIndex {
     final entry = decodeBytes(bytes);
     if (entry == null) return false;
     final row = index.starts.length;
-    final parent = entry['parentUuid'] ?? entry['logicalParentUuid'];
+    final rewound =
+        entry['type'] == 'last-prompt' &&
+        entry['rewound'] == true &&
+        entry['cutUuid'] is String;
+    final parent = rewound
+        ? entry['leafUuid']
+        : entry['parentUuid'] ?? entry['logicalParentUuid'];
     final kept = _isKept(entry);
     final sidechain = entry['isSidechain'] == true;
     final goal = kept && entry['type'] == 'attachment';
@@ -210,7 +220,8 @@ class SessionIndex {
       (kept ? flagKept : 0) |
           (sidechain ? flagSidechain : 0) |
           (goal ? flagGoal : 0) |
-          (prompt ? flagPrompt : 0),
+          (prompt ? flagPrompt : 0) |
+          (rewound ? flagRewound : 0),
     );
     final text = extractSearchableText(entry);
     if (text != null && text.isNotEmpty) {
@@ -262,8 +273,9 @@ class SessionIndex {
     return decodeBytes(bytes) ?? const {};
   }
 
-  /// The row indices along the active branch ending at the last kept message,
-  /// oldest first.
+  /// The row indices along the active branch ending at the last kept message
+  /// (or, gone back with nothing sent since, the one gone back to), oldest
+  /// first.
   List<int> branch() {
     final byId = <String, int>{for (var i = 0; i < ids.length; i++) ?ids[i]: i};
     final rows = <int>[];
@@ -279,7 +291,20 @@ class SessionIndex {
       return null;
     }
 
-    for (var row = previousKept(kinds.length); row != null;) {
+    int? leaf() {
+      for (var i = kinds.length - 1; i >= 0; i--) {
+        if (kinds[i] & flagRewound != 0) {
+          final to = parents[i];
+          if (to == null || byId.containsKey(to)) return byId[to];
+        } else if (kinds[i] & (flagKept | flagSidechain) == flagKept &&
+            ids[i] != null) {
+          return i;
+        }
+      }
+      return null;
+    }
+
+    for (var row = leaf(); row != null;) {
       if (!seen.add(ids[row]!)) break;
       rows.add(row);
       row = switch (parents[row]) {
@@ -298,7 +323,9 @@ class SessionIndex {
   /// (e.g. minimal synthetic JSONL files without UUIDs).
   List<int> _searchableRows() {
     final active = branch();
-    if (active.isNotEmpty) return active;
+    if (active.isNotEmpty || kinds.any((kind) => kind & flagRewound != 0)) {
+      return active;
+    }
     return [
       for (var i = 0; i < kinds.length; i++)
         if (kinds[i] & (flagKept | flagSidechain) == flagKept) i,
