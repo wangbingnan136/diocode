@@ -1508,6 +1508,9 @@ class PluginClaudeTransport
     }
 
     _giveUpElicitations();
+    for (final id in turn.liveTodos.keys.toList()) {
+      _removeLiveTodo(id);
+    }
     _closeOpen(stopReason: 'end_turn');
     _flushPendingRemoteCalls();
     _cancelAllInteractions();
@@ -2183,11 +2186,31 @@ class PluginClaudeTransport
           null => null,
         };
         _emit({'type': 'system', 'subtype': 'status', 'status': status});
+      case ItemUpserted(
+        :final id,
+        streaming: true,
+        item: ToolCallItem(
+          kind: ToolKind.todo,
+          tool: 'TodoWrite',
+          :final input,
+        ),
+      ):
+        // Live progress is replaceable, not a tool call frozen in history.
+        final turn = _turn;
+        if (turn == null || turn.ending) return;
+        _emit({
+          'type': 'system',
+          'subtype': 'todo_progress',
+          'uuid': turn.liveTodos.putIfAbsent(id, newUuid),
+          'todos': input['todos'],
+        });
       case ItemUpserted(:final id, :final item, :final streaming):
+        _removeLiveTodo(id);
         _handleItem(id, item, streaming: streaming, completed: false);
       case TextDelta(:final id, :final offset, :final text):
         _handleTextDelta(id, offset, text);
       case ItemCompleted(:final id, :final item):
+        _removeLiveTodo(id);
         if (item != null) {
           _handleItem(id, item, streaming: false, completed: true);
         } else if (_activeMessage?.byItemId[id] case final block?) {
@@ -2506,7 +2529,14 @@ class PluginClaudeTransport
     }
   }
 
+  void _removeLiveTodo(String id) {
+    if (_turn?.liveTodos.remove(id) case final uuid?) {
+      _emit({'type': 'system', 'subtype': 'todo_progress', 'uuid': uuid});
+    }
+  }
+
   void _handleItemRemoved(String id) {
+    _removeLiveTodo(id);
     final msg = _activeMessage;
     final block = msg?.byItemId[id];
     if (block == null &&
@@ -5501,6 +5531,7 @@ class _ActiveTurn {
   final String id;
   final DateTime startedAt = DateTime.now();
   final Completer<TurnEnded?> done = Completer<TurnEnded?>();
+  final liveTodos = <String, String>{};
   double startCostUsd;
   bool statsCostUpdated = false;
   bool cancelled = false;

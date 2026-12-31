@@ -800,6 +800,87 @@ void main() {
       );
     });
 
+    test('streaming todos update in place and stay out of history', () async {
+      final temp = Directory.systemTemp.createTempSync('plg-todos-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final file = p.join(temp.path, 'todos.jsonl');
+      ToolCallItem list(String name) => ToolCallItem(
+        kind: ToolKind.todo,
+        tool: 'TodoWrite',
+        target: name,
+        input: {
+          'todos': [
+            {'content': name, 'status': 'in_progress'},
+          ],
+        },
+      );
+      final transport = await PluginClaudeTransport.start(
+        ClaudeLaunch(cwd: temp.path, resume: 'todos', pluginId: 'demo'),
+        pluginId: 'demo',
+        label: 'Demo',
+        store: SessionStore(sessionId: 'todos', cwd: temp.path, file: file),
+        handoffDir: p.join(temp.path, 'handoff'),
+        createKernel: (ctx) => _FakePluginKernel(
+          ctx,
+          onSend: (k, turn) {
+            k.push(ItemUpserted(k.nextSeq, 'kept', list('permanent')));
+            void progress(String id, String step) => k.push(
+              ItemUpserted(k.nextSeq, id, list(step), streaming: true),
+            );
+            progress('live', 'first');
+            progress('live', 'second');
+            k.push(ItemRemoved(k.nextSeq, 'live'));
+            progress('new', 'third');
+            k.push(TurnEnded(k.nextSeq, turn.id, interrupted: true));
+          },
+        ),
+      );
+      addTearDown(transport.close);
+      final live = transport.messages
+          .takeWhile((m) => m['type'] != 'result')
+          .toList();
+      transport.write({
+        'type': 'user',
+        'uuid': 'turn-todos',
+        'message': {'role': 'user', 'content': 'Work'},
+      });
+      final transcript = Transcript();
+      final snapshots = <List<String>>[];
+      var seq = 0;
+      final translator = ClaudeTranslator(
+        emit: (event) {
+          transcript.apply(event);
+          final items = [
+            for (var i = 0; i < transcript.length; i++)
+              if (transcript.itemAt(i) case ToolCallItem(
+                kind: ToolKind.todo,
+                :final target,
+              ))
+                target,
+          ];
+          if (items.isNotEmpty &&
+              items.join() != snapshots.lastOrNull?.join()) {
+            snapshots.add(items);
+          }
+        },
+        nextSeq: () => ++seq,
+      );
+      for (final message in await live) {
+        translator.translate(message);
+      }
+      expect(snapshots, [
+        ['permanent'],
+        ['permanent', 'first'],
+        ['permanent', 'second'],
+        ['permanent'],
+        ['permanent', 'third'],
+        ['permanent'],
+      ]);
+      final history = File(file).readAsStringSync();
+      expect(history, contains('permanent'));
+      expect(history, isNot(contains(RegExp('"(first|second|third)"'))));
+    });
+
     test('plugin diffs keep numbered hunks live and on replay', () async {
       final temp = Directory.systemTemp.createTempSync('plg-diff-');
       addTearDown(() => temp.deleteSync(recursive: true));

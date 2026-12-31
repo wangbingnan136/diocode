@@ -2670,6 +2670,15 @@ class ClaudeTranslator {
   void _system(Map<String, Object?> message) {
     final uuid = message['uuid'] as String? ?? '${nextSeq()}';
     switch (message['subtype']) {
+      case 'todo_progress' when !replaying:
+        final id = 'todo:$uuid';
+        final todos = _list(message['todos']);
+        if (todos.isEmpty) {
+          emit(ItemRemoved(nextSeq(), id));
+        } else {
+          final tool = _Tool(id, 'TodoWrite', {'todos': todos}, null, null);
+          _put(id, _toolItem(tool, _Outcome.done));
+        }
       // A request to the model is out (until its answer starts), or the
       // conversation is being compacted (until the status clears).
       case 'status':
