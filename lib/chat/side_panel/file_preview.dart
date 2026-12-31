@@ -248,8 +248,8 @@ class _FilePreviewState extends State<FilePreview> {
   /// An image shows as it is, its changes too: there is no text to compare.
   bool get _image => ideIsImagePath(_request.path);
 
-  /// A markdown file rendered: its changes too, as the file is after them
-  /// (its changes a click away), unless it was deleted.
+  /// A markdown file rendered: its changes too (they show first), as the
+  /// file is after them, unless it was deleted.
   bool get _isMarkdown =>
       isMarkdownPath(_request.path) &&
       switch (_loaded) {
