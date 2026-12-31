@@ -1208,6 +1208,94 @@ void main() {
       t3.close();
     });
 
+    test('gone back with nothing sent since, it starts again without the '
+        'session that has what was taken back', () async {
+      final temp = Directory.systemTemp.createTempSync('plg-back-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final file = p.join(temp.path, 'sess-b.jsonl');
+      // Null where nothing was sent: the plugin starts with a message.
+      Future<_FakePluginKernel?> say(
+        List<String> texts, {
+        String? thenBackTo,
+      }) async {
+        _FakePluginKernel? fake;
+        final transport = await PluginClaudeTransport.start(
+          ClaudeLaunch(cwd: temp.path, resume: 'sess-b', pluginId: 'demo'),
+          pluginId: 'demo',
+          label: 'Demo',
+          store: await SessionStore.resumeAsync(
+            sessionId: 'sess-b',
+            cwd: temp.path,
+            file: file,
+          ),
+          createKernel: (ctx) => fake = _FakePluginKernel(
+            ctx,
+            onSend: (k, turn) {
+              k._sessionId ??= 'thread-of-${turn.id}';
+              k.push(
+                ItemUpserted(
+                  k.nextSeq,
+                  'r-${turn.id}',
+                  AssistantTextItem('Reply to ${turn.text}'),
+                ),
+              );
+              k.push(TurnEnded(k.nextSeq, turn.id));
+            },
+          ),
+        );
+        for (final text in texts) {
+          final done = transport.messages.firstWhere(
+            (m) => m['type'] == 'result',
+          );
+          transport.write({
+            'type': 'user',
+            'uuid': text,
+            'message': {
+              'role': 'user',
+              'content': [
+                {'type': 'text', 'text': text},
+              ],
+            },
+          });
+          await done;
+        }
+        if (thenBackTo != null) {
+          final answered = transport.messages.firstWhere(
+            (m) => m['type'] == 'control_response',
+          );
+          transport.write({
+            'type': 'control_request',
+            'request_id': 'back',
+            'request': {
+              'subtype': 'rewind_conversation',
+              'target_message_uuid': thenBackTo,
+            },
+          });
+          await answered;
+        }
+        transport.close();
+        return fake;
+      }
+
+      await say(['one', 'two'], thenBackTo: 'two');
+      final after = (await say(['three']))!;
+      expect(after.context.resume, isNull);
+      expect(after.sentTurns.single.notes.single, contains('Reply to one'));
+      expect(
+        after.sentTurns.single.notes.single,
+        isNot(contains('Reply to two')),
+      );
+
+      // Gone on with, that is its session from then on.
+      expect((await say(['four']))!.context.resume?.id, 'thread-of-three');
+
+      // Before the first message: nothing is left to tell either.
+      await say(const [], thenBackTo: 'one');
+      final anew = (await say(['five']))!;
+      expect(anew.context.resume, isNull);
+      expect(anew.sentTurns.single.notes, isEmpty);
+    });
+
     test("tells what a turn has written as the plugin counts it, timed from "
         'each request\'s start, though its thought shows nothing', () async {
       final temp = Directory.systemTemp.createTempSync('plg-counts-');
