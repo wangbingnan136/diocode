@@ -348,7 +348,7 @@ void main() {
 
       expect(find.byType(DateDivider), findsNWidgets(2));
       expect(find.text('Dec 31, 2025'), findsOneWidget);
-      expect(find.text('Jan 1'), findsOneWidget);
+      expect(find.text('Jan 1, 2026'), findsOneWidget);
       expect(find.text('2025-12-31 23:50'), findsNothing);
       expect(find.text('2025-12-31 23:51'), findsOneWidget);
 
