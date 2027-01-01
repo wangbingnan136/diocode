@@ -826,6 +826,8 @@ void main() {
         await tester.tap(_inSidebar(find.bySemanticsLabel('By project')));
         await _settleMenu(tester);
         workspace.createThreadTag(label: 'Bug', color: 'charts.red');
+        const longLabel = 'Customer escalation awaiting a detailed reply';
+        workspace.createThreadTag(label: longLabel, color: 'charts.orange');
         workspace.createThreadTag(label: 'Ship', color: 'charts.green');
         workspace.createThreadTag(color: 'charts.blue');
         await tester.pump();
@@ -852,6 +854,19 @@ void main() {
         );
         expect(bugChip, findsOneWidget);
         expect(tester.getRect(bugChip).width, lessThan(panelRect.width * 0.55));
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(tester.getCenter(find.text(longLabel)));
+        await tester.pump(ideHoverDelay + const Duration(milliseconds: 100));
+        expect(
+          find.descendant(
+            of: find.byType(IdeHoverBox),
+            matching: find.text(longLabel),
+          ),
+          findsOneWidget,
+        );
       },
     );
 

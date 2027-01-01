@@ -652,10 +652,14 @@ class ThreadTagFilterPanel extends StatelessWidget {
                               ),
                             ] else
                               Flexible(
-                                child: ThreadTagChip(
-                                  tag: tag,
-                                  maxLabelWidth: 124,
-                                  onSolidSelection: onSolidSelection,
+                                child: IdeHover(
+                                  message: tag.label,
+                                  excludeFromSemantics: true,
+                                  child: ThreadTagChip(
+                                    tag: tag,
+                                    maxLabelWidth: 124,
+                                    onSolidSelection: onSolidSelection,
+                                  ),
                                 ),
                               ),
                           ],
