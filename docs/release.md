@@ -5,8 +5,8 @@
 > 本文主体保留上游 BaoCode 的 `dl.baocode.dev` / R2 发布说明，用于对照脚本和工具。**当前 DioCode 仓库的实际流程不同**：
 >
 > 1. 在候选提交上手动运行 `Actions → Release → Run workflow`。`.github/workflows/release.yml` 只有 `workflow_dispatch` 触发（可选 `editions`：`standard` / `channel` / `both`），**推送 `v*` 标签不会触发构建**。
-> 2. 工作流只做版本号一致性检查（`pubspec.yaml` 与 `lib/update/version.dart`）、下载并校验固定上游远程服务端清单（`2.0.22.55-b672f30f69bf`，校验 SHA-256）、各平台构建/签名/打包和安装启动 15 秒冒烟测试，产物上传为 Actions Artifacts。**没有 `publish` job，不上传 R2，也不自动创建 GitHub Release**。
-> 3. 下载并核对 artifacts 后，人工在 GitHub 创建 `v<marketing>` 的 Release，附上各平台安装包（`DioCode-*-mac-arm64.zip`、`DioCode-*-mac-x64.zip`、`DioCode-*-setup.exe`、`DioCode-*-setup-arm64.exe`、`DioCode-*-linux-amd64.deb`、`DioCode-*-linux-arm64.deb`；artifacts 里另有 `.dmg` 和 `.tar.gz`）。然后在持有签名私钥的发版电脑上按 [diocode-updates.md](diocode-updates.md) 用 `tool/release_manifest.dart` 生成签名的 `latest.json`（私钥 `~/.diocode-release/update-signing.key`），**最后**把 `latest.json` 附到同一个 Release。
+> 2. 工作流只做版本号一致性检查（`pubspec.yaml` 与 `lib/update/version.dart`）、校验本仓库的七平台 SSH 服务端清单（`tool/diocode_remote/`）、各平台构建/签名/打包和安装启动 15 秒冒烟测试，产物上传为 Actions Artifacts。**没有 `publish` job，不上传 R2，也不自动创建 GitHub Release**。
+> 3. 按 [DioCode 更新说明](diocode-updates.md) 准备七份 SSH 服务端压缩包，下载并核对 artifacts 后，人工在 GitHub 创建 `v<marketing>` 的 Release，附上七份 `baocode-server-*.gz` 和各平台安装包（`DioCode-*-mac-arm64.zip`、`DioCode-*-mac-x64.zip`、`DioCode-*-setup.exe`、`DioCode-*-setup-arm64.exe`、`DioCode-*-linux-amd64.deb`、`DioCode-*-linux-arm64.deb`；artifacts 里另有 `.dmg` 和 `.tar.gz`）。然后在持有签名私钥的发版电脑上按 [diocode-updates.md](diocode-updates.md) 用 `tool/release_manifest.dart` 生成签名的 `latest.json`（私钥 `~/.diocode-release/update-signing.key`），**最后**把 `latest.json` 附到同一个 Release。
 > 4. DioCode 客户端更新读取最新 GitHub Release 的 `latest.json`，安装包在同一个 Release；更新日志在 `release-notes/diocode/<版本>.zh.md` / `.en.md`。其余细节以 [diocode-updates.md](diocode-updates.md) 为准；下文第 1–9 节凡写“推 `v*` 标签触发 CI”“`publish` 上传 R2”“`dl.baocode.dev/releases/latest.json`”的内容，均指上游 BaoCode 流程。
 
 BaoCode 的版本号怎么定、一个版本怎么发出去、发到哪里、已安装的应用怎么拿到它，以及第一次发布前要准备什么。应用这一侧怎么检查、下载、校验、安装，见 [auto-update.md](auto-update.md)。
@@ -192,8 +192,8 @@ dart run tool/build_macos.dart --remote-release              # macOS 同理
 > **DioCode fork 的 `.github/workflows/release.yml` 实际行为**：只有 `workflow_dispatch` 手动触发（可选 `editions`: `standard` / `channel` / `both`），推 `v*` 标签不会触发；没有 `publish` job，不上传 R2，也不创建 GitHub Release。实际 job：
 >
 > - `check`（ubuntu-latest）：核对 `pubspec.yaml` 与 `lib/update/version.dart` 一致、版本格式是 `x.y.z+build`，并计算 editions 矩阵；不比对标签，也不比对线上已发布版本。
-> - `remote`（ubuntu-22.04）：运行 `dart tool/fetch_remote_server.dart 2.0.22.55-b672f30f69bf --out build/remote` 下载上游固定版本的 `servers.json`，校验其 SHA-256（`993312…f3f0`），上传为 `remote` artifact；不在本仓库编译远程服务端。
-> - `macos`、`windows`、`linux`（按 editions 矩阵）：各自构建应用 → 等 `remote` artifact → 签名/打包 → 安装或解压后启动 15 秒做冒烟测试 → 上传平台安装包 artifact（另有 90 天保留的 symbols artifact）。macOS 用 `flutter-action`；Windows x64/arm64 与 Linux arm64 克隆 Flutter `3.47.5`，Linux x64 用 `flutter-action`。macOS 有证书时用 Developer ID 签名（配置了公证密钥时公证），否则 ad hoc；Windows 用 Inno Setup 打 x64/arm64 安装包；Linux 在 Ubuntu 20.04（standard）/ 22.04（channel）容器里打 `.deb` 和 `.tar.gz` 并检查 glibc 与 `libbao_iroh.so`，启动时还验证浏览器原生消息 host。打包使用的远程服务端清单来自上游固定版本，而不是本工作流编译或上传。
+> - `remote`（ubuntu-22.04）校验 `tool/diocode_remote/` 下的版本、七个平台的 GitHub Release 链接、大小与 SHA-256 格式，上传 `VERSION` 和 `servers.json` 供桌面任务打包。
+> - `macos`、`windows`、`linux`（按 editions 矩阵）：各自构建应用 → 等 `remote` artifact → 签名/打包 → 安装或解压后启动 15 秒做冒烟测试 → 上传平台安装包 artifact（另有 90 天保留的 symbols artifact）。macOS 用 `flutter-action`；Windows x64/arm64 与 Linux arm64 克隆 Flutter `3.47.5`，Linux x64 用 `flutter-action`。macOS 有证书时用 Developer ID 签名（配置了公证密钥时公证），否则 ad hoc；Windows 用 Inno Setup 打 x64/arm64 安装包；Linux 在 Ubuntu 20.04（standard）/ 22.04（channel）容器里打 `.deb` 和 `.tar.gz` 并检查 glibc 与 `libbao_iroh.so`，启动时还验证浏览器原生消息 host。发布前还需要用清单逐一核对七份服务端压缩包。
 >
 > 下面是上游 BaoCode 的 `release.yml` 设计，保留作对照（包含 `remote.yml` 调用、`share`、`publish` 到 R2 等本 fork 不存在的步骤）。
 

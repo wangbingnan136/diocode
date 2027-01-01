@@ -14,6 +14,8 @@
 //   dart run tool/build_remote_server.dart --from <dir>
 //                     the builds in <dir> too (baocode-server-<platform>),
 //                     those of other machines; may be given more than once
+//   dart run tool/build_remote_server.dart --github-release --all
+//                     serve the seven archives from this DioCode release
 //   dart run tool/build_remote_server.dart --all        fail unless all seven
 //                                                       are built (CI)
 //
@@ -41,6 +43,8 @@ import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
+import 'package:baocode/update/update_manifest.dart' show releasesPage;
+import 'package:baocode/update/version.dart' show AppVersion;
 import 'package:crypto/crypto.dart';
 
 const _platforms = [
@@ -159,6 +163,9 @@ Future<void> main(List<String> arguments) async {
   File('${out.path}/VERSION').writeAsStringSync('$name\n');
 
   _step('Compressing the builds for download');
+  final base = arguments.contains('--github-release')
+      ? '$releasesPage/download/v${AppVersion.parse(version).marketing}'
+      : '$_downloadsBase/$name';
   final files = <String, Object?>{};
   for (final platform in _platforms) {
     final file = 'baocode-server-$platform.gz';
@@ -168,7 +175,7 @@ Future<void> main(List<String> arguments) async {
         .encode(File('${out.path}/baocode-server-$platform').readAsBytesSync());
     File('${out.path}/$file').writeAsBytesSync(bytes);
     files[platform] = {
-      'url': '$_downloadsBase/$name/$file',
+      'url': '$base/$file',
       'size': bytes.length,
       'sha256': '${sha256.convert(bytes)}',
     };

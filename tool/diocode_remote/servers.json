@@ -1,0 +1,40 @@
+{
+  "version": "0.13.0.61-3c0dd458a900",
+  "files": {
+    "linux-x64": {
+      "url": "https://github.com/wangbingnan136/diocode/releases/download/v0.13.0/baocode-server-linux-x64.gz",
+      "size": 5745310,
+      "sha256": "40f19149878f58c50df4a5d125ac185d5dd418a7438e7bd22ef837cf4f8289dd"
+    },
+    "linux-arm64": {
+      "url": "https://github.com/wangbingnan136/diocode/releases/download/v0.13.0/baocode-server-linux-arm64.gz",
+      "size": 5638705,
+      "sha256": "0f4b1d5362b20edc6de81eaead7ba88e6d2c1f3d2842557c19f92bc79aa2836d"
+    },
+    "linux-riscv64": {
+      "url": "https://github.com/wangbingnan136/diocode/releases/download/v0.13.0/baocode-server-linux-riscv64.gz",
+      "size": 6193496,
+      "sha256": "db9bebdc37a418e44d8ba8e255b83f3935284d5e89e919f8b9ad22e3b1469a1f"
+    },
+    "darwin-x64": {
+      "url": "https://github.com/wangbingnan136/diocode/releases/download/v0.13.0/baocode-server-darwin-x64.gz",
+      "size": 5876982,
+      "sha256": "2c326dc5d4b5c8871348c0b2834c664cc108030053b2efe61db646ce716f8a6a"
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/wangbingnan136/diocode/releases/download/v0.13.0/baocode-server-darwin-arm64.gz",
+      "size": 5590123,
+      "sha256": "25b4b37f9a7a3891a29ff4b58abefbe51f8d422eb8219dc0fb7fb0f61ac3e859"
+    },
+    "windows-x64": {
+      "url": "https://github.com/wangbingnan136/diocode/releases/download/v0.13.0/baocode-server-windows-x64.gz",
+      "size": 5757189,
+      "sha256": "ecf431e0840f72ea60473b21723191ea8641073c27b0c852a8102d16f7af05bc"
+    },
+    "windows-arm64": {
+      "url": "https://github.com/wangbingnan136/diocode/releases/download/v0.13.0/baocode-server-windows-arm64.gz",
+      "size": 5682632,
+      "sha256": "aa7b534c7342345a621f946ba8cb0fad809cfc850400adbe95b4dbd02c7be68a"
+    }
+  }
+}

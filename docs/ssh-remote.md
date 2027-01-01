@@ -176,7 +176,7 @@
 代码：`SshLauncher.connect`（`ssh_launcher.dart`）、`SshHost._attempt`（`ssh_host.dart`）。
 
 1. **找 ssh**：在本机 PATH 里找 `ssh`，找不到就是 `noSsh` 失败。
-2. **找服务端二进制**：先找应用目录里的（见第 9 节）；安装包里只有 `servers.json` 时，第一次用到某个平台才从 dl.baocode.dev 下载；开发时没有就从源码编译。都没有就报错。
+2. **找服务端二进制**：先找应用目录里的（见第 9 节）；安装包里只有 `servers.json` 时，第一次用到某个平台才从清单中的地址下载；开发时没有就从源码编译。都没有就报错。
 3. **探测**：执行 `ssh <参数> <主机> sh -s`，通过 stdin 送一段脚本，返回：
    - `uname -s` 和 `uname -m`：换成平台名 `linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64`、`windows-x64`、`windows-arm64`（`SshLauncher.platform`），都不是就报 `unsupported`；没有 `sh` 回答（Windows 的 cmd / PowerShell），或 `uname -s` 是 Git Bash、MSYS2、Cygwin 这类 Windows 上的 Unix shell，就改用 PowerShell 再探测一次，之后按 Windows 主机走（见下面“Windows 主机”）；是但应用没有这个平台的构建（比如在 Apple silicon 上本地打包、没编 Intel 版），报 `This build of the app has no server for macOS x64` 这类 `server` 失败，什么都不上传；
    - `~/.baocode-server/<VERSION>/baocode-server` 是否已经存在；
@@ -450,7 +450,7 @@ dart run tool/build_remote_server.dart --all        # 七份没编全就失败�
 - macOS 版是 `dart compile exe` 自带的 ad hoc 签名（linker-signed），Apple silicon 上能直接运行；经 ssh 的 stdin 写进去的文件没有隔离属性（quarantine），Gatekeeper 不拦，不需要 Developer ID 签名和公证。
 - `VERSION` 的哈希覆盖这次编出来的所有二进制。
 
-另外还会生成每份 gzip 后的 `baocode-server-<平台>.gz`（约 3.1–3.3 MB，原文件约 8 MB），以及 `servers.json`：按平台名写明每个 `.gz` 的下载地址 `https://dl.baocode.dev/releases/remote/<VERSION>/<文件>`、大小和 SHA-256。没编的平台不写进去。旧格式的 `servers.json`（键只有架构 `x64`、`arm64`）按 Linux 读。
+另外还会生成每份 gzip 后的 `baocode-server-<平台>.gz`（本版每份约 5–6 MB），以及 `servers.json`：按平台名写明每个 `.gz` 的下载地址（DioCode 使用对应版本的 GitHub Release）、大小和 SHA-256。没编的平台不写进去。旧格式的 `servers.json`（键只有架构 `x64`、`arm64`）按 Linux 读。
 
 ### 9.2 应用在哪里找服务端
 
@@ -472,9 +472,9 @@ dart run tool/build_remote_server.dart --all        # 七份没编全就失败�
 
 安装包**不带服务端二进制**，只带 `VERSION` 和 `servers.json`。七个二进制合起来有几十 MB，大多数用户不连远程，而每台主机只需要其中一个平台。
 
-- **打包**：本机不带 `--build-only` / `--remote-built` / `--remote-release` 运行 `tool/build_macos.dart` / `tool/build_windows.dart` 时会先编译服务端到 `build/remote/`；带 `--remote-built` 则复用已经有的 `build/remote/`。DioCode fork 的发版工作流（`.github/workflows/release.yml`）不走本机编译：`remote` 任务运行 `dart tool/fetch_remote_server.dart 2.0.22.55-b672f30f69bf --out build/remote` 下载并校验上游固定版本的 `servers.json`，各平台打包时只把 `VERSION`、`servers.json` 放进 `BaoCode.app/Contents/Resources/remote/`（Windows 是 `<bundle>\remote\`）；上游 BaoCode 才会在 `release.yml` 里编译服务端并跑 `test_remote_server_macos.sh` / `test_remote_server.sh`。
-- **单独发布**：推一个 `server-*` 标签，CI（`remote.yml`）编译、测试并上传到 `releases/remote/<VERSION>/`，更新 `releases/remote/latest.json`；本机打包时用 `--remote-release [VERSION]` 带上这份的 `servers.json`，不在本机编译（docs/release.md 第 3 节）。
-- **发布**：上游 BaoCode 会把 `build/installers/remote/<VERSION>/` 里的 `.gz` 上传到 `https://dl.baocode.dev/releases/remote/<VERSION>/`，并且要在安装包发出去之前上传。DioCode fork 的 `release.yml` 不执行这一步：安装包里的 `servers.json` 指向 `dl.baocode.dev` 上固定版本 `2.0.22.55-b672f30f69bf` 的 `.gz`，因此这个上游目录必须保留且可下载；升级固定版本时要先确认新的上游清单和对应 `.gz` 可用。旧版本的目录要一直保留，因为装着旧版的用户还要下载。
+- DioCode 发版使用本仓库编译的七份服务端。上游服务即使使用相同协议版本，也缺少 DioCode 的 MCP 表单和登录接口。构建和验收流程见 [应用内更新](diocode-updates.md)。
+- 桌面端打包 `tool/diocode_remote/` 下的 `VERSION` 与 `servers.json`。远程服务压缩包随桌面版本附在同一 GitHub Release 中，旧版附件也要保留。
+- 上游 BaoCode 使用 `server-*` 标签和 `dl.baocode.dev`。DioCode 不向该站点发布。
 - **下载**：第一次连某个平台的主机时，应用下载对应的 `.gz`，按 `servers.json` 校验大小和 SHA-256，存到数据目录的 `cache/remote-server/<VERSION>/`，之后照旧经 ssh 推送到主机（第 4 节第 4 步）。远端主机不需要能上网。下载完会删掉其他版本的缓存；同时连多台同平台的主机只下载一次。
 - **安全**：`servers.json` 在安装包里，跟着应用一起签名，所以下载到的只能是这个版本编出来的那份；被替换的文件校验不过，连接报 `server` 失败。
 - 下载失败或校验不过，连接失败，报错里带着下载地址；下次连接重试。

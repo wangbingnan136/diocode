@@ -62,35 +62,38 @@ jobs:
           esac
           echo "editions=$editions" >> "$GITHUB_OUTPUT"
 
-  # The pinned upstream server speaks RemoteProtocol 15. It may lack local
-  # server changes. Verify its manifest digest and all targets before packaging.
+  # The fork has SSH RPCs that a stock BaoCode server does not implement.
   remote:
-    name: Check remote server downloads
+    name: Verify SSH server manifest
     needs: check
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-      - name: Verify SSH server manifest
+      - name: Check all seven versioned release assets
         run: |
-          dart tool/fetch_remote_server.dart 2.0.22.55-b672f30f69bf --out build/remote
-          echo '9933120bdd249f31a553f3a22648687685f2b5413e604798d791d00f918cf3f0  build/remote/servers.json' | sha256sum --check
+          version=$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml)
+          cd tool/diocode_remote
+          jq -e --arg id "$(cat VERSION)" --arg build "${version/+/.}" \
+            --arg base "https://github.com/$GITHUB_REPOSITORY/releases/download/v${version%+*}" '
+            .version == $id and (.version | startswith($build + "-")) and
+            (.files | keys) == ["darwin-arm64","darwin-x64","linux-arm64","linux-riscv64","linux-x64","windows-arm64","windows-x64"] and
+            all(.files | to_entries[];
+              .value.url == ($base + "/baocode-server-" + .key + ".gz") and
+              (.value.size | type == "number" and . > 0) and
+              (.value.sha256 | test("^[a-f0-9]{64}$")))
+          ' servers.json
       - uses: actions/upload-artifact@v6
         with:
           name: remote
           if-no-files-found: error
-          path: build/remote/
+          path: tool/diocode_remote/
 
   macos:
     name: Build for macOS (${{ matrix.edition }})
     # Not after the remote server: its artifact is waited for once the app
     # is built (wait-for-artifact), the two built side by side.
     needs: check
-    runs-on: macos-15
+    runs-on: macos-26
     strategy:
       # One edition failing leaves the other building, to be re-run alone.
       fail-fast: false
@@ -140,7 +143,7 @@ jobs:
         with:
           name: remote
           path: build/remote
-          job: Check remote server downloads
+          job: Verify SSH server manifest
       - name: Sign, notarise and package
         env:
           BAOCODE_MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
@@ -251,7 +254,7 @@ jobs:
         with:
           name: remote
           path: build/remote
-          job: Check remote server downloads
+          job: Verify SSH server manifest
       - name: Package
         run: dart run tool/build_windows.dart --skip-build --remote-built --arch ${{ matrix.arch }} ${{ matrix.edition == 'channel' && '--channel' || '' }}
       - name: Install and launch the packaged application
@@ -275,7 +278,7 @@ jobs:
           $bytes = [System.IO.File]::ReadAllBytes($exe)
           $pe = [BitConverter]::ToInt32($bytes, 60)
           if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne $machine) { throw 'Wrong application architecture' }
-          if ((Get-FileHash "$dest/remote/servers.json" -Algorithm SHA256).Hash -ne '9933120bdd249f31a553f3a22648687685f2b5413e604798d791d00f918cf3f0') { throw 'Wrong SSH manifest' }
+          if ((Get-FileHash "$dest/remote/servers.json" -Algorithm SHA256).Hash -ne (Get-FileHash build/remote/servers.json -Algorithm SHA256).Hash) { throw 'Wrong SSH manifest' }
           foreach ($f in @('baocode-browser-host.exe','data/app.so','flutter_windows.dll')) {
             if (!(Test-Path (Join-Path $dest $f))) {throw "Missing $f"}
           }
@@ -393,7 +396,7 @@ jobs:
         with:
           name: remote
           path: build/remote
-          job: Check remote server downloads
+          job: Verify SSH server manifest
       - name: Package the .deb and the tarball
         run: |
           sh tool/package_linux_deb.sh ${{ matrix.edition == 'channel' && '--channel' || '' }}
