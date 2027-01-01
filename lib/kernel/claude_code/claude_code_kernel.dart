@@ -3043,6 +3043,8 @@ class ClaudeCodeKernel
       case 'system' when message['subtype'] == 'task_notification':
         if (_turn == null) _pendingTaskNotification = true;
         _translator.translate(message);
+        // A plugin sends no follow-up turn or idle signal after its notice.
+        if (_releaseWanted && _launched?.pluginId != null) release();
       case 'command_lifecycle':
         _lifecycle(message);
       default:
