@@ -4992,11 +4992,13 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     return FileLinkTarget(
       open: embedded
           ? (request) => _openRequestInIde(thread, request)
-          // From the conversation: the file alone, its list out of the way.
+          // From the conversation: the file alone, its list out of the
+          // way while the panel is not shown for this conversation; once
+          // shown, the list stays as the user has it.
           : (request) => _sidePanel.open(
               thread.session,
               _agentChangeIn(thread.session, request),
-              listAway: true,
+              listAway: !_sidePanelShownFor(thread),
             ),
       inPanel: !embedded,
       openInIde: embedded
@@ -5145,6 +5147,12 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
         .reveal();
   }
 
+  void _requestMarkdownSource(AgentThread thread, String path) {
+    _ideAgentEdits
+        .putIfAbsent(thread.project.path, IdeAgentEdits.new)
+        .requestMarkdownSource(path);
+  }
+
   /// Opens [request] in the IDE of [thread]'s project: a file's changes,
   /// the lines asked for, or the file.
   void _openRequestInIde(AgentThread thread, FileOpenRequest request) {
@@ -5179,7 +5187,10 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     if (request.range case final range?) {
       return _openCode(thread, request.path, range.start, range.end);
     }
-    if (request.diff) _revealAgentChange(thread, request.path);
+    if (request.diff) {
+      _revealAgentChange(thread, request.path);
+      _requestMarkdownSource(thread, request.path);
+    }
     _inIdeOf(thread, (ide) => ide.open(request.path));
   }
 
@@ -5982,6 +5993,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
       return _openCode(thread, change.path, lines.start, lines.end);
     }
     _revealAgentChange(thread, change.path);
+    _requestMarkdownSource(thread, change.path);
     _inIdeOf(thread, (ide) => ide.open(change.path));
   }
 

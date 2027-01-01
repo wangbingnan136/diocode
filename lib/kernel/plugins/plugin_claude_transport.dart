@@ -355,6 +355,7 @@ class PluginClaudeTransport
       );
     }
     _loadSyncState();
+    _leaveSessionGoneBackOn();
   }
 
   /// Note entry `type` recorded beside the conversation JSONL.
@@ -594,6 +595,19 @@ class PluginClaudeTransport
     if (!_out.isClosed) {
       _out.add({...message, 'session_id': _store.sessionId});
     }
+  }
+
+  /// Leaves the plugin's own session where the conversation was gone back to
+  /// before what that last saw: it has what was taken back. The next one is
+  /// told what is left. Whether it did.
+  bool _leaveSessionGoneBackOn() {
+    if (_syncedUuid == null ||
+        _store.chain.any((entry) => entry['uuid'] == _syncedUuid)) {
+      return false;
+    }
+    _syncedUuid = null;
+    _remoteSessionId = null;
+    return true;
   }
 
   void _loadSyncState() {
@@ -1292,12 +1306,7 @@ class PluginClaudeTransport
     if (!_store.rewindTo(target)) {
       return {'rewound': false, 'error': 'Message not found: $target'};
     }
-    if (_syncedUuid != null &&
-        !_store.chain.any((entry) => entry['uuid'] == _syncedUuid)) {
-      _syncedUuid = null;
-      _remoteSessionId = null;
-      _disposePlugin();
-    }
+    if (_leaveSessionGoneBackOn()) _disposePlugin();
     return const {'rewound': true};
   }
 
@@ -4164,11 +4173,7 @@ class PluginClaudeTransport
       final uuid = entry['uuid'];
       if (uuid is String && uuid.isNotEmpty) {
         _store.rewindTo(uuid);
-        if (_syncedUuid != null &&
-            !_store.chain.any((item) => item['uuid'] == _syncedUuid)) {
-          _syncedUuid = null;
-          _remoteSessionId = null;
-        }
+        _leaveSessionGoneBackOn();
       }
       return;
     }

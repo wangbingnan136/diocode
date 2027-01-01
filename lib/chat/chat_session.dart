@@ -729,7 +729,13 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
       };
 
   @override
-  bool get canEditMessages => _kernel is RewindsConversation;
+  bool get canEditMessages => switch (_kernel) {
+    final DynamicCapabilities dyn =>
+      _kernel is RewindsConversation &&
+          dyn.capabilities.contains(KernelCapability.rewind),
+    RewindsConversation() => true,
+    _ => false,
+  };
 
   /// Messages can be sent while the agent works.
   bool get canQueue => _kernel is QueuesMessages;
@@ -789,6 +795,9 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   /// of an earlier history read whole (see [Transcript.history]).
   String? itemIdAt(int index) =>
       index < _transcript.length ? _transcript.idAt(index) : null;
+
+  /// The current position of a message, or null if it left the conversation.
+  int? indexOfItem(String id) => _transcript.indexOf(id);
 
   // --- Projections ------------------------------------------------------------
 
@@ -1621,8 +1630,42 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
     UserPlace? from,
     bool revertFiles = false,
   }) {
+    if (message.isEmpty) return;
+    // Sent once the agent has gone back: turned down, it would follow
+    // all of the conversation.
+    unawaited(
+      _rewindTo(index, revertFiles: revertFiles).then((rewound) {
+        if (rewound && !_disposed) send(message, from: from);
+      }),
+    );
+  }
+
+  /// Rewinds to before the user message at [index] without resending it,
+  /// optionally undoing file changes ([rewindFiles]). Returns the original
+  /// message for the composer, or null if the rewind did not happen.
+  Future<ComposerMessage?> rewindToMessage(
+    int index, {
+    bool rewindFiles = false,
+  }) async {
+    if (!canEditMessages || index < 0 || index >= _transcript.length) {
+      return null;
+    }
+    final item = _transcript.itemAt(index);
+    if (item is! UserMessageItem || item.queued || item.fromAgent != null) {
+      return null;
+    }
+    final message = ComposerMessage(text: item.text, images: item.images);
+    return await _rewindTo(index, revertFiles: rewindFiles) ? message : null;
+  }
+
+  /// Rewinds the kernel to before the user message at [index] and drops
+  /// the review of the turns from it on; whether it went back.
+  Future<bool> _rewindTo(int index, {required bool revertFiles}) async {
     if (_kernel case final RewindsConversation kernel
-        when !message.isEmpty && itemAt(index) is UserMessageItem) {
+        when canEditMessages &&
+            index >= 0 &&
+            index < _transcript.length &&
+            _transcript.itemAt(index) is UserMessageItem) {
       stop();
       var turns = 0;
       String? lastSeen;
@@ -1633,31 +1676,25 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
         }
       }
       final dropped = _turnsFrom(index);
-      // Sent once the agent has gone back: turned down, it would follow
-      // all of the conversation.
-      unawaited(
-        kernel
-            .rewind(
-              itemId: _transcript.idAt(index) ?? '$index',
-              index: index,
-              turns: turns,
-              lastSeen: lastSeen,
-            )
-            .then((rewound) async {
-              if (!rewound || _disposed) return;
-              if (_activeReview case final review?) {
-                if (revertFiles) {
-                  // What a turn stopped just now may still be writing.
-                  await review.look();
-                  await review.rewind(dropped);
-                } else {
-                  await review.forgetTurns(dropped);
-                }
-              }
-              if (!_disposed) send(message, from: from);
-            }),
+      final rewound = await kernel.rewind(
+        itemId: _transcript.idAt(index) ?? '$index',
+        index: index,
+        turns: turns,
+        lastSeen: lastSeen,
       );
+      if (!rewound || _disposed) return false;
+      if (_activeReview case final review?) {
+        if (revertFiles) {
+          // What a turn stopped just now may still be writing.
+          await review.look();
+          await review.rewind(dropped);
+        } else {
+          await review.forgetTurns(dropped);
+        }
+      }
+      return true;
     }
+    return false;
   }
 
   /// The user messages from [index] on (by their ids): the turns they
@@ -1672,7 +1709,8 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   Future<List<RewindFile>> rewindPlanAt(int index) async {
     final review = _activeReview;
     if (review == null ||
-        _kernel is! RewindsConversation ||
+        !canEditMessages ||
+        index < 0 ||
         index >= _transcript.length ||
         _transcript.itemAt(index) is! UserMessageItem) {
       return const [];

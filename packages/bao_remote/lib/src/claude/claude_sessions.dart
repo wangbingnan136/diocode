@@ -438,7 +438,7 @@ String _fork(
       null => null,
     };
   } else {
-    leaf = previousKept(entries.length);
+    leaf = _leaf(entries, byId);
   }
   // The chain to it, every line of it as written (attachments, compaction
   // boundaries): what the CLI makes of the original, it makes of this.
@@ -1313,8 +1313,31 @@ final _agentMessageOpen = RegExp(r'^<agent-message\b[^>]*>([\s\S]*)$');
 final _commandName = RegExp(r'<command-name>([\s\S]*?)</command-name>');
 final _commandArgs = RegExp(r'<command-args>([\s\S]*?)</command-args>');
 
+/// The line of [entries] the conversation ends with: the last message; or,
+/// gone back with nothing sent since, the one gone back to, as Claude Code
+/// and `SessionStore.rewindTo` note it. Null with none.
+int? _leaf(List<Map<String, Object?>> entries, Map<String, int> byId) {
+  for (var i = entries.length - 1; i >= 0; i--) {
+    final entry = entries[i];
+    if (entry case {
+      'type': 'last-prompt',
+      'rewound': true,
+      'cutUuid': String _,
+    }) {
+      final to = entry['leafUuid'];
+      if (to == null || byId.containsKey(to)) return byId[to];
+    } else if (_kept(entry) &&
+        entry['isSidechain'] != true &&
+        entry['uuid'] is String) {
+      return i;
+    }
+  }
+  return null;
+}
+
 /// The conversation, oldest first, along the branch that ends with the
-/// last message: rewinds and forks leave other branches in the file.
+/// last message (see [_leaf]): rewinds and forks leave other branches in
+/// the file.
 List<Map<String, Object?>> _branch(String path) {
   final entries = <Map<String, Object?>>[];
   for (final line in const LineSplitter().convert(
@@ -1344,7 +1367,7 @@ List<Map<String, Object?>> _branch(String path) {
     return null;
   }
 
-  for (var row = previousKept(entries.length); row != null;) {
+  for (var row = _leaf(entries, byId); row != null;) {
     final entry = entries[row];
     final id = entry['uuid'] as String;
     if (!seen.add(id)) break;

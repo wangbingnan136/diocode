@@ -3035,7 +3035,7 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a markdown file\'s changes, the text before not known, show '
-      'it rendered as it is', (tester) async {
+      'its source, it rendered a click away', (tester) async {
     _bigWindow(tester);
     await tester.pumpWidget(
       _app(
@@ -3047,18 +3047,17 @@ void main() {
     );
     await tester.pumpAndSettle();
     final preview = find.byType(MarkdownEditor);
+    expect(preview, findsNothing);
+
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
     expect(preview, findsOneWidget);
     expect(tester.widget<MarkdownEditor>(preview).readOnly, isTrue);
-
-    // Its source a click away.
-    await tester.tap(find.text('Source'));
-    await tester.pumpAndSettle();
-    expect(find.byType(MarkdownEditor), findsNothing);
   });
 
-  testWidgets('a markdown file\'s changes (Git\'s) show it rendered as it is '
-      'after them, the changes a click away; a deleted one\'s, the '
-      'changes', (tester) async {
+  testWidgets('a markdown file\'s changes (Git\'s) show first, it rendered '
+      'as it is after them a click away; a deleted one\'s, the changes '
+      'alone', (tester) async {
     _bigWindow(tester);
     await tester.pumpWidget(
       _app(
@@ -3075,6 +3074,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     final preview = find.byType(MarkdownEditor);
+    expect(preview, findsNothing);
+    expect(find.byType(IdeCodeDiff), findsOneWidget);
+
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
     expect(preview, findsOneWidget);
     expect(tester.widget<MarkdownEditor>(preview).readOnly, isTrue);
     expect(
@@ -3082,14 +3086,10 @@ void main() {
       '# Notes\n\nafter\n',
     );
     expect(find.byType(IdeCodeDiff), findsNothing);
-
     await tester.tap(find.text('Changes'));
     await tester.pumpAndSettle();
-    expect(find.byType(MarkdownEditor), findsNothing);
+    expect(preview, findsNothing);
     expect(find.byType(IdeCodeDiff), findsOneWidget);
-    await tester.tap(find.text('Preview'));
-    await tester.pumpAndSettle();
-    expect(find.byType(MarkdownEditor), findsOneWidget);
 
     await tester.pumpWidget(
       _app(

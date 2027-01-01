@@ -1850,6 +1850,19 @@ class ClaudeCodeKernel
       null => null,
     };
     _translator.settle();
+    // Planning ended without ExitPlanMode (the model edited its plan and
+    // stopped, or its plan was never put): put the draft to the user all
+    // the same, so its card offers to start the plan. Only when the turn
+    // ended itself (not interrupted), nothing is waiting on the user (no
+    // permission request, no open question), and the CLI is still in plan
+    // mode.
+    if (!interrupted &&
+        _work == 'plan' &&
+        _cliMode == 'plan' &&
+        _permissions.isEmpty &&
+        _translator.hasDraftPlan) {
+      _translator.putDraftPlan();
+    }
     // As streamed, where it was: the agent's own requests, timed.
     if (_translator.turnUsage case final streamed?) {
       usage = TurnUsage(
@@ -3995,10 +4008,11 @@ class ClaudeCodeKernel
     if (control == null) return;
     final contextRequest = _usage?.mainContextRequest;
     try {
-      // In full: each part's things too (the system prompt's sections,
-      // the built-in tools, the messages by tool), counted where it runs.
+      // The parts and their things, estimated where the CLI runs: 'full'
+      // has each counted with the API, some 45 requests (and connections)
+      // at once in every process started.
       final usage = await control.request('get_context_usage', {
-        'detail': 'full',
+        'detail': 'summary',
       }, const Duration(seconds: 60));
       if (!identical(control, _control)) return;
       _applyContextUsage(

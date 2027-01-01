@@ -14005,6 +14005,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get rewindFilesRemember => '记住我的选择';
 
   @override
+  String get chatRewindToMessage => '回退到此处';
+
+  @override
+  String get rewindHereConfirmTitle => '回退到此处？';
+
+  @override
+  String get rewindHereConfirmDetail => '这条消息及之后的对话会被丢弃，消息会回到输入框，不会自动发送。';
+
+  @override
+  String get rewindHereRevertFiles => '这条消息之后的文件改动会一并撤回。';
+
+  @override
+  String get rewindHereKeepFiles => '这条消息之后的文件改动会保留。';
+
+  @override
+  String get rewindHereFailed => '无法回退到这条消息。';
+
+  @override
   String get generalSettingsRewindFiles => '修改历史消息';
 
   @override
@@ -15729,4 +15747,76 @@ class AppLocalizationsZh extends AppLocalizations {
   String stashListHint(String modifier) {
     return '$modifier 点击多选 · 点击左侧图标快速完成 · 拖拽条目到输入框可引用';
   }
+
+  @override
+  String get sidebarTags => '标签';
+
+  @override
+  String get sidebarAddTag => '添加标签…';
+
+  @override
+  String get sidebarNewTag => '新建标签…';
+
+  @override
+  String get sidebarEditTags => '编辑标签…';
+
+  @override
+  String get tagPickerTitle => '标签';
+
+  @override
+  String get tagPickerEditTitle => '编辑标签';
+
+  @override
+  String get tagPickerNameHint => '标签名（留空为纯色点）';
+
+  @override
+  String get tagPickerAdd => '添加';
+
+  @override
+  String get tagPickerClear => '清除';
+
+  @override
+  String get tagPickerEdit => '编辑';
+
+  @override
+  String get tagPickerExisting => '已有标签';
+
+  @override
+  String get tagPickerColorDot => '纯色点';
+
+  @override
+  String get tagPickerColorRed => '红色';
+
+  @override
+  String get tagPickerColorOrange => '橙色';
+
+  @override
+  String get tagPickerColorYellow => '黄色';
+
+  @override
+  String get tagPickerColorGreen => '绿色';
+
+  @override
+  String get tagPickerColorCyan => '青色';
+
+  @override
+  String get tagPickerColorBlue => '蓝色';
+
+  @override
+  String get tagPickerColorPurple => '紫色';
+
+  @override
+  String get tagPickerColorMagenta => '品红';
+
+  @override
+  String get tagPickerColorNeutral => '中性灰';
+
+  @override
+  String get sidebarTagFilterEmpty => '没有匹配所选标签的对话';
+
+  @override
+  String get sidebarTagFilterClear => '清除筛选';
+
+  @override
+  String get sidebarAttentionFilterAll => '全部';
 }

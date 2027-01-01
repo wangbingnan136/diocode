@@ -190,6 +190,15 @@ class SessionStore {
     final at = chain.indexWhere((entry) => entry['uuid'] == uuid);
     if (at < 0) return false;
     chain.removeRange(at, chain.length);
+    // Said in the file, in Claude Code's own words for it: read again with
+    // nothing sent since, the last message there is of the branch left.
+    note({
+      'type': 'last-prompt',
+      'leafUuid': leaf,
+      'explicit': true,
+      'rewound': true,
+      'cutUuid': uuid,
+    });
     return true;
   }
 
@@ -481,7 +490,28 @@ _ParsedSession _parseSessionLines(
     return null;
   }
 
-  for (var row = previousKept(entries.length); row != null;) {
+  // The last message; or, gone back with nothing sent since, the one gone
+  // back to (see [SessionStore.rewindTo]).
+  int? leaf() {
+    for (var i = entries.length - 1; i >= 0; i--) {
+      final entry = entries[i];
+      if (entry case {
+        'type': 'last-prompt',
+        'rewound': true,
+        'cutUuid': String _,
+      }) {
+        final to = entry['leafUuid'];
+        if (to == null || indexByUuid.containsKey(to)) return indexByUuid[to];
+      } else if (SessionStore._kept(entry) &&
+          (sidechain || entry['isSidechain'] != true) &&
+          entry['uuid'] is String) {
+        return i;
+      }
+    }
+    return null;
+  }
+
+  for (var row = leaf(); row != null;) {
     final entry = entries[row];
     final uuid = entry['uuid'] as String;
     if (!seen.add(uuid)) break;

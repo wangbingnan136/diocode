@@ -152,6 +152,57 @@ void main() {
     sub.note({'type': 'custom-title', 'customTitle': 'Sub'});
     expect(sub.written, hasLength(1));
   });
+
+  test('gone back with nothing sent since, it is read again so', () {
+    final temp = Directory.systemTemp.createTempSync('session-store-back-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final file = p.join(temp.path, 's.jsonl');
+    SessionStore read() =>
+        SessionStore.resume(sessionId: 's', cwd: '/p', file: file);
+    List<Object?> ids(SessionStore store) => [
+      for (final entry in store.chain) entry['uuid'],
+    ];
+    final store = SessionStore(sessionId: 's', cwd: '/p', file: file);
+    for (final (type, uuid) in [
+      ('user', 'u1'),
+      ('assistant', 'a1'),
+      ('user', 'u2'),
+      ('assistant', 'a2'),
+    ]) {
+      store.append({
+        'type': type,
+        'uuid': uuid,
+        'message': {'role': type, 'content': uuid},
+      });
+    }
+
+    expect(store.rewindTo('nope'), isFalse);
+    expect(ids(read()), ['u1', 'a1', 'u2', 'a2']);
+
+    expect(store.rewindTo('u2'), isTrue);
+    // As Claude Code (2.1.358) says it of its own, which goes by it too.
+    expect(jsonDecode(File(file).readAsLinesSync().last), {
+      'type': 'last-prompt',
+      'leafUuid': 'a1',
+      'explicit': true,
+      'rewound': true,
+      'cutUuid': 'u2',
+      'sessionId': 's',
+    });
+    expect(ids(read()), ['u1', 'a1']);
+
+    // Gone on with, by whoever read it: the branch is that.
+    read().append({
+      'type': 'user',
+      'uuid': 'u3',
+      'message': {'role': 'user', 'content': 'u3'},
+    });
+    expect(ids(read()), ['u1', 'a1', 'u3']);
+
+    // Before the first message: nothing is left of it.
+    expect(read().rewindTo('u1'), isTrue);
+    expect(ids(read()), isEmpty);
+  });
 }
 
 class _RecordingStore extends SessionStore {

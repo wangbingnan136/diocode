@@ -55,6 +55,7 @@ import '../workbench_pages.dart';
 import '../workspace/chat_drag.dart';
 import '../workspace/editor_launcher.dart';
 import '../workspace/islands.dart';
+import '../workspace/thread_tag.dart';
 import '../workspace/title_bar_double_click.dart';
 import '../workspace/window_controls.dart';
 import '../workspace/workspace.dart';
@@ -62,6 +63,8 @@ import '../workspace/workspace_dialog.dart';
 import 'sidebar_attention.dart';
 import 'sidebar_menu.dart';
 import 'sidebar_times.dart';
+import 'thread_tag_picker.dart';
+import 'thread_tag_view.dart';
 import '../theme/svg_icons.dart';
 
 enum SidebarGrouping {
@@ -1249,6 +1252,7 @@ class _SidebarState extends State<Sidebar>
 
   List<_Group> _groups() {
     final l10n = context.l10n;
+    final tagFiltering = _workspace.hasSidebarTagFilter;
     final threads = [
       for (final thread in _workspace.threads)
         // Archived ones are listed whatever their project: the footer
@@ -1257,7 +1261,8 @@ class _SidebarState extends State<Sidebar>
         if ((thread.archived
                 ? _workspace.listsHost(thread.project.host)
                 : _listed(thread)) &&
-            _workspace.listsInSidebar(thread))
+            _workspace.listsInSidebar(thread) &&
+            (!tagFiltering || _workspace.matchesSidebarTagFilter(thread)))
           thread,
     ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     // Sub-conversations (/btw asides and delegated child conversations)
@@ -1274,7 +1279,8 @@ class _SidebarState extends State<Sidebar>
           parent: [
             for (final aside in asides)
               if (_workspace.listsInSidebar(aside) &&
-                  aside.archived == parent.archived)
+                  aside.archived == parent.archived &&
+                  (!tagFiltering || _workspace.matchesSidebarTagFilter(aside)))
                 aside,
           ],
     }..removeWhere((_, asides) => asides.isEmpty);
@@ -1310,6 +1316,13 @@ class _SidebarState extends State<Sidebar>
       return today.difference(DateTime(time.year, time.month, time.day)).inDays;
     }
 
+    // By tags, only the projects with any left.
+    final withRest = {for (final thread in rest) thread.project};
+    final projectsHere = [
+      for (final project in _workspace.sidebarProjectsHere)
+        if (!tagFiltering || withRest.contains(project)) project,
+    ];
+
     List<_Group> grouped() {
       switch (_grouping) {
         case SidebarGrouping.project:
@@ -1317,7 +1330,7 @@ class _SidebarState extends State<Sidebar>
           for (final thread in rest) {
             (byProject[thread.project] ??= []).add(thread);
           }
-          final projects = _workspace.sidebarProjectsHere;
+          final projects = projectsHere;
           final firstRest = projects
               .where((project) => !_workspace.isPinnedProject(project))
               .firstOrNull;
@@ -1398,12 +1411,13 @@ class _SidebarState extends State<Sidebar>
           }
           return [
             for (final name in names)
-              _Group(
-                'group:$name',
-                name,
-                byGroup[name] ?? const [],
-                agentGroup: name,
-              ),
+              if (!tagFiltering || byGroup.containsKey(name))
+                _Group(
+                  'group:$name',
+                  name,
+                  byGroup[name] ?? const [],
+                  agentGroup: name,
+                ),
             _Group(
               'group:',
               l10n.sidebarUngrouped,
@@ -1443,7 +1457,7 @@ class _SidebarState extends State<Sidebar>
       else if (pinned.isNotEmpty ||
           _pinZone ||
           (_grouping == SidebarGrouping.project &&
-              _workspace.sidebarProjectsHere.any(_workspace.isPinnedProject)))
+              projectsHere.any(_workspace.isPinnedProject)))
         _Group(_pinnedGroup, l10n.sidebarPinned, pinned),
       ...inbox ? byDay() : grouped(),
       // By folder, the one talked in last first.
@@ -1686,10 +1700,22 @@ class _SidebarState extends State<Sidebar>
 
   Widget _buildGroupingMenu({required bool compact}) {
     final label = _grouping.localizedBy(context.l10n);
+    final tags = _workspace.threadTags;
+    final filterCount = _workspace.sidebarTagFilter.length;
+    final filterActive = filterCount > 0;
     return SidebarMenu(
       // `Recent activity` and its check whole.
       width: 168,
       placement: (side: FloatingSide.bottom, align: FloatingAlign.end),
+      sidePanelWidth: 176,
+      sidePanelBuilder: tags.isEmpty
+          ? null
+          : (context, close) => ThreadTagFilterPanel(
+              tags: _workspace.threadTags,
+              selectedTagIds: _workspace.sidebarTagFilter,
+              onClear: _workspace.clearSidebarTagFilter,
+              onToggle: (tag) => _workspace.toggleSidebarTagFilter(tag.id),
+            ),
       items: () => [
         for (final grouping in SidebarGrouping.values)
           SidebarMenuItem(
@@ -1735,58 +1761,100 @@ class _SidebarState extends State<Sidebar>
       ],
       builder: (context, menu) {
         final style = ThemeSurfaceStyle.current;
-        final trigger = HoverBuilder(
-          cursor: SystemMouseCursors.click,
-          builder: (context, hovered) => GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: menu.open,
-            child: OpticalControlSurface(
-              tier: OpticalControlTier.menuTrigger,
-              hovered: hovered,
-              selected: menu.isOpen,
-              height: 20,
-              padding: EdgeInsets.only(left: compact ? 4 : 6, right: 2),
-              borderRadius: BorderRadius.circular(5),
-              fallbackDecoration: BoxDecoration(
-                color: hovered || menu.isOpen
-                    ? AppColors.hover
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (compact)
-                    Icon(
-                      _grouping.icon,
-                      size: 13,
-                      color: style != null && (hovered || menu.isOpen)
-                          ? AppColors.textPrimary
-                          : AppColors.textMuted,
-                    )
-                  else
-                    Text(
-                      label,
-                      style: TextStyle(
-                        color: style != null && (hovered || menu.isOpen)
-                            ? AppColors.textPrimary
-                            : AppColors.textMuted,
-                        fontSize: 11.5,
-                      ),
-                    ),
-                  Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 14,
-                    color: style != null && menu.isOpen
-                        ? AppColors.accent
-                        : AppColors.textFaint,
+        final dark = themeColors.dark;
+        final activeAccent = style != null
+            ? style.selectedTimeColor
+            : AppColors.accent;
+        final fgColor = filterActive
+            ? (style != null ? AppColors.textPrimary : activeAccent)
+            : style != null && (menu.isOpen)
+            ? AppColors.textPrimary
+            : AppColors.textMuted;
+        final trigger = Semantics(
+          button: true,
+          label: label,
+          excludeSemantics: true,
+          onTap: menu.open,
+          child: HoverBuilder(
+            cursor: SystemMouseCursors.click,
+            builder: (context, hovered) {
+              final textColor = filterActive
+                  ? fgColor
+                  : style != null && (hovered || menu.isOpen)
+                  ? AppColors.textPrimary
+                  : AppColors.textMuted;
+              final chevronColor = filterActive
+                  ? activeAccent
+                  : style != null && menu.isOpen
+                  ? AppColors.accent
+                  : AppColors.textFaint;
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: menu.open,
+                child: OpticalControlSurface(
+                  tier: OpticalControlTier.menuTrigger,
+                  hovered: hovered,
+                  selected: menu.isOpen || filterActive,
+                  height: 20,
+                  padding: EdgeInsets.only(left: compact ? 4 : 6, right: 2),
+                  borderRadius: BorderRadius.circular(5),
+                  fallbackDecoration: BoxDecoration(
+                    color: filterActive
+                        ? AppColors.accent.withValues(
+                            alpha: hovered || menu.isOpen
+                                ? (dark ? 0.24 : 0.16)
+                                : (dark ? 0.16 : 0.10),
+                          )
+                        : hovered || menu.isOpen
+                        ? AppColors.hover
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(4),
                   ),
-                ],
-              ),
-            ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (compact)
+                        Icon(_grouping.icon, size: 13, color: textColor)
+                      else
+                        Text(
+                          label,
+                          style: TextStyle(
+                            color: textColor,
+                            fontSize: 11.5,
+                            fontWeight: filterActive ? FontWeight.w500 : null,
+                          ),
+                        ),
+                      if (filterActive) ...[
+                        const SizedBox(width: 3),
+                        Text(
+                          '$filterCount',
+                          style: TextStyle(
+                            color: activeAccent,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 14,
+                        color: chevronColor,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         );
-        return compact ? IdeHover(message: label, child: trigger) : trigger;
+        return compact
+            ? IdeHover(
+                message: filterActive ? '$label · $filterCount' : label,
+                excludeFromSemantics: true,
+                child: trigger,
+              )
+            : trigger;
       },
     );
   }
@@ -2103,6 +2171,55 @@ class _SidebarState extends State<Sidebar>
   }
 
   /// A host switched to with no project there: a folder there to open.
+  Widget _buildNoTagMatches() {
+    final l10n = context.l10n;
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            l10n.sidebarTagFilterEmpty,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.textFaint, fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          Semantics(
+            button: true,
+            label: l10n.sidebarTagFilterClear,
+            child: HoverBuilder(
+              cursor: SystemMouseCursors.click,
+              builder: (context, hovered) => GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _workspace.clearSidebarTagFilter,
+                child: OpticalControlSurface(
+                  tier: OpticalControlTier.glass,
+                  hovered: hovered,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  fallbackDecoration: BoxDecoration(
+                    color: hovered ? AppColors.hover : Colors.transparent,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    l10n.sidebarTagFilterClear,
+                    style: TextStyle(
+                      color: hovered ? AppColors.text : AppColors.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildNoProjectsOn(String host) {
     final open = widget.onOpenFolderOn;
     return Padding(
@@ -2637,6 +2754,9 @@ class _SidebarState extends State<Sidebar>
       };
       _syncSelectionSlide(MediaQuery.disableAnimationsOf(context));
       if (rows.isEmpty && _speedQuery.isEmpty) {
+        if (_workspace.hasSidebarTagFilter) {
+          return _buildNoTagMatches();
+        }
         if (_workspace.sidebarHost case final host?) {
           return _buildNoProjectsOn(host);
         }
@@ -2945,6 +3065,19 @@ class _SidebarState extends State<Sidebar>
         status: _statusOf(thread),
         model: () => _modelOf(thread),
         height: _rowHeight,
+        tags: _workspace.tagsOf(thread),
+        allTags: _workspace.threadTags,
+        hasTag: _workspace.hasThreadTag,
+        onToggleTagAll: (threads, tagId, applied) =>
+            _workspace.setThreadTagAll(threads, tagId, applied),
+        onOpenTagPicker: (targets, anchor, {required bool closeOnCreate}) =>
+            ThreadTagPicker.open(
+              context,
+              workspace: _workspace,
+              targets: targets,
+              anchor: anchor,
+              closeOnCreate: closeOnCreate,
+            ),
         stashes: switch ((widget.stashes, thread.id)) {
           (final stashes?, final session?) => stashes.of(session),
           _ => const [],
@@ -4781,6 +4914,11 @@ class _ThreadRow extends StatelessWidget {
     required this.status,
     required this.model,
     required this.height,
+    this.tags = const [],
+    this.allTags = const [],
+    required this.hasTag,
+    required this.onToggleTagAll,
+    required this.onOpenTagPicker,
     this.stashes = const [],
     this.onOpenStash,
     this.pulls = const [],
@@ -4822,6 +4960,23 @@ class _ThreadRow extends StatelessWidget {
   /// The model it runs on, as its hover shows it; none when unknown.
   final String? Function() model;
   final double height;
+
+  /// Tags attached to this conversation, rendered after the loading/status
+  /// slot and before the title.
+  final List<ThreadTag> tags;
+
+  /// All tag definitions available in the workspace (offered in the context
+  /// menu).
+  final List<ThreadTag> allTags;
+  final bool Function(AgentThread thread, String tagId) hasTag;
+  final void Function(List<AgentThread> threads, String tagId, bool applied)
+  onToggleTagAll;
+  final void Function(
+    List<AgentThread> targets,
+    Rect anchor, {
+    required bool closeOnCreate,
+  })
+  onOpenTagPicker;
 
   /// The stashes it carries out: a tag on it, opened by [onOpenStash].
   final List<SidebarStash> stashes;
@@ -4883,6 +5038,60 @@ class _ThreadRow extends StatelessWidget {
   final List<SidebarMenuItem> Function(List<AgentThread>) moveItems;
   final List<AgentThread> Function() dragThreads;
 
+  Rect _anchorOf(BuildContext context) {
+    final box = context.findRenderObject();
+    if (box is RenderBox && box.attached && box.hasSize) {
+      return box.localToGlobal(Offset.zero) & box.size;
+    }
+    return Rect.zero;
+  }
+
+  List<SidebarMenuItem> _tagMenuItems(
+    BuildContext context,
+    AppLocalizations l10n,
+    List<AgentThread> targets,
+  ) {
+    if (allTags.isEmpty) {
+      return [
+        SidebarMenuItem(
+          l10n.sidebarAddTag,
+          icon: Icons.label_outline_rounded,
+          onSelected: () =>
+              onOpenTagPicker(targets, _anchorOf(context), closeOnCreate: true),
+        ),
+      ];
+    }
+    return [
+      const SidebarMenuItem.divider(),
+      SidebarMenuItem.custom(
+        builder: (menuContext, close) => ThreadTagMenuSection(
+          tags: allTags,
+          isSelected: (tag) => targets.every((t) => hasTag(t, tag.id)),
+          isPartial: (tag) =>
+              targets.length > 1 &&
+              targets.any((t) => hasTag(t, tag.id)) &&
+              !targets.every((t) => hasTag(t, tag.id)),
+          onToggle: (tag) {
+            final allHave = targets.every((t) => hasTag(t, tag.id));
+            close();
+            onToggleTagAll(targets, tag.id, !allHave);
+          },
+          onCreate: () {
+            final anchor = _anchorOf(context);
+            close();
+            onOpenTagPicker(targets, anchor, closeOnCreate: true);
+          },
+          onEdit: () {
+            final anchor = _anchorOf(context);
+            close();
+            onOpenTagPicker(targets, anchor, closeOnCreate: false);
+          },
+        ),
+      ),
+      const SidebarMenuItem.divider(),
+    ];
+  }
+
   List<SidebarMenuItem> _items(BuildContext context) {
     final l10n = context.l10n;
     final targets = menuTargets();
@@ -4908,6 +5117,7 @@ class _ThreadRow extends StatelessWidget {
           onSelected: () => onArchiveAll(targets, !archived),
         ),
         ...moveItems(targets),
+        ..._tagMenuItems(context, l10n, targets),
         SidebarMenuItem(
           l10n.sidebarDeleteCount(count),
           icon: Icons.delete_outline_rounded,
@@ -4948,6 +5158,7 @@ class _ThreadRow extends StatelessWidget {
         onSelected: onArchive,
       ),
       ...moveItems(targets),
+      ..._tagMenuItems(context, l10n, [thread]),
       if (onDetach case final detach?)
         SidebarMenuItem(
           l10n.sidebarDetachAside,
@@ -4994,6 +5205,7 @@ class _ThreadRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final row = SidebarMenu(
+      width: allTags.isEmpty ? 184 : 216,
       items: () => _items(context),
       placement: (side: FloatingSide.bottom, align: FloatingAlign.end),
       builder: (context, menu) => IdeListRow(
@@ -5023,6 +5235,10 @@ class _ThreadRow extends StatelessWidget {
           final titleColor = aside && !selected && !active
               ? AppColors.textMuted
               : foreground;
+          final onSolidSelection =
+              selected &&
+              !themeColors.dark &&
+              foreground.computeLuminance() > 0.5;
           return Stack(
             fit: StackFit.expand,
             children: [
@@ -5068,6 +5284,19 @@ class _ThreadRow extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (!renaming && tags.isNotEmpty)
+                      GiveWay(
+                        priority: 5,
+                        compact: ThreadTagStrip(
+                          tags: tags,
+                          compact: true,
+                          onSolidSelection: onSolidSelection,
+                        ),
+                        ThreadTagStrip(
+                          tags: tags,
+                          onSolidSelection: onSolidSelection,
+                        ),
+                      ),
                     GiveWay.fill(
                       minWidth: renaming ? 0 : _titleMinWidth,
                       renaming
@@ -5129,7 +5358,20 @@ class _ThreadRow extends StatelessWidget {
             thread.localizedTitle(l10n),
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 2),
+          if (tags.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final tag in tags)
+                  ThreadTagChip(tag: tag, maxLabelWidth: 160),
+              ],
+            ),
+            const SizedBox(height: 4),
+          ] else
+            const SizedBox(height: 2),
           Text(thread.project.path, style: faint),
           if (model() case final model?)
             Text(
