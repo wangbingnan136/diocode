@@ -1418,13 +1418,11 @@ class IoKernelPluginManager extends KernelPluginManager {
     _clearModelState(id);
     final dir = _installer.installDirFor(current);
     final refreshed = _installer.readAndValidateManifest(dir);
-    _installed[index] = current.copyWith(
+    _upsertRecord(current.copyWith(
       name: refreshed.name,
       version: refreshed.version,
       manifest: refreshed,
-    );
-    _enabledPluginsCache = null;
-    invalidatePluginIconCache(dir);
+    ));
     await _saveInstalled();
     _notify();
   }
@@ -2422,6 +2420,12 @@ class IoKernelPluginManager extends KernelPluginManager {
   void _upsertRecord(InstalledPluginRecord record) {
     final index = _installed.indexWhere((item) => item.id == record.id);
     if (index >= 0) {
+      // Empty model updates normally keep cached options; a removed capability must not.
+      if (_installed[index].manifest.capabilities.contains(KernelCapability.effort) &&
+          !record.manifest.capabilities.contains(KernelCapability.effort)) {
+        _cachedEfforts.removeWhere((key, _) => _matchesScope(key, record.id));
+        _scheduleSaveModelsCache();
+      }
       _installed[index] = record;
     } else {
       _installed.add(record);
