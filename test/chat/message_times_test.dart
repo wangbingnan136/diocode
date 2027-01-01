@@ -321,10 +321,11 @@ void main() {
     testWidgets('inserts date dividers across days and hides them when off', (
       tester,
     ) async {
-      final day1Sent = DateTime(2025, 12, 31, 23, 50, 0);
-      final day1Reply = DateTime(2025, 12, 31, 23, 51, 0);
-      final day2Sent = DateTime(2026, 1, 1, 0, 10, 0);
-      final day2Reply = DateTime(2026, 1, 1, 0, 11, 0);
+      // Both days must be in past years even when the runner is still on Dec 31.
+      final day1Sent = DateTime(2000, 12, 31, 23, 50, 0);
+      final day1Reply = DateTime(2000, 12, 31, 23, 51, 0);
+      final day2Sent = DateTime(2001, 1, 1, 0, 10, 0);
+      final day2Reply = DateTime(2001, 1, 1, 0, 11, 0);
       final feed = _Feed([
         UserMessageItem(
           text: 'Last year message',
@@ -339,7 +340,7 @@ void main() {
           worked: const Duration(minutes: 1),
           finishedAt: day2Reply,
         ),
-        AssistantTextItem('Welcome to 2026', at: day2Reply),
+        AssistantTextItem('Welcome to 2001', at: day2Reply),
       ]);
       addTearDown(feed.dispose);
 
@@ -347,10 +348,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(DateDivider), findsNWidgets(2));
-      expect(find.text('Dec 31, 2025'), findsOneWidget);
-      expect(find.text('Jan 1, 2026'), findsOneWidget);
-      expect(find.text('2025-12-31 23:50'), findsNothing);
-      expect(find.text('2025-12-31 23:51'), findsOneWidget);
+      expect(find.text('Dec 31, 2000'), findsOneWidget);
+      expect(find.text('Jan 1, 2001'), findsOneWidget);
+      expect(find.text('2000-12-31 23:50'), findsNothing);
+      expect(find.text('2000-12-31 23:51'), findsOneWidget);
 
       MessageTimes.shown.value = false;
       await tester.pump();
