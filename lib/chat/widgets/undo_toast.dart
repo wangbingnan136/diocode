@@ -18,6 +18,7 @@ import 'hover_builder.dart';
 void showUndoToast(
   BuildContext context,
   String message, {
+  String? detail,
   VoidCallback? onUndo,
   required Duration shown,
 }) {
@@ -40,6 +41,7 @@ void showUndoToast(
   entry = OverlayEntry(
     builder: (context) => _UndoToast(
       message: message,
+      detail: detail,
       onUndo: onUndo,
       shown: shown,
       onDone: remove,
@@ -52,6 +54,7 @@ void showUndoToast(
 class _UndoToast extends StatefulWidget {
   const _UndoToast({
     required this.message,
+    required this.detail,
     this.onUndo,
     required this.shown,
     required this.onDone,
@@ -61,6 +64,7 @@ class _UndoToast extends StatefulWidget {
   static final active = Expando<({VoidCallback remove, bool canUndo})>();
 
   final String message;
+  final String? detail;
   final VoidCallback? onUndo;
   final Duration shown;
   final VoidCallback onDone;
@@ -158,11 +162,19 @@ class _UndoToastState extends State<_UndoToast>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Flexible(
-                      child: Text(
-                        widget.message,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: style,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.message,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: style,
+                          ),
+                          if (widget.detail case final detail?)
+                            Text(detail, style: style.copyWith(fontSize: 11.5)),
+                        ],
                       ),
                     ),
                     if (widget.onUndo != null) ...[

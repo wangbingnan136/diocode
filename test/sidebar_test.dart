@@ -186,6 +186,36 @@ Future<void> runUntilQuestion(WidgetTester tester, ChatSession session) async {
 }
 
 void main() {
+  testWidgets('removing a workspace keeps its sessions and can be undone', (
+    tester,
+  ) async {
+    final workspace = await pumpKept(
+      tester,
+      KeptCatalog([kept('a1', '/tmp/client', 1), kept('b1', '/tmp/b', 2)]),
+      preferences: MemoryPreferenceStore({
+        'workspaces': [
+          {
+            'id': 'ws1',
+            'name': 'Client workspace',
+            'path': '/tmp/ws1',
+            'folders': ['/tmp/client'],
+          },
+        ],
+      }),
+    );
+    await pickFromMenu(tester, 'Client workspace', 'Remove Workspace');
+    expect(find.text('Removed workspace “Client workspace”'), findsOneWidget);
+    expect(find.text('Folders and sessions are kept'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(inSidebar(find.text('Client workspace')), findsOneWidget);
+    await pickFromMenu(tester, 'Client workspace', 'Remove Workspace');
+    await tester.pump(Workspace.deleteDelay);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(workspace.workspaces, isEmpty);
+    expect(workspace.threads.any((t) => t.record?.id == 'a1'), isTrue);
+  });
+
   testWidgets('lists agents by project and opens the one clicked', (
     tester,
   ) async {
@@ -717,6 +747,7 @@ void main() {
     final copied = captureCopies(tester);
     final removed = keptThread(workspace, 'a2');
     await pickFromMenu(tester, 'Chat a2', 'Delete');
+    expect(find.text('Session history will be deleted'), findsOneWidget);
     await pickFromMenu(tester, 'Chat a1', 'Copy messages only');
     await tester.pump(const Duration(milliseconds: 300));
     expect(copied, ['## User\n\na1']);
@@ -1932,6 +1963,7 @@ void main() {
     await pickFromMenu(tester, 'b', 'Remove from List');
     expect(inSidebar(find.text('b')), findsNothing);
     expect(find.text('Removed “b” from the list'), findsOneWidget);
+    expect(find.text('Folders and sessions are kept'), findsOneWidget);
     await tester.tap(find.text('Undo'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(inSidebar(find.text('b')), findsOneWidget);
