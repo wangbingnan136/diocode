@@ -31,6 +31,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../kernel_test.dart' show FakeCli;
+
 void main() {
   test('a new bot runs on the first DeepSeek model offered; none, the '
       "app's", () {
@@ -2097,6 +2099,88 @@ a note
       expect(s2.chattedAt, bots.chattedAt(bot));
       expect(s2.typing, bots.typing(bot));
       expect(s2.unread, 0);
+    });
+
+    test('closing <bot_say> while streaming notifies Bots immediately despite '
+        'trailing LiveStatusItem', () async {
+      final transport = FakeCli();
+      late final KernelDescriptor streamingKernel;
+      streamingKernel = KernelDescriptor(
+        id: 'claude-code',
+        label: 'Claude Code',
+        icon: Icons.auto_awesome_rounded,
+        description: '',
+        create: (context) => ClaudeCodeKernel(
+          streamingKernel,
+          context,
+          start: (_) async => transport,
+        ),
+      );
+      final workspace = Workspace(kernels: [streamingKernel]);
+      final bots = Bots(workspace: workspace, folders: MemoryBotFolders());
+      await bots.start();
+      addTearDown(() {
+        bots.dispose();
+        workspace.dispose();
+      });
+
+      final bot = bots.save(name: 'Mina', identity: '', abilities: {});
+      final session = bots.threadFor(bot).session;
+      bots.seen(bot);
+      session.send(const ComposerMessage(text: 'hi'), fromUser: true);
+      await Future<void>.delayed(Duration.zero);
+
+      void stream(Map<String, Object?> event) =>
+          transport.push({'type': 'stream_event', 'event': event});
+      void delta(String text) => stream({
+        'type': 'content_block_delta',
+        'index': 0,
+        'delta': {'type': 'text_delta', 'text': text},
+      });
+      stream({
+        'type': 'content_block_start',
+        'index': 0,
+        'content_block': {'type': 'text', 'text': ''},
+      });
+      delta('<bot_say>Hello');
+      await Future<void>.delayed(Duration.zero);
+      expect(session.isStreaming, isTrue);
+      expect(session.itemAt(session.itemCount - 1), isA<LiveStatusItem>());
+      expect(bots.summary(bot).unread, 0);
+
+      var notified = 0;
+      bots.addListener(() => notified++);
+
+      // Close the tag while still streaming (LiveStatusItem stays at the tail).
+      delta(' world</bot_say>');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(session.isStreaming, isTrue);
+      expect(session.itemAt(session.itemCount - 1), isA<LiveStatusItem>());
+      expect(notified, greaterThan(0));
+      final s = bots.summary(bot);
+      expect(s.lastLine, 'Hello world');
+      expect(s.unread, 1);
+      expect(bots.lastLine(bot), 'Hello world');
+      expect(bots.unread(bot), 1);
+
+      // Second closing tag in the same streaming block also notifies immediately.
+      notified = 0;
+      delta('<bot_say>Second note</bot_say>');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(session.isStreaming, isTrue);
+      expect(notified, greaterThan(0));
+      expect(bots.summary(bot).lastLine, 'Second note');
+      expect(bots.summary(bot).unread, 2);
+
+      stream({'type': 'content_block_stop', 'index': 0});
+      transport.push({
+        'type': 'result',
+        'subtype': 'success',
+        'is_error': false,
+      });
+      await Future<void>.delayed(Duration.zero);
     });
   });
 }
