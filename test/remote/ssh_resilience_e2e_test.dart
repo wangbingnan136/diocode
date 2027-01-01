@@ -43,12 +43,12 @@ Future<int> daemons() async {
 }
 
 Future<void> until(
-  bool Function() condition, {
+  FutureOr<bool> Function() condition, {
   Duration timeout = const Duration(seconds: 30),
   String? what,
 }) async {
   final deadline = DateTime.now().add(timeout);
-  while (!condition()) {
+  while (!await condition()) {
     if (DateTime.now().isAfter(deadline)) {
       throw TimeoutException(what ?? 'Condition not met', timeout);
     }
@@ -341,6 +341,13 @@ void main() {
     await until(() => reconnected.isNotEmpty, what: 'a new session');
     await until(() => host.state == SshHostState.connected);
     expect(identical(host.client, client), isFalse);
+    // SIGTERM closes the connection before the old daemon finishes cleanup.
+    expect(host.client!.hello!.pid, isNot(client.hello!.pid));
+    await until(
+      () async => await daemons() == 1,
+      timeout: const Duration(seconds: 5),
+      what: 'the old daemon to exit',
+    );
     expect(
       await host.client!.read(client.hello!.home, '/etc/hostname'),
       isNotEmpty,
