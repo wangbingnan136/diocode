@@ -181,6 +181,7 @@ String _pkgJson({
   String id = 'sample',
   String version = '1.0.0',
   bool withDep = false,
+  bool effort = false,
 }) => jsonEncode({
   'name': '@acme/kernel-$id',
   'version': version,
@@ -193,7 +194,7 @@ String _pkgJson({
     'label': 'Sample $version',
     'description': 'Test plugin',
     'entry': './index.ts',
-    'capabilities': ['model'],
+    'capabilities': ['model', if (effort) 'effort'],
     'configSchema': {
       'endpoint': {'type': 'string', 'title': 'Endpoint'},
       'apiKey': {'type': 'string', 'title': 'API key', 'secret': true},
@@ -691,7 +692,7 @@ void main() {
       final localDir = Directory(p.join(temp.path, 'dev-plugin'))
         ..createSync(recursive: true);
       File(p.join(localDir.path, 'package.json'))
-          .writeAsStringSync(_pkgJson(id: 'dev-p'));
+          .writeAsStringSync(_pkgJson(id: 'dev-p', effort: true));
       File(
         p.join(localDir.path, 'index.ts'),
       ).writeAsStringSync('export default { createSession() { return {}; } };');
@@ -737,6 +738,9 @@ void main() {
         efforts: const {
           'm1': [KernelOption('high', 'High', Icons.speed_rounded, '')],
         },
+        contexts: const {
+          '*': [KernelOption('786K', '786K', Icons.notes_rounded, '')],
+        },
       );
       expect(manager.hasLoadedModels('dev-p'), isTrue);
       expect(manager.cachedModelsOf('dev-p').single.id, 'm1');
@@ -774,6 +778,9 @@ void main() {
       await manager.reload('dev-p');
       expect(manager.installed.single.version, '1.1.0');
       expect(manager.endpointOf('dev-p')?.label, 'Sample 1.1.0');
+      expect(manager.cachedEffortsOf('dev-p'), isEmpty);
+      expect(manager.cachedModelsOf('dev-p').single.id, 'm1');
+      expect(manager.cachedContextsOf('dev-p')['*']?.single.id, '786K');
 
       // Uninstall clears secrets and cached models when deleteData is true.
       await manager.uninstall('dev-p', deleteData: true);
