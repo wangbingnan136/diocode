@@ -184,39 +184,48 @@ class AgentLoop {
   Future<LoopResult> runTurn(CancelToken cancel) async {
     var stopHookActive = false;
     var compactedForLength = false;
+    final compaction = Compaction(session);
+    Future<bool> compactForLength() async {
+      if (!isMain || compactedForLength || !compaction.autoEnabled) {
+        return false;
+      }
+      compactedForLength = true;
+      return compaction.compact(
+        store,
+        trigger: 'auto',
+        tooLong: true,
+        cancel: cancel,
+      );
+    }
+
     _endsTurn = false;
     while (true) {
       if (cancel.isCancelled) return _interrupted(during: false);
       if (maxTurns != null && _requests >= maxTurns!) {
         return _result('max_turns');
       }
-      if (isMain && !compactedForLength) {
-        try {
-          await Compaction(session).autoCompactIfNeeded(store, cancel);
-        } on Cancelled {
-          return _interrupted(during: false);
-        }
-      }
-      _noteBudget();
       final _Answer answer;
       try {
-        answer = await _ask(cancel);
+        if (isMain && !compactedForLength) {
+          await compaction.autoCompactIfNeeded(store, cancel);
+        }
+        _noteBudget();
+        try {
+          answer = await _ask(cancel);
+        } on ApiError catch (error) {
+          if (error.promptTooLong && await compactForLength()) continue;
+          return _failed(_describe(error));
+        }
+        if (answer.stopReason == 'model_context_window_exceeded') {
+          if (await compactForLength()) continue;
+          return _failed(
+            _describeContextWindowExceeded(answer),
+            stopReason: 'model_context_window_exceeded',
+            requestId: answer.requestId,
+          );
+        }
       } on Cancelled {
         return _interrupted(during: false);
-      } on ApiError catch (error) {
-        if (error.promptTooLong && isMain && !compactedForLength) {
-          compactedForLength = true;
-          try {
-            if (await Compaction(
-              session,
-            ).compact(store, trigger: 'auto', tooLong: true, cancel: cancel)) {
-              continue;
-            }
-          } on Cancelled {
-            return _interrupted(during: false);
-          }
-        }
-        return _failed(_describe(error));
       } on MissingCredentials {
         return _failed(MissingCredentials.message);
       }
@@ -226,13 +235,6 @@ class AgentLoop {
           _describeRefusal(answer),
           stopReason: 'refusal',
           stopDetails: answer.stopDetails,
-          requestId: answer.requestId,
-        );
-      }
-      if (answer.stopReason == 'model_context_window_exceeded') {
-        return _failed(
-          _describeContextWindowExceeded(answer),
-          stopReason: 'model_context_window_exceeded',
           requestId: answer.requestId,
         );
       }
