@@ -1844,6 +1844,14 @@ void main() {
               ),
             ],
           ),
+          const PluginStatusCard(
+            id: 'other',
+            title: LocalizedText.plain('Other'),
+            progress: PluginStatusProgress(
+              value: 0.2,
+              label: LocalizedText.plain('Background operation'),
+            ),
+          ),
         ],
       );
       final manager = _FakeKernelPluginManager(
@@ -1961,6 +1969,8 @@ void main() {
       );
       await tester.pump();
       expect(find.text('Uploading bundle'), findsOneWidget);
+      expect(find.text('Syncing metadata'), findsNothing);
+      expect(find.text('Background operation'), findsOneWidget);
       expect(_buttonByLabel(tester, 'Diagnose').onPressed, isNull);
       await tester.tap(find.widgetWithText(IdeButton, 'Cancel'));
       await tester.pumpAndSettle();

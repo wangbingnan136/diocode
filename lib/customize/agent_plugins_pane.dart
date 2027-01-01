@@ -5431,6 +5431,14 @@ class _VersionSection extends StatelessWidget {
   }
 }
 
+Iterable<PluginActionSpec> _cardActions(PluginStatusCard card) sync* {
+  yield* card.actions;
+  if (card.banner case final banner?) yield* banner.actions;
+  for (final row in card.rows) {
+    if (row.action case final action?) yield action;
+  }
+}
+
 class _PluginStatusSection extends StatelessWidget {
   const _PluginStatusSection({
     required this.pluginId,
@@ -5478,26 +5486,6 @@ class _PluginStatusSection extends StatelessWidget {
   final VoidCallback onCancelAction;
   final VoidCallback onDismissBanner;
 
-  PluginActionSpec? _findAction(String id, List<PluginStatusCard> cards) {
-    for (final card in cards) {
-      for (final action in card.actions) {
-        if (action.id == id) return action;
-      }
-      if (card.banner case final banner?) {
-        for (final action in banner.actions) {
-          if (action.id == id) return action;
-        }
-      }
-      for (final row in card.rows) {
-        if (row.action case final action? when action.id == id) return action;
-      }
-    }
-    for (final action in manifestActions) {
-      if (action.id == id) return action;
-    }
-    return null;
-  }
-
   Widget _refreshControl(AppLocalizations l10n, bool loading) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
@@ -5530,14 +5518,8 @@ class _PluginStatusSection extends StatelessWidget {
               if (card.id != 'account' && card.id != 'quota') card,
           ]
         : allCards;
-    final cardActionIds = <String>{
-      for (final card in cards) ...[
-        for (final action in card.actions) action.id,
-        for (final action in card.banner?.actions ?? const <PluginActionSpec>[])
-          action.id,
-        for (final row in card.rows) ?row.action?.id,
-      ],
-    };
+    final cardActions = cards.expand(_cardActions);
+    final cardActionIds = {for (final action in cardActions) action.id};
     final extraActions = [
       for (final action in manifestActions)
         if (!cardActionIds.contains(action.id)) action,
@@ -5556,7 +5538,10 @@ class _PluginStatusSection extends StatelessWidget {
               : null);
     final runningAction = runningActionId == null
         ? null
-        : _findAction(runningActionId!, cards);
+        : cardActions
+              .followedBy(manifestActions)
+              .where((action) => action.id == runningActionId)
+              .firstOrNull;
     final progressMsg = actionProgress?.message?.resolve(locale).trim();
     final busyMsg = runningAction?.busyLabel?.resolve(locale).trim();
     final runningLabel = (progressMsg != null && progressMsg.isNotEmpty)
@@ -6237,7 +6222,10 @@ class _PluginStatusCardView extends StatelessWidget {
             ],
           ),
         ),
-      if (progress != null)
+      if (progress != null &&
+          (runningActionId == null ||
+              !_cardActions(card)
+                  .any((action) => action.id == runningActionId)))
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: switch (progress.label?.resolve(locale).trim()) {
