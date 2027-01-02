@@ -300,6 +300,49 @@ void main() {
     ]);
   });
 
+  test('a plugin can opt in to forking a step without giving the copy ownership of its parent', () async {
+    Map<String, Object?> marker(String uuid) => {
+      'type': 'kernel-session',
+      'kernelId': 'orbit',
+      'remoteSessionId': 'parent',
+      'forkable': true,
+      'syncedUuid': uuid,
+      'step': 'step-$uuid',
+    };
+    writeSession('with-plugin', [
+      user('u1', null, 'Turn 1'),
+      assistant('a1', 'u1', 'Answer 1'),
+      marker('a1'),
+      {...marker('a1'), 'forkable': false},
+      {...marker('a1'), 'step': null},
+      user('u2', 'a1', 'Turn 2'),
+      assistant('a2', 'u2', 'Answer 2'),
+      marker('a2'),
+    ]);
+    final sessions = ClaudeSessions(
+      cacheFile: p.join(temp.path, 'cache.json'),
+      configDir: temp.path,
+    );
+    final first = await sessions.fork('with-plugin', 'first', before: 'u2');
+    final second = await sessions.fork('first', 'second');
+    for (final path in [first, second]) {
+      final entries = File(path)
+          .readAsLinesSync()
+          .map(jsonDecode)
+          .where((entry) => entry['type'] == 'kernel-session');
+      expect(entries.single['forkFrom'], 'parent');
+      expect(entries.single['step'], 'step-a1');
+      expect(entries.single['remoteSessionId'], isNull);
+      final page = await ClaudeSessions.readPage(path, turns: 1);
+      expect(page.entries.any((e) => e['forkFrom'] == 'parent'), isTrue);
+    }
+    expect(await sessions.linkedPluginSessions('first'), isEmpty);
+    expect(await sessions.linkedPluginSessions('second'), isEmpty);
+    expect(await sessions.linkedPluginSessions('with-plugin'), {
+      'orbit': {'parent'},
+    });
+  });
+
   test('stops at an explicit null parentUuid instead of crossing into an '
       'earlier branch', () async {
     final file = writeSession('second-root', [

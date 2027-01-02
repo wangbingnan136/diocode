@@ -495,6 +495,26 @@ String _fork(
       out.writeln(
         jsonEncode({...entry, 'type': 'antigravity-fork', 'sessionId': into}),
       );
+    } else if (entry
+        case {
+          'type': 'kernel-session',
+          'kernelId': final String kernel,
+          'forkable': true,
+          'step': final String step,
+          'syncedUuid': final String synced,
+        }
+        when kernel.isNotEmpty && step.isNotEmpty && seen.contains(synced)) {
+      // Only the source owns this session. A copy may fork it but never resume or delete it.
+      final source = entry['forkFrom'] ?? entry['remoteSessionId'];
+      if (source is! String || source.isEmpty) continue;
+      out.writeln(
+        jsonEncode({
+          ...entry,
+          'sessionId': into,
+          'remoteSessionId': null,
+          'forkFrom': source,
+        }),
+      );
     }
   }
   if (title != null && title.trim().isNotEmpty) {

@@ -91,6 +91,7 @@ class _Manager extends ChangeNotifier implements KernelPluginManager {
   final Map<String, String> latest = {};
   final Map<String, String> files = {};
   final List<(String, String)> actions = [];
+  final Map<String, PluginActionResult> results = {};
   PluginActionResult result = const PluginActionResult(ok: true);
 
   @override
@@ -119,7 +120,7 @@ class _Manager extends ChangeNotifier implements KernelPluginManager {
     Future<void>? cancel,
   }) async {
     actions.add((id, actionId));
-    return result;
+    return results[id] ?? result;
   }
 
   @override
@@ -446,6 +447,81 @@ void main() {
     expect(manager.configs['orbit'], {'path': '/bin/orbit'});
     expect(manager.updates, ['orbit', 'orbit']);
   });
+
+  test('a repository add-on follows each installed target, including when the first is absent', () async {
+    final entry = _addon('quick');
+    entry['addon'] = <String, Object?>{
+      ...entry['addon']! as Map<String, String>,
+      'agents': ['orbit', 'comet', 'comet'],
+      'installed': 'orbit/quick/package.json',
+      'installedByAgent': {'comet': 'comet/quick/package.json'},
+    };
+    manager
+      ..installed = [_agent('comet'), _agent('elsewhere')]
+      ..downloaded([entry]);
+    FeaturePlugins.setOn('quick', true);
+    expect(manager.configs.keys, ['comet']);
+    final updates = FeaturePlugins.all.single.updates!;
+    kept['comet/quick/package.json'] = '0.3.0';
+    expect(updates.version(), '0.3.0');
+    await updates.update();
+    expect(manager.actions, [('comet', 'updateAddon:quick')]);
+    manager
+      ..installed.add(_agent('orbit'))
+      ..downloaded([entry]);
+    kept['orbit/quick/package.json'] = '0.4.0';
+    expect(updates.version(), '0.3.0');
+    expect(manager.configs.keys.toSet(), {'comet', 'orbit'});
+    manager.actions.clear();
+    await updates.update();
+    expect(manager.actions, [
+      ('orbit', 'updateAddon:quick'),
+      ('comet', 'updateAddon:quick'),
+    ]);
+    FeaturePlugins.setOn('quick', false);
+    expect(
+      manager.configs.values.every((c) => !c.containsKey('addons')),
+      isTrue,
+    );
+  });
+
+  test(
+    'one failed copy does not strand another, retry skips up-to-date copies',
+    () async {
+      final entry = _addon('quick');
+      entry['addon'] = <String, Object?>{
+        ...entry['addon']! as Map<String, String>,
+        'agents': ['orbit', 'comet'],
+        'installed': 'orbit/quick/package.json',
+        'installedByAgent': {'comet': 'comet/quick/package.json'},
+      };
+      manager
+        ..installed = [_agent('orbit'), _agent('comet')]
+        ..downloaded([entry]);
+      FeaturePlugins.setOn('quick', true);
+      final updates = FeaturePlugins.all.single.updates!;
+      manager.latest['quick'] = '0.5.0';
+      kept['orbit/quick/package.json'] = '0.3.0';
+      kept['comet/quick/package.json'] = '0.4.0';
+      manager.results['orbit'] = const PluginActionResult(
+        ok: false,
+        message: LocalizedText.plain('offline'),
+      );
+      await expectLater(
+        updates.update(),
+        throwsA(isA<PluginInstallException>()),
+      );
+      expect(manager.actions, [
+        ('orbit', 'updateAddon:quick'),
+        ('comet', 'updateAddon:quick'),
+      ]);
+      manager.results.clear();
+      manager.actions.clear();
+      kept['comet/quick/package.json'] = '0.5.0';
+      await updates.update();
+      expect(manager.actions, [('orbit', 'updateAddon:quick')]);
+    },
+  );
 
   test('add-ons left on are neither taken away nor given anew as the app '
       'starts; an agent installed later is told then', () {
