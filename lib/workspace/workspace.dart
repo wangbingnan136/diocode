@@ -1344,12 +1344,19 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   /// New agents in the IDE's tabs, not kept until their session has an id.
   final Set<AgentThread> _ideChatsUnkept = {};
 
-  AgentThread? _threadWithId(String id) {
+  /// Looks up a loaded conversation by [id], optionally including ones waiting
+  /// in the 5-second [deleteLater] undo window.
+  AgentThread? findThreadById(String? id, {bool includeDeleting = false}) {
+    if (id == null) return null;
     for (final thread in _threads) {
+      if (!includeDeleting && _deleting.contains(thread)) continue;
       if (thread.id == id) return thread;
     }
     return null;
   }
+
+  AgentThread? _threadWithId(String id) =>
+      findThreadById(id, includeDeleting: true);
 
   /// The chats open as tabs in [folder] (once listed, for those of the last
   /// run).
@@ -1457,12 +1464,10 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     ideChats(folder);
     if (!tabs.contains(thread)) {
       // An aside in the tab of the one it was asked beside, or of another
-      // of its asides; and that one in its aside's (see [_focus]).
-      final root = parentOf(thread) ?? thread;
+      // in its tree; and that one in its aside's (see [_focus]).
+      final root = _rootOf(thread);
       final family = tabs.indexWhere(
-        (tab) =>
-            tab is AgentThread &&
-            (identical(tab, root) || identical(parentOf(tab), root)),
+        (tab) => tab is AgentThread && identical(_rootOf(tab), root),
       );
       if (family >= 0) {
         tabs[family] = thread;
@@ -1492,13 +1497,36 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     _addIdeChat(folder, _newThread(projectAt(folder)));
   }
 
-  /// Takes [thread], deleted or dropped, out of the IDE's tabs.
-  void _closeIdeChats(AgentThread thread, {bool save = true}) {
+  /// Takes [thread], deleted or dropped, out of the IDE's tabs, falling back
+  /// to [heir] (its surviving ancestor) when one exists.
+  void _closeIdeChats(
+    AgentThread thread, {
+    AgentThread? heir,
+    bool save = true,
+  }) {
     _ideChatsUnkept.remove(thread);
     for (final folder in [..._ideChats.keys]) {
-      if (!_ideChats[folder]!.remove(thread)) continue;
-      if (identical(_ideChatShown[folder], thread)) {
-        _ideChatShown.remove(folder);
+      final tabs = _ideChats[folder]!;
+      final at = tabs.indexOf(thread);
+      if (at < 0) continue;
+      if (heir != null &&
+          !heir.archived &&
+          !_deleting.contains(heir) &&
+          !tabs.contains(heir)) {
+        tabs[at] = heir;
+        if (identical(_ideChatShown[folder], thread)) {
+          _ideChatShown[folder] = heir;
+        }
+        if (heir.id == null) _ideChatsUnkept.add(heir);
+      } else {
+        tabs.removeAt(at);
+        if (identical(_ideChatShown[folder], thread)) {
+          if (heir != null && tabs.contains(heir)) {
+            _ideChatShown[folder] = heir;
+          } else {
+            _ideChatShown.remove(folder);
+          }
+        }
       }
       if (folder == _ideFolder || _windowFolders.contains(folder)) {
         _ensureIdeChat(folder);
@@ -2453,8 +2481,8 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
 
   /// Archives or unarchives [threads], saving and notifying once.
   void setArchivedAll(Iterable<AgentThread> threads, bool archived) {
-    // Their asides with them.
-    final selected = {...threads, for (final t in threads) ...asidesOf(t)};
+    // Their sub-conversations with them.
+    final selected = _withDescendants(threads);
     var changed = false;
     for (final thread in selected) {
       changed =
@@ -2466,19 +2494,33 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     notifyListeners();
   }
 
-  /// Deletes [threads], stopping them and removing their catalog records.
-  void deleteAll(Iterable<AgentThread> threads) {
-    // Their asides with them.
-    final selected = {...threads, for (final t in threads) ...asidesOf(t)};
+  /// Deletes [threads] (and their sub-conversations when [cascade] is true),
+  /// stopping them and removing their catalog records.
+  void deleteAll(Iterable<AgentThread> threads, {bool cascade = true}) =>
+      _deleteSelected(cascade ? _withDescendants(threads) : threads.toSet());
+
+  void _deleteSelected(Set<AgentThread> selected) {
+    if (selected.isEmpty) return;
+    final parents = {
+      for (final thread in selected)
+        thread: _survivingAncestorOf(thread, selected),
+    };
+    final removedIds = <String>{};
     var changed = false;
     for (final thread in selected) {
-      changed = _delete(thread, leave: false, save: false) || changed;
+      final id =
+          thread.record?.id ??
+          (thread.isOpen ? thread.session.sessionId : null);
+      if (_delete(thread, heir: parents[thread], leave: false, save: false)) {
+        changed = true;
+        if (id != null) removedIds.add(id);
+      }
     }
     if (!changed) return;
-    _leaveMany(selected);
-    // Kept until they left, for an aside to give way to its parent.
-    final ids = {for (final thread in _threads) ?thread.id};
-    _asides.removeWhere((id, _) => !ids.contains(id));
+    _leaveMany(selected, parents: parents);
+    // Purge only the deleted sessions' aside links (and any loaded orphans
+    // whose parent was deleted) without wiping unloaded remote SSH sessions.
+    _removeDeletedAsides(removedIds);
     _save();
     notifyListeners();
   }
@@ -2512,22 +2554,134 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
 
   /// The agents to be deleted once [deleteDelay] is over ([deleteLater]).
   final Set<AgentThread> _deleting = {};
+  final Set<AgentThread> _cascadingDeleting = {};
 
-  /// Deletes [threads] (their asides with them) as [deleteAll] does, once
-  /// [deleteDelay] is over; what calls it off is given back. Meanwhile
-  /// nothing of them changes (nor if the app quits first), but they are
-  /// not in [threads], so not on the sidebar nor the phone, nor in a pane.
-  VoidCallback deleteLater(Iterable<AgentThread> threads) {
-    final selected = {...threads, for (final t in threads) ...asidesOf(t)}
+  /// Deletes [threads] (their sub-conversations with them when [cascade] is
+  /// true) as [deleteAll] does, once [deleteDelay] is over; what calls it off
+  /// is given back. Meanwhile nothing of them changes (nor if the app quits
+  /// first), but they are not in [threads], so not on the sidebar nor the
+  /// phone, nor in a pane.
+  VoidCallback deleteLater(
+    Iterable<AgentThread> threads, {
+    bool cascade = true,
+  }) {
+    final selected = (cascade ? _withDescendants(threads) : threads.toSet())
       ..removeWhere((t) => !_threads.contains(t) || _deleting.contains(t));
     if (selected.isEmpty) return () {};
+    final beforeIdeTabs = {
+      for (final MapEntry(key: folder, value: tabs) in _ideChats.entries)
+        if (tabs.any(selected.contains))
+          folder: (tabs: [...tabs], shown: _ideChatShown[folder]),
+    };
     _deleting.addAll(selected);
+    if (cascade) _cascadingDeleting.addAll(selected);
     _leaveMany(selected);
+    final heirsByThread = <AgentThread, AgentThread?>{
+      for (final thread in selected)
+        thread: _survivingAncestorOf(thread, _deleting),
+    };
+    for (final thread in selected) {
+      _closeIdeChats(thread, heir: heirsByThread[thread], save: false);
+    }
+    final ideUndo =
+        <
+          String,
+          ({
+            List<({AgentThread thread, int index, AgentThread? heir})> removed,
+            Set<AgentThread> heirsAdded,
+            Set<AgentThread> autoAdded,
+            AgentThread? wasShown,
+            AgentThread? shownAfter,
+          })
+        >{
+          for (final MapEntry(key: folder, :value) in beforeIdeTabs.entries)
+            folder: () {
+              final afterTabs = [
+                ...?_ideChats[folder]?.whereType<AgentThread>(),
+              ];
+              final beforeThreads = [...value.tabs.whereType<AgentThread>()];
+              final beforeSet = beforeThreads.toSet();
+              final heirs = {
+                for (final t in beforeThreads)
+                  if (selected.contains(t) && heirsByThread[t] != null)
+                    heirsByThread[t]!,
+              };
+              final shownBefore = value.shown is AgentThread
+                  ? value.shown! as AgentThread
+                  : null;
+              final shownNow = _ideChatShown[folder] is AgentThread
+                  ? _ideChatShown[folder]! as AgentThread
+                  : null;
+              return (
+                removed: [
+                  for (final (i, tab) in value.tabs.indexed)
+                    if (tab is AgentThread && selected.contains(tab))
+                      (thread: tab, index: i, heir: heirsByThread[tab]),
+                ],
+                heirsAdded: {
+                  for (final t in afterTabs)
+                    if (!beforeSet.contains(t) && heirs.contains(t)) t,
+                },
+                autoAdded: {
+                  for (final t in afterTabs)
+                    if (!beforeSet.contains(t) && !heirs.contains(t)) t,
+                },
+                wasShown: shownBefore != null && selected.contains(shownBefore)
+                    ? shownBefore
+                    : null,
+                shownAfter: shownNow,
+              );
+            }(),
+        };
     notifyListeners();
-    return _later(() {
-      _deleting.removeAll(selected);
-      deleteAll(selected.where(_threads.contains));
-    }, () => _deleting.removeAll(selected));
+    return _later(
+      () {
+        final commit = cascade ? _withDescendants(selected) : selected;
+        _deleting.removeAll(commit);
+        _cascadingDeleting.removeAll(commit);
+        _deleteSelected(commit.where(_threads.contains).toSet());
+      },
+      () {
+        final spawned = cascade
+            ? _withDescendants(selected).difference(selected)
+            : const <AgentThread>{};
+        _deleting
+          ..removeAll(selected)
+          ..removeAll(spawned);
+        _cascadingDeleting
+          ..removeAll(selected)
+          ..removeAll(spawned);
+        for (final MapEntry(key: folder, :value) in ideUndo.entries) {
+          final tabs = _ideChats.putIfAbsent(folder, () => []);
+          final shownBeforeUndo = _ideChatShown[folder];
+          final replaceableHeirs = {...value.heirsAdded};
+          for (final (:thread, :index, :heir) in value.removed) {
+            if (!_threads.contains(thread) || tabs.contains(thread)) continue;
+            final heirAt = heir != null && replaceableHeirs.remove(heir)
+                ? tabs.indexOf(heir)
+                : -1;
+            if (heirAt >= 0) {
+              tabs[heirAt] = thread;
+            } else {
+              tabs.insert(index.clamp(0, tabs.length), thread);
+            }
+            if (thread.id == null) _ideChatsUnkept.add(thread);
+          }
+          for (final auto in value.autoAdded) {
+            if (_isUntouched(auto) && tabs.contains(auto)) {
+              _discard(auto);
+            }
+          }
+          if (value.wasShown case final wasShown?
+              when _threads.contains(wasShown) &&
+                  tabs.contains(wasShown) &&
+                  (identical(shownBeforeUndo, value.shownAfter) ||
+                      value.autoAdded.contains(shownBeforeUndo))) {
+            _ideChatShown[folder] = wasShown;
+          }
+        }
+      },
+    );
   }
 
   /// The projects to be taken off the sidebar once [deleteDelay] is over,
@@ -2580,12 +2734,12 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   }
 
   /// Deletes every archived agent ([where] there is one, those it takes),
-  /// each as [delete] does.
+  /// without cascading into unarchived or out-of-scope sub-conversations.
   void deleteArchived({bool Function(AgentThread thread)? where}) {
     deleteAll([
       for (final thread in [..._threads])
         if (thread.archived && (where?.call(thread) ?? true)) thread,
-    ]);
+    ], cascade: false);
   }
 
   // --- Workspaces -------------------------------------------------------------
@@ -3861,17 +4015,19 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       }
       if (sidebar['asides'] case final Map<Object?, Object?> asides) {
         for (final MapEntry(:key, :value) in asides.entries) {
-          if ((key, value) case (
-            final String id,
-            {'parent': final String parent, 'from': final String from},
-          )) {
-            _asides[id] = (
-              parent: parent,
-              from: from,
-              at: (value as Map)['at'] as String?,
-            );
+          if (key is! String || key.isEmpty || value is! Map) continue;
+          final parent = value['parent'] is String
+              ? value['parent']! as String
+              : '';
+          final from = value['from'] is String ? value['from']! as String : '';
+          final direct = from.isNotEmpty ? from : parent;
+          final rawAt = value['at'];
+          final at = rawAt is String && rawAt.isNotEmpty ? rawAt : null;
+          if (direct.isNotEmpty && key != direct) {
+            _asides[key] = (parent: direct, from: direct, at: at);
           }
         }
+        _breakAsideCycles();
       }
       if (sidebar['foldedAsides'] case final List<Object?> folded) {
         _foldedAsides.addAll(folded.whereType<String>());
@@ -4259,7 +4415,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     // another, by an agent as a rule: its alone.
     if (before != null &&
         !isAppFolder(thread.project.path) &&
-        parentOf(thread) == null) {
+        _parentOf(thread, includeDeleting: true) == null) {
       // Picked for this agent: the next new one starts with it too.
       if (before.kernel != snapshot.kernel) {
         _preferredKernel = thread.kernel;
@@ -4708,7 +4864,9 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       for (final thread in _threads) {
         if (thread.project == project &&
             _isUntouched(thread) &&
-            !_hasPane(thread)) {
+            !_hasPane(thread) &&
+            !_windowAgents.contains(thread) &&
+            !_ideChats.values.any((tabs) => tabs.contains(thread))) {
           return thread;
         }
       }
@@ -4862,10 +5020,10 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   // --- Asides (/btw) -----------------------------------------------------
 
   /// The conversations asked beside others (`/btw`) or started from another
-  /// conversation (`session_new`), by their session's id: [parent] the one
-  /// each is listed under, [from] the one it came from (the parent, or
-  /// another child of it), [at] the id of the last item of [from]'s it holds
-  /// (for `/btw` cards; null for delegated sub-conversations).
+  /// conversation (`session_new`), by their session's id: [parent] and [from]
+  /// the direct conversation each came from and is listed under, [at] the id
+  /// of the last item of [from]'s it holds (for `/btw` cards; null for
+  /// delegated sub-conversations).
   final Map<String, ({String parent, String from, String? at})> _asides = {};
 
   /// Sub-conversations attached before their session (or their parent's) had
@@ -4883,6 +5041,27 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       'again before changing it, and do not undo or overwrite what it is '
       'changing.</system-reminder>';
 
+  /// Drops only the closing edge of any cycle in [_asides] (e.g. from
+  /// hand-edited preferences) so descendants below the cycle stay nested.
+  void _breakAsideCycles() {
+    for (final start in [..._asides.keys]) {
+      if (!_asides.containsKey(start)) continue;
+      final chain = <String>[];
+      final seen = <String>{};
+      String? cursor = start;
+      while (cursor != null) {
+        if (!seen.add(cursor)) {
+          _asides.remove(chain.last);
+          break;
+        }
+        final entry = _asides[cursor];
+        if (entry == null) break;
+        chain.add(cursor);
+        cursor = entry.parent;
+      }
+    }
+  }
+
   /// Whether [thread] was started from another conversation (`session_new`)
   /// and is still under it: not one asked beside it (`/btw`), which has where
   /// it was asked.
@@ -4897,33 +5076,102 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       !(endsQuietly?.call(thread) ?? false) &&
       (!isDelegatedChildThread(thread) || thread.session.askedByUser);
 
-  /// The conversation [thread] is listed under (asked beside via [askBeside],
-  /// or started from via [attachChild]); null for one that is not, or once
-  /// that one is gone.
-  AgentThread? parentOf(AgentThread thread) {
+  /// The direct conversation [thread] is listed under (asked beside via
+  /// [askBeside], or started from via [attachChild]); null for one that is
+  /// not, or once that one is gone.
+  AgentThread? parentOf(AgentThread thread) => _parentOf(thread);
+
+  AgentThread? _parentOf(AgentThread thread, {bool includeDeleting = false}) {
     if (_pendingAsides[thread] case (:final parent, from: _)) {
-      return _threads.contains(parent) ? parent : null;
+      return !identical(parent, thread) &&
+              _threads.contains(parent) &&
+              (includeDeleting || !_deleting.contains(parent))
+          ? parent
+          : null;
     }
     return switch (_asides[thread.id]) {
-      (:final parent, from: _, at: _) => _threadWithId(parent),
-      null => null,
+      (:final parent, from: _, at: _) when parent != thread.id =>
+        findThreadById(parent, includeDeleting: includeDeleting),
+      _ => null,
     };
   }
 
-  /// The sub-conversations listed under [thread], the first started first.
+  /// The top-most ancestor of [thread] in its sub-conversation tree, or
+  /// [thread] itself when it is top-level.
+  AgentThread rootOf(AgentThread thread) => _rootOf(thread);
+
+  /// Whether [ancestor] is a strict ancestor of [thread].
+  bool isAncestorOf(AgentThread ancestor, AgentThread thread) =>
+      _isAncestorOf(ancestor, thread);
+
+  AgentThread _rootOf(AgentThread thread, {bool includeDeleting = false}) {
+    final seen = Set<AgentThread>.identity()..add(thread);
+    var current = thread;
+    while (true) {
+      final parent = _parentOf(current, includeDeleting: includeDeleting);
+      if (parent == null || !seen.add(parent)) break;
+      current = parent;
+    }
+    return current;
+  }
+
+  bool _isAncestorOf(
+    AgentThread ancestor,
+    AgentThread thread, {
+    bool includeDeleting = false,
+  }) {
+    final seen = Set<AgentThread>.identity()..add(thread);
+    var current = thread;
+    while (true) {
+      final parent = _parentOf(current, includeDeleting: includeDeleting);
+      if (parent == null || !seen.add(parent)) break;
+      if (identical(parent, ancestor)) return true;
+      current = parent;
+    }
+    return false;
+  }
+
+  AgentThread? _survivingAncestorOf(AgentThread thread, Set<AgentThread> gone) {
+    final seen = Set<AgentThread>.identity()..add(thread);
+    var current = thread;
+    while (true) {
+      final parent = _parentOf(current, includeDeleting: true);
+      if (parent == null || !seen.add(parent)) break;
+      if (!gone.contains(parent) && !_deleting.contains(parent)) return parent;
+      current = parent;
+    }
+    return null;
+  }
+
+  /// [threads] together with all their descendants at any nesting depth.
+  Set<AgentThread> _withDescendants(Iterable<AgentThread> threads) {
+    final byParent = _asidesByParent(includeDeleting: true);
+    final selected = <AgentThread>{};
+    final queue = <AgentThread>[...threads];
+    while (queue.isNotEmpty) {
+      final current = queue.removeLast();
+      if (!selected.add(current)) continue;
+      if (byParent[current] case final children?) queue.addAll(children);
+    }
+    return selected;
+  }
+
+  /// The direct sub-conversations listed under [thread], the first started
+  /// first.
   List<AgentThread> asidesOf(AgentThread thread) {
     final result = <AgentThread>[];
     final id = thread.id;
     if (id != null) {
       for (final MapEntry(key: aside, :value) in _asides.entries) {
         if (value.parent == id) {
-          if (_threadWithId(aside) case final child?) result.add(child);
+          if (findThreadById(aside) case final child?) result.add(child);
         }
       }
     }
     for (final MapEntry(key: child, :value) in _pendingAsides.entries) {
       if (identical(value.parent, thread) &&
           _threads.contains(child) &&
+          !_deleting.contains(child) &&
           !result.contains(child)) {
         result.add(child);
       }
@@ -4931,21 +5179,33 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     return result;
   }
 
-  /// The sub-conversations each conversation has listed under it, of those
-  /// that have.
-  Map<AgentThread, List<AgentThread>> get asidesByParent {
-    final byId = {for (final thread in _threads) ?thread.id: thread};
+  /// The direct sub-conversations each conversation has listed under it, of
+  /// those that have.
+  Map<AgentThread, List<AgentThread>> get asidesByParent => _asidesByParent();
+
+  Map<AgentThread, List<AgentThread>> _asidesByParent({
+    bool includeDeleting = false,
+  }) {
+    final byId = {
+      for (final thread in _threads)
+        if (includeDeleting || !_deleting.contains(thread)) ?thread.id: thread,
+    };
     final asides = <AgentThread, List<AgentThread>>{};
+    final claimed = Set<AgentThread>.identity();
     for (final MapEntry(key: aside, :value) in _asides.entries) {
-      if ((byId[value.parent], byId[aside]) case (
-        final parent?,
-        final child?,
-      )) {
+      if ((byId[value.parent], byId[aside]) case (final parent?, final child?)
+          when !identical(parent, child) && claimed.add(child)) {
         asides.putIfAbsent(parent, () => []).add(child);
       }
     }
     for (final MapEntry(key: child, :value) in _pendingAsides.entries) {
-      if (!_threads.contains(child) || !_threads.contains(value.parent)) {
+      if (!_threads.contains(child) ||
+          !_threads.contains(value.parent) ||
+          (!includeDeleting &&
+              (_deleting.contains(child) ||
+                  _deleting.contains(value.parent))) ||
+          identical(child, value.parent) ||
+          !claimed.add(child)) {
         continue;
       }
       final list = asides.putIfAbsent(value.parent, () => []);
@@ -4954,65 +5214,71 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     return asides;
   }
 
-  /// Lists [child] as a second-level conversation under [from] (or [from]'s
-  /// parent, keeping nesting to one level), persisting once both have session
-  /// ids.
+  /// Lists [child] directly under [from] at arbitrary nesting depth,
+  /// persisting once both have session ids.
   void attachChild(AgentThread child, AgentThread from) {
-    final parent = parentOf(from) ?? from;
-    if (identical(child, parent) ||
+    if (identical(child, from) ||
         !_threads.contains(child) ||
-        !_threads.contains(parent)) {
+        !_threads.contains(from) ||
+        _isAncestorOf(child, from, includeDeleting: true)) {
       return;
     }
-    final (childId, parentId) = (child.id, parent.id);
+    final (childId, parentId) = (child.id, from.id);
     if (childId != null && parentId != null) {
       _pendingAsides.remove(child);
-      _asides[childId] = (
-        parent: parentId,
-        from: from.id ?? parentId,
-        at: null,
-      );
+      _asides[childId] = (parent: parentId, from: parentId, at: null);
       _save();
     } else {
-      _pendingAsides[child] = (parent: parent, from: from);
+      _pendingAsides[child] = (parent: from, from: from);
+    }
+    if (_cascadingDeleting.contains(from)) {
+      final hidden = _withDescendants([child]);
+      _deleting.addAll(hidden);
+      _cascadingDeleting.addAll(hidden);
     }
     notifyListeners();
   }
 
-  /// Moves pending sub-conversation links involving [thread] into [_asides]
-  /// once session ids are available.
+  /// Moves pending sub-conversation links (and pending fold states) involving
+  /// [thread] into [_asides] / [_foldedAsides] once session ids are available.
   void _keepAside(AgentThread thread) {
-    if (_pendingAsides.isEmpty) return;
     final id = thread.id;
     if (id == null) return;
     var saved = false;
-    if (_pendingAsides[thread] case (:final parent, :final from)) {
-      final root = parentOf(parent) ?? parent;
-      if (root.id case final parentId?) {
-        _pendingAsides.remove(thread);
-        _asides[id] = (parent: parentId, from: from.id ?? parentId, at: null);
-        saved = true;
-      }
+    if (_pendingFoldedAsides.remove(thread)) {
+      if (_foldedAsides.add(id)) saved = true;
     }
-    for (final entry in [..._pendingAsides.entries]) {
-      final child = entry.key;
-      final childId = child.id;
-      if (childId == null) continue;
-      if (identical(entry.value.parent, thread) ||
-          identical(entry.value.from, thread)) {
-        final root = parentOf(entry.value.parent) ?? entry.value.parent;
-        if (root.id case final parentId?) {
-          _pendingAsides.remove(child);
-          _asides[childId] = (
-            parent: parentId,
-            from: entry.value.from.id ?? parentId,
-            at: null,
-          );
+    if (_pendingAsides.isNotEmpty) {
+      if (_pendingAsides[thread] case (:final parent, :final from)) {
+        if (parent.id case final parentId? when parentId != id) {
+          _pendingAsides.remove(thread);
+          _asides[id] = (parent: parentId, from: from.id ?? parentId, at: null);
           saved = true;
         }
       }
+      for (final entry in [..._pendingAsides.entries]) {
+        final child = entry.key;
+        final childId = child.id;
+        if (childId == null) continue;
+        if (identical(entry.value.parent, thread) ||
+            identical(entry.value.from, thread)) {
+          if (entry.value.parent.id case final parentId?
+              when parentId != childId) {
+            _pendingAsides.remove(child);
+            _asides[childId] = (
+              parent: parentId,
+              from: entry.value.from.id ?? parentId,
+              at: null,
+            );
+            saved = true;
+          }
+        }
+      }
     }
-    if (saved) _save();
+    if (saved) {
+      _breakAsideCycles();
+      _save();
+    }
   }
 
   /// The conversations asked beside [thread] where it shows them: after
@@ -5023,7 +5289,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     final at = <String, List<AgentThread>>{};
     for (final MapEntry(key: aside, :value) in _asides.entries) {
       if (value.from != id || value.at == null) continue;
-      if (_threadWithId(aside) case final child?) {
+      if (findThreadById(aside) case final child?) {
         at.putIfAbsent(value.at!, () => []).add(child);
       }
     }
@@ -5039,16 +5305,19 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
 
   /// Asks [question] in a new conversation beside [from] (`/btw`): a copy
   /// of all of it so far (see [ChatSession.fork]) with its choices, told
-  /// it was asked on the side, titled after the question, listed under
-  /// [from] (under [from]'s, for an aside of an aside: one level only).
-  /// Not shown. Null when it could not be copied ([from] says why).
+  /// it was asked on the side, titled after the question, listed directly
+  /// under [from]. Not shown. Null when it could not be copied or [from] was
+  /// deleted while copying.
   Future<AgentThread?> askBeside(
     AgentThread from,
     ComposerMessage question,
   ) async {
-    final parent = parentOf(from) ?? from;
-    final (parentId, fromId) = (parent.id, from.id);
-    if (parentId == null || fromId == null) return null;
+    final fromId = from.id;
+    if (fromId == null ||
+        !_threads.contains(from) ||
+        _deleting.contains(from)) {
+      return null;
+    }
     final at = from.session.forkEndsAt;
     final firstLine = question.text.trim().split('\n').first;
     final aside = await _fork(
@@ -5057,13 +5326,28 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     );
     final id = aside?.id;
     if (aside == null || id == null) return null;
-    _asides[id] = (parent: parentId, from: fromId, at: at);
+    if (_disposed || !_threads.contains(from) || _deleting.contains(from)) {
+      _deleteSelected({aside});
+      return null;
+    }
+    _asides[id] = (parent: fromId, from: fromId, at: at);
     _save();
     notifyListeners();
     // After what it copied, read as it opens: else it would come first.
     final session = aside.session;
     if (session.loadingHistory) await _historyRead(session);
-    if (_disposed || !_threads.contains(aside)) return aside;
+    if (_disposed ||
+        !_threads.contains(aside) ||
+        _deleting.contains(aside) ||
+        !_threads.contains(from) ||
+        _deleting.contains(from)) {
+      if (!_disposed &&
+          _threads.contains(aside) &&
+          !_deleting.contains(aside)) {
+        _deleteSelected({aside});
+      }
+      return null;
+    }
     session.send(question, notes: const [asideNote]);
     _titleAfter(aside, question.text, question.images);
     notifyListeners();
@@ -5071,21 +5355,32 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   }
 
   /// Whether the sidebar folds the asides listed under [thread].
-  bool asidesFolded(AgentThread thread) => _foldedAsides.contains(thread.id);
+  bool asidesFolded(AgentThread thread) => switch (thread.id) {
+    final id? => _foldedAsides.contains(id),
+    null => _pendingFoldedAsides.contains(thread),
+  };
 
   /// The conversations whose asides the sidebar folds, by session id.
   final Set<String> _foldedAsides = {};
+  final Set<AgentThread> _pendingFoldedAsides = Set.identity();
 
   void toggleAsidesFolded(AgentThread thread) {
     final id = thread.id;
-    if (id == null) return;
+    if (id == null) {
+      if (!_pendingFoldedAsides.remove(thread)) {
+        _pendingFoldedAsides.add(thread);
+      }
+      notifyListeners();
+      return;
+    }
     if (!_foldedAsides.remove(id)) _foldedAsides.add(id);
     _save();
     notifyListeners();
   }
 
   /// Makes [aside] a conversation of its own, no longer listed under the
-  /// one it was asked beside, nor shown from it.
+  /// one it was asked beside, nor shown from it (its own descendants stay
+  /// nested under [aside]).
   void detach(AgentThread aside) {
     final pending = _pendingAsides.remove(aside) != null;
     final id = aside.id;
@@ -5096,29 +5391,52 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   }
 
   /// [thread]'s and its sub-conversations' panes: where a sub-conversation
-  /// shows in place of the one shown (see [_focus]). When a parent and a
-  /// sibling are split side by side, opening another sibling replaces the
-  /// sibling pane so the parent stays visible beside it.
+  /// shows in place of the one shown (see [_focus]). When an ancestor and a
+  /// descendant are split side by side, opening another conversation in the
+  /// tree replaces the non-ancestor pane so the ancestor stays visible.
   AgentThread? _familyPane(AgentThread thread) {
-    final root = parentOf(thread) ?? thread;
-    final family = _grid.panes
-        .where(
-          (pane) =>
-              !identical(pane, thread) &&
-              (identical(pane, root) || identical(parentOf(pane), root)),
-        )
-        .toList();
+    final root = _rootOf(thread);
+    final family = [
+      for (final pane in _grid.panes)
+        if (!identical(pane, thread) && identical(_rootOf(pane), root)) pane,
+    ];
     if (family.isEmpty) return null;
-    if (!identical(thread, root)) {
-      if (family.where((pane) => !identical(pane, root)).firstOrNull
-          case final sibling?) {
-        return sibling;
-      }
+    if (_selected case final selected?
+        when family.contains(selected) && !_isAncestorOf(selected, thread)) {
+      return selected;
+    }
+    if (family.where((pane) => _isAncestorOf(thread, pane)).firstOrNull
+        case final descendant?) {
+      return descendant;
+    }
+    if (family.where((pane) => !_isAncestorOf(pane, thread)).firstOrNull
+        case final nonAncestor?) {
+      return nonAncestor;
+    }
+    var cursor = _parentOf(thread);
+    final seen = Set<AgentThread>.identity()..add(thread);
+    while (cursor != null && seen.add(cursor)) {
+      if (family.contains(cursor)) return cursor;
+      cursor = _parentOf(cursor);
     }
     return family.first;
   }
 
-  /// Forgets the asides of sessions gone, and those whose parent is.
+  /// Removes aside links and fold state only for [removedIds] (and any entry
+  /// whose parent was in [removedIds]), leaving unloaded remote SSH sessions
+  /// untouched.
+  void _removeDeletedAsides(Set<String> removedIds) {
+    if (removedIds.isEmpty) return;
+    _asides.removeWhere(
+      (id, aside) =>
+          removedIds.contains(id) || removedIds.contains(aside.parent),
+    );
+    _foldedAsides.removeAll(removedIds);
+  }
+
+  /// Forgets the asides of sessions gone, and any whose ancestor chain is
+  /// broken (called only when every catalog has been completely enumerated
+  /// with no remote folders pending).
   bool _forgetGoneAsides(Set<String> ids) {
     final count = _asides.length + _foldedAsides.length;
     _asides.removeWhere(
@@ -5137,6 +5455,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     if (listener != null) thread.session.removeListener(listener);
     _snapshots.remove(thread);
     if (_draftKeys.remove(thread) case final key?) _forgetDraft(key);
+    _pendingFoldedAsides.remove(thread);
     _pendingAsides.remove(thread);
     _pendingAsides.removeWhere((_, value) => identical(value.parent, thread));
     _threads.remove(thread);
@@ -5383,14 +5702,8 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     notifyListeners();
   }
 
-  void setArchived(AgentThread thread, bool archived) {
-    // Its asides with it: first, so the one shown gives way to it.
-    for (final aside in asidesOf(thread)) {
-      _setArchived(aside, archived);
-    }
-    _setArchived(thread, archived);
-    notifyListeners();
-  }
+  void setArchived(AgentThread thread, bool archived) =>
+      setArchivedAll([thread], archived);
 
   bool _setPinned(AgentThread thread, bool pinned, {bool save = true}) {
     final changed = thread.pinned != pinned;
@@ -5432,17 +5745,14 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
 
   /// Deletes [thread]: stops its agent, and once it has stopped, deletes
   /// the session its kernel kept (deleting it again does nothing).
-  void delete(AgentThread thread) {
-    // Its asides with it.
-    final asides = asidesOf(thread);
-    if (!_delete(thread)) return;
-    for (final aside in asides) {
-      _delete(aside);
-    }
-    notifyListeners();
-  }
+  void delete(AgentThread thread) => deleteAll([thread]);
 
-  bool _delete(AgentThread thread, {bool leave = true, bool save = true}) {
+  bool _delete(
+    AgentThread thread, {
+    AgentThread? heir,
+    bool leave = true,
+    bool save = true,
+  }) {
     if (!_threads.contains(thread)) return false;
     final id =
         thread.record?.id ?? (thread.isOpen ? thread.session.sessionId : null);
@@ -5450,6 +5760,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       _welcomeDemo = null;
       if (save) _save();
     }
+    _pendingFoldedAsides.remove(thread);
     _pendingThreadTags.remove(thread);
     if (id != null) {
       _removed.add(id);
@@ -5485,27 +5796,44 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     _pendingAsides.remove(thread);
     _pendingAsides.removeWhere((_, value) => identical(value.parent, thread));
     if (leave && id != null && _asides.remove(id) != null && save) _save();
-    _closeIdeChats(thread, save: save);
+    _closeIdeChats(thread, heir: heir, save: save);
+    final openSession = thread.isOpen ? thread.session : null;
     var stopped = Future<void>.value();
-    if (thread.isOpen) {
-      thread.session
+    if (openSession != null) {
+      openSession
         ..stop()
         ..discardChanges()
         ..dispose();
-      stopped = thread.session.stopped;
+      stopped = openSession.stopped;
     }
-    if ((catalog, id) case (final catalog?, final id?)) {
+    if (catalog != null) {
       final cwd = thread.record?.cwd ?? project.path;
       late final Future<void> pending;
       pending = stopped
-          .then(
-            (_) => switch (catalog) {
-              final DeletesSessionIn scoped => scoped.deleteIn(id, cwd),
-              _ => catalog.delete(id),
-            },
-          )
+          .then((_) {
+            final finalId = id ?? openSession?.sessionId;
+            if (finalId == null || finalId == WelcomeDemo.sessionId) {
+              return Future<void>.value();
+            }
+            _removed.add(finalId);
+            final beforeAsides = _asides.length;
+            _asides.removeWhere(
+              (key, aside) => key == finalId || aside.parent == finalId,
+            );
+            final removedFolded = _foldedAsides.remove(finalId);
+            if (!_disposed &&
+                (_asides.length != beforeAsides || removedFolded)) {
+              _save();
+            }
+            return switch (catalog) {
+              final DeletesSessionIn scoped => scoped.deleteIn(finalId, cwd),
+              _ => catalog.delete(finalId),
+            };
+          })
           .catchError((Object error) {
-            debugPrint('Session $id not deleted: $error');
+            debugPrint(
+              'Session ${id ?? openSession?.sessionId} not deleted: $error',
+            );
           })
           .whenComplete(() => _pendingDeletes.remove(pending));
       _pendingDeletes.add(pending);
@@ -5529,16 +5857,24 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     }
   }
 
-  void _leaveMany(Set<AgentThread> gone) {
+  void _leaveMany(
+    Set<AgentThread> gone, {
+    Map<AgentThread, AgentThread?>? parents,
+  }) {
     gone.forEach(_grid.forget);
     final shown = gone.where(_grid.contains).toList();
     for (final thread in shown) {
-      // An aside: the one it was asked beside, in its place.
-      if (parentOf(thread) case final parent?
-          when !gone.contains(parent) &&
-              !parent.archived &&
-              !_hasPane(parent)) {
+      // A sub-conversation: its nearest remaining ancestor, in its place.
+      final parent = parents != null
+          ? parents[thread]
+          : _survivingAncestorOf(thread, gone);
+      if (parent != null &&
+          !gone.contains(parent) &&
+          !parent.archived &&
+          !_hasPane(parent)) {
         _grid.replace(thread, parent);
+        parent._markSeen();
+        _snapshots[parent] = parent._snapshot;
         if (identical(thread, _selected)) _selected = parent;
         continue;
       }

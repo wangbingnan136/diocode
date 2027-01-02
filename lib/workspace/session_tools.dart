@@ -390,7 +390,7 @@ abstract final class SessionTools {
               await newWorktree(workspace, project, branch.trim()),
             _ => null,
           };
-          final thread = workspace.startAgent(project);
+          final thread = workspace.startAgent(project, reuseEmpty: false);
           final session = thread.session;
           // First: what is picked for one listed under another is its own,
           // not what the user's next conversation starts with.
@@ -407,7 +407,7 @@ abstract final class SessionTools {
           if (_botAt(call.cwd) == null) {
             if (caller?.session.selected(KernelChoiceKind.permission)
                 case final permission?) {
-              _select(session.permissions, permission);
+              _selectPermission(session.permissions, permission);
             }
           }
           if (input['title'] case final String title
@@ -816,6 +816,19 @@ abstract final class SessionTools {
     }
   }
 
+  /// Applies caller permission [id], clamping unsupported `auto` across
+  /// kernels down to `acceptEdits` (or `default`) so a child never escapes to
+  /// a broader sticky permission.
+  static void _selectPermission(KernelChoice? choice, String id) {
+    if (choice == null || choice.selected.id == id) return;
+    KernelOption? of(String wanted) =>
+        choice.options.where((o) => o.id == wanted).firstOrNull;
+    final fit = of(id) ?? of('acceptEdits') ?? of('default');
+    if (fit != null && fit.id != choice.selected.id) {
+      choice.onSelected(fit);
+    }
+  }
+
   /// A worktree of [project]'s repository on a new [branch], beside its
   /// folder, as the branch bar's New Worktree… makes them; [asItStands],
   /// with what is not committed there ([IdeGitService.addWorktree]).
@@ -1010,15 +1023,10 @@ abstract final class SessionTools {
       call.sessionId != null && thread.id == call.sessionId;
 
   static AgentThread? _callerOf(Workspace workspace, ClaudeSdkCall call) =>
-      _threadWithId(workspace, call.sessionId);
+      workspace.findThreadById(call.sessionId, includeDeleting: true);
 
-  static AgentThread? _threadWithId(Workspace workspace, String? id) {
-    if (id == null) return null;
-    for (final thread in workspace.threads) {
-      if (thread.id == id) return thread;
-    }
-    return null;
-  }
+  static AgentThread? _threadWithId(Workspace workspace, String? id) =>
+      workspace.findThreadById(id);
 }
 
 /// How a conversation handed work stands, as its reports go.

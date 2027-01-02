@@ -188,7 +188,7 @@ class _ListRow {
     this.extent, {
     this.thread,
     this.more,
-    this.aside = false,
+    this.depth = 0,
     this.spacious = false,
     this.sectionRows,
   });
@@ -200,8 +200,11 @@ class _ListRow {
   final AgentThread? thread;
   final _Rows? more;
 
-  /// Whether [thread] is an aside, under the one it was asked beside.
-  final bool aside;
+  /// Nesting depth of [thread] under its ancestor conversations (0 for
+  /// top-level rows).
+  final int depth;
+
+  bool get aside => depth > 0;
 
   /// Whether a header separates itself with a larger gap from rows above it.
   final bool spacious;
@@ -242,6 +245,7 @@ class Sidebar extends StatefulWidget {
   static const _iconSlotWidth = 22.0;
   static const _iconGap = 5.0;
   static const _textIndent = _rowLeadingPad + _iconSlotWidth + _iconGap;
+  static const _asideStep = 14.0;
 
   const Sidebar({
     super.key,
@@ -629,18 +633,95 @@ class _SidebarState extends State<Sidebar>
     for (final group in _unfolded(_groups()))
       for (final thread in _rows(group).threads) ...[
         thread,
-        ..._asidesListed(thread),
+        for (final (:aside, depth: _) in _asidesListed(thread)) aside,
       ],
   ];
 
-  /// The asides listed under [thread]: folded, none but the one shown.
-  List<AgentThread> _asidesListed(AgentThread thread) {
-    final asides = _asides[thread] ?? const <AgentThread>[];
-    if (!_workspace.asidesFolded(thread)) return asides;
-    return [
-      for (final aside in asides)
-        if (identical(aside, _current)) aside,
-    ];
+  /// Every nested sub-conversation under [thread] in pre-order (iterative,
+  /// safe at arbitrary depth).
+  List<AgentThread> _subtreeAsides(AgentThread thread) {
+    final children = _asides[thread];
+    if (children == null || children.isEmpty) return const [];
+    final result = <AgentThread>[];
+    final seen = Set<AgentThread>.identity()..add(thread);
+    final stack = <AgentThread>[...children.reversed];
+    while (stack.isNotEmpty) {
+      final current = stack.removeLast();
+      if (!seen.add(current)) continue;
+      result.add(current);
+      final next = _asides[current];
+      if (next != null && next.isNotEmpty) {
+        for (var i = next.length - 1; i >= 0; i--) {
+          stack.add(next[i]);
+        }
+      }
+    }
+    return result;
+  }
+
+  bool _containsCurrent(AgentThread thread) {
+    final current = _current;
+    if (current == null) return false;
+    if (identical(thread, current)) return true;
+    final seen = Set<AgentThread>.identity();
+    final stack = <AgentThread>[thread];
+    while (stack.isNotEmpty) {
+      final node = stack.removeLast();
+      if (!seen.add(node)) continue;
+      if (identical(node, current)) return true;
+      final next = _asides[node];
+      if (next != null && next.isNotEmpty) stack.addAll(next);
+    }
+    return false;
+  }
+
+  bool _groupContainsCurrent(_Group group) =>
+      group.threads.any(_containsCurrent);
+
+  /// Ancestors of [_current] within [_asides] (including [_current]), O(depth).
+  Set<AgentThread> _currentBranch() {
+    final current = _current;
+    if (current == null) return const {};
+    final branch = Set<AgentThread>.identity();
+    var cursor = current;
+    while (branch.add(cursor)) {
+      final parent = _workspace.parentOf(cursor);
+      if (parent == null) break;
+      cursor = parent;
+    }
+    return branch;
+  }
+
+  /// The nested sub-conversations listed under [thread], with their 1-based
+  /// depth: folded at any level, none of its children but the branch holding
+  /// the conversation currently shown.
+  List<({AgentThread aside, int depth})> _asidesListed(AgentThread thread) {
+    final top = _asides[thread];
+    if (top == null || top.isEmpty) return const [];
+    final branch = _currentBranch();
+    final result = <({AgentThread aside, int depth})>[];
+    final visited = Set<AgentThread>.identity()..add(thread);
+    final stack = <({AgentThread node, int depth})>[];
+    final rootFolded = _workspace.asidesFolded(thread);
+    for (var i = top.length - 1; i >= 0; i--) {
+      final child = top[i];
+      if (rootFolded && !branch.contains(child)) continue;
+      stack.add((node: child, depth: 1));
+    }
+    while (stack.isNotEmpty) {
+      final (:node, :depth) = stack.removeLast();
+      if (!visited.add(node)) continue;
+      result.add((aside: node, depth: depth));
+      final children = _asides[node];
+      if (children == null || children.isEmpty) continue;
+      final folded = _workspace.asidesFolded(node);
+      for (var i = children.length - 1; i >= 0; i--) {
+        final child = children[i];
+        if (folded && !branch.contains(child)) continue;
+        stack.add((node: child, depth: depth + 1));
+      }
+    }
+    return result;
   }
 
   /// Whether [group] folds: not the only project's, which is all there is.
@@ -662,25 +743,33 @@ class _SidebarState extends State<Sidebar>
     }
   }
 
-  /// What [thread] needs, its asides' too where they are folded under it:
-  /// the most pressing (see [ThreadStatus]'s order).
+  /// What [thread] needs, its folded descendants' too where they are hidden
+  /// under it: the most pressing (see [ThreadStatus]'s order).
   ThreadStatus _statusOf(AgentThread thread) {
     var status = thread.shownStatus;
     if (_workspace.asidesFolded(thread)) {
-      for (final aside in _asides[thread] ?? const <AgentThread>[]) {
+      for (final aside in _subtreeAsides(thread)) {
         if (aside.shownStatus.index < status.index) status = aside.shownStatus;
       }
     }
     return status;
   }
 
-  /// How many of [group]'s agents (and their asides) are at work, waiting
-  /// on the user, or finished unseen: told on its header while it is
+  ThreadStatus _treeStatusOf(AgentThread thread) {
+    var status = thread.shownStatus;
+    for (final aside in _subtreeAsides(thread)) {
+      if (aside.shownStatus.index < status.index) status = aside.shownStatus;
+    }
+    return status;
+  }
+
+  /// How many of [group]'s agents (and their sub-conversations) are at work,
+  /// waiting on the user, or finished unseen: told on its header while it is
   /// folded, where its rows are not.
   Map<ThreadStatus, int> _groupStatuses(_Group group) {
     final counts = <ThreadStatus, int>{};
     for (final thread in group.threads) {
-      for (final one in [thread, ...?_asides[thread]]) {
+      for (final one in [thread, ..._subtreeAsides(thread)]) {
         final status = one.shownStatus;
         if (status != ThreadStatus.idle) {
           counts[status] = (counts[status] ?? 0) + 1;
@@ -691,8 +780,8 @@ class _SidebarState extends State<Sidebar>
   }
 
   /// A project's most recent agents, unless asked for all (the open one
-  /// too, wherever it is, and those at work or waiting on the user: not to
-  /// be lost under "show more").
+  /// too, wherever it is in a tree, and those at work or waiting on the user:
+  /// not to be lost under "show more").
   _Rows _rows(_Group group) {
     if (_collapsed(group)) return (threads: const [], more: 0, less: false);
     final all = group.threads;
@@ -702,12 +791,11 @@ class _SidebarState extends State<Sidebar>
     if (_workspace.isExpanded(group.id)) {
       return (threads: all, more: 0, less: true);
     }
-    final current = _current;
     final shown = [
       for (final (i, thread) in all.indexed)
         if (i < _recent ||
-            identical(thread, current) ||
-            _statusOf(thread).index <= ThreadStatus.running.index)
+            _containsCurrent(thread) ||
+            _treeStatusOf(thread).index <= ThreadStatus.running.index)
           thread,
     ];
     return (threads: shown, more: all.length - shown.length, less: false);
@@ -990,7 +1078,7 @@ class _SidebarState extends State<Sidebar>
     for (final (index, row) in _listRows.indexed) {
       if (row.kind == _ListRowKind.header &&
           _collapsed(row.group) &&
-          row.group.threads.contains(current)) {
+          _groupContainsCurrent(row.group)) {
         return _bringTo(index);
       }
     }
@@ -1271,19 +1359,32 @@ class _SidebarState extends State<Sidebar>
     // In the inbox each conversation needs its own priority and date,
     // including a child awaiting approval underneath an idle parent.
     final inbox = _workspace.sidebarInbox;
-    final listed = threads.toSet();
-    _asides = {
-      for (final MapEntry(key: parent, value: asides)
-          in _workspace.asidesByParent.entries)
-        if ((!inbox || parent.archived) && listed.contains(parent))
-          parent: [
-            for (final aside in asides)
-              if (_workspace.listsInSidebar(aside) &&
-                  aside.archived == parent.archived &&
-                  (!tagFiltering || _workspace.matchesSidebarTagFilter(aside)))
-                aside,
-          ],
-    }..removeWhere((_, asides) => asides.isEmpty);
+    final byParent = _workspace.asidesByParent;
+    final nextAsides = <AgentThread, List<AgentThread>>{};
+    final visited = Set<AgentThread>.identity();
+    final claimed = Set<AgentThread>.identity();
+    final queue = <AgentThread>[
+      for (final root in threads)
+        if (!inbox || root.archived) root,
+    ];
+    while (queue.isNotEmpty) {
+      final parent = queue.removeLast();
+      if (!visited.add(parent)) continue;
+      final children = byParent[parent];
+      if (children == null) continue;
+      final matched = <AgentThread>[];
+      for (final aside in children) {
+        if (_workspace.listsInSidebar(aside) &&
+            aside.archived == parent.archived &&
+            (!tagFiltering || _workspace.matchesSidebarTagFilter(aside)) &&
+            claimed.add(aside)) {
+          matched.add(aside);
+          queue.add(aside);
+        }
+      }
+      if (matched.isNotEmpty) nextAsides[parent] = matched;
+    }
+    _asides = nextAsides;
     final nested = {for (final asides in _asides.values) ...asides};
     threads.removeWhere(nested.contains);
     final active = [
@@ -2545,14 +2646,14 @@ class _SidebarState extends State<Sidebar>
             _rowHeight,
             thread: thread,
           ),
-          for (final aside in _asidesListed(thread))
+          for (final (:aside, :depth) in _asidesListed(thread))
             _ListRow(
               _ListRowKind.thread,
               group,
               ObjectKey(aside),
               _rowHeight,
               thread: aside,
-              aside: true,
+              depth: depth,
             ),
         ],
       ];
@@ -2702,7 +2803,7 @@ class _SidebarState extends State<Sidebar>
         itemBuilder: (context, index) {
           final item = items[index];
           final thread = item.thread!;
-          final child = _buildRow(thread, section.group, aside: item.aside);
+          final child = _buildRow(thread, section.group, depth: item.depth);
           final before = identical(spot?.before, thread);
           final after = identical(spot?.after, thread);
           if (!before && !after) {
@@ -2830,7 +2931,7 @@ class _SidebarState extends State<Sidebar>
                             _ListRowKind.thread => _buildRow(
                               row.thread!,
                               row.group,
-                              aside: row.aside,
+                              depth: row.depth,
                             ),
                             _ListRowKind.scrollSection => _buildScrollSection(
                               row,
@@ -2982,7 +3083,7 @@ class _SidebarState extends State<Sidebar>
           (group.id == _speedFound && _speedHits.containsKey(group.id)) ||
           (_speedQuery.isEmpty &&
               _collapsed(group) &&
-              group.threads.contains(_current)),
+              _groupContainsCurrent(group)),
       pinned: project != null && _workspace.isPinnedProject(project),
       icon: project == null
           ? null
@@ -3021,14 +3122,14 @@ class _SidebarState extends State<Sidebar>
     );
   }
 
-  Widget _buildRow(AgentThread thread, _Group group, {bool aside = false}) =>
+  Widget _buildRow(AgentThread thread, _Group group, {int depth = 0}) =>
       switch (widget.stashes) {
         // Linked to one, or done with it, meanwhile.
         final stashes? => ListenableBuilder(
           listenable: stashes.changes,
-          builder: (context, _) => _buildThreadRow(thread, group, aside: aside),
+          builder: (context, _) => _buildThreadRow(thread, group, depth: depth),
         ),
-        null => _buildThreadRow(thread, group, aside: aside),
+        null => _buildThreadRow(thread, group, depth: depth),
       };
 
   /// The model [thread] runs on, by its upstream and name: its session's,
@@ -3051,11 +3152,8 @@ class _SidebarState extends State<Sidebar>
     return kept;
   }
 
-  Widget _buildThreadRow(
-    AgentThread thread,
-    _Group group, {
-    bool aside = false,
-  }) {
+  Widget _buildThreadRow(AgentThread thread, _Group group, {int depth = 0}) {
+    final aside = depth > 0;
     final isSlideTarget =
         _selectionSliding && identical(thread, _selectionThread);
     return ListenableBuilder(
@@ -3100,6 +3198,7 @@ class _SidebarState extends State<Sidebar>
         focused: _listFocus.hasFocus,
         showFocusOutline: _keyboardFocus,
         menuTargets: () => _targetsFor(thread),
+        canPinTarget: (t) => !t.archived && _workspace.parentOf(t) == null,
         onContextMenu: () => _rowContext(thread),
         onPinAll: (threads, pinned) => _workspace.setPinnedAll(threads, pinned),
         onArchiveAll: (threads, archived) =>
@@ -3144,10 +3243,13 @@ class _SidebarState extends State<Sidebar>
             if (forked != null && mounted) _open(forked);
           }),
         ),
-        onDetach: aside ? () => _workspace.detach(thread) : null,
-        asides: switch (_asides[thread]?.length) {
-          final count? when !aside => (
-            count: count,
+        depth: depth,
+        onDetach: (aside || _workspace.parentOf(thread) != null)
+            ? () => _workspace.detach(thread)
+            : null,
+        asides: switch (_asides[thread]) {
+          final direct? when direct.isNotEmpty => (
+            count: _subtreeAsides(thread).length,
             folded: _workspace.asidesFolded(thread),
             onToggle: () => _workspace.toggleAsidesFolded(thread),
           ),
@@ -3803,7 +3905,7 @@ class _SidebarState extends State<Sidebar>
       for (final thread in _workspace.threads)
         if (thread.archived && (where ?? _here)(thread)) thread,
     ];
-    _delete(archived);
+    _delete(archived, cascade: false);
     if (_archivedCount == 0) _workspace.showArchived = false;
   }
 
@@ -3840,7 +3942,7 @@ class _SidebarState extends State<Sidebar>
 
   /// Deletes [threads] at once, a moment left to undo it rather than a
   /// question first (see [Workspace.deleteLater]).
-  void _delete(List<AgentThread> threads) {
+  void _delete(List<AgentThread> threads, {bool cascade = true}) {
     if (threads.isEmpty) return;
     final l10n = context.l10n;
     final message = threads.length == 1
@@ -3850,7 +3952,7 @@ class _SidebarState extends State<Sidebar>
       context,
       message,
       detail: l10n.sidebarSessionsDeleted,
-      onUndo: _workspace.deleteLater(threads),
+      onUndo: _workspace.deleteLater(threads, cascade: cascade),
       shown: Workspace.deleteDelay,
     );
   }
@@ -4944,9 +5046,11 @@ class _ThreadRow extends StatelessWidget {
     required this.onArchive,
     required this.onFork,
     required this.onDelete,
+    this.depth = 0,
     this.onDetach,
     this.asides,
     required this.menuTargets,
+    this.canPinTarget,
     required this.onContextMenu,
     required this.onPinAll,
     required this.onArchiveAll,
@@ -5022,6 +5126,9 @@ class _ThreadRow extends StatelessWidget {
   final VoidCallback onFork;
   final VoidCallback onDelete;
 
+  /// Nesting depth under ancestor conversations (0 for top-level).
+  final int depth;
+
   /// Given, it is a conversation asked beside another (`/btw`), listed
   /// under that one: makes it one of its own. Not pinned, nor dragged.
   final VoidCallback? onDetach;
@@ -5031,6 +5138,7 @@ class _ThreadRow extends StatelessWidget {
   /// tag at its end says how many and unfolds them too.
   final ({int count, bool folded, VoidCallback onToggle})? asides;
   final List<AgentThread> Function() menuTargets;
+  final bool Function(AgentThread thread)? canPinTarget;
   final VoidCallback onContextMenu;
   final void Function(List<AgentThread>, bool) onPinAll;
   final void Function(List<AgentThread>, bool) onArchiveAll;
@@ -5103,8 +5211,11 @@ class _ThreadRow extends StatelessWidget {
     final count = targets.length;
     // Several: only what is done to them all, saying how many.
     if (count > 1) {
+      final canPinAll = targets.every(
+        (t) => canPinTarget != null ? canPinTarget!(t) : !t.archived,
+      );
       return [
-        if (targets.every((thread) => !thread.archived))
+        if (canPinAll)
           SidebarMenuItem(
             pinned
                 ? l10n.sidebarUnpinCount(count)
@@ -5229,7 +5340,7 @@ class _ThreadRow extends StatelessWidget {
         },
         builder: (context, hovered) {
           final active = hovered || menu.isOpen;
-          final aside = onDetach != null;
+          final aside = depth > 0;
           final foreground = selected
               ? IdeListColors.activeSelectionForeground
               : hovered
@@ -5242,91 +5353,119 @@ class _ThreadRow extends StatelessWidget {
               selected &&
               !themeColors.dark &&
               foreground.computeLuminance() > 0.5;
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              Padding(
-                // Normal rows align their icon center (22px) and text (38px)
-                // with project headers; asides tuck cleanly beneath the parent
-                // title with a subtle branch cue.
-                padding: EdgeInsets.only(
-                  left: aside ? Sidebar._textIndent : Sidebar._rowLeadingPad,
-                  right: 6,
-                ),
-                // Too narrow, what is beside the title gives way (its hover
-                // tells it), before the title is cut to nothing.
-                child: GiveWayRow(
-                  children: [
-                    GiveWay(
-                      Padding(
-                        padding: EdgeInsets.only(
-                          right: aside ? 4 : Sidebar._iconGap,
-                        ),
-                        child: SizedBox(
-                          width: aside ? 16 : Sidebar._iconSlotWidth,
-                          child: Center(
-                            child: switch (asides) {
-                              final asides? when active => _AsidesArrow(
-                                folded: asides.folded,
-                                tooltip: asides.folded
-                                    ? context.l10n.sidebarUnfoldAsides(
-                                        asides.count,
-                                      )
-                                    : context.l10n.sidebarFoldAsides,
-                                onTap: asides.onToggle,
-                              ),
-                              _ when aside && status == ThreadStatus.idle =>
-                                Icon(
-                                  Icons.subdirectory_arrow_right_rounded,
-                                  size: 13,
-                                  color: AppColors.textFaint,
-                                ),
-                              _ => StatusIndicator(status),
-                            },
-                          ),
-                        ),
-                      ),
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final desiredLeft = depth == 0
+                  ? Sidebar._rowLeadingPad
+                  : Sidebar._textIndent + (depth - 1) * Sidebar._asideStep;
+              final maxLeft = constraints.maxWidth.isFinite
+                  ? math.max(
+                      Sidebar._rowLeadingPad,
+                      constraints.maxWidth - _titleMinWidth - 30,
+                    )
+                  : desiredLeft;
+              final clampedDepth = desiredLeft > maxLeft + 0.5 ? depth : null;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  Padding(
+                    // Normal rows align their icon center (22px) and text (38px)
+                    // with project headers; nested sub-conversations indent
+                    // progressively per level, showing a compact depth badge
+                    // once narrow width clamps further horizontal offset.
+                    padding: EdgeInsets.only(
+                      left: math.min(desiredLeft, maxLeft),
+                      right: 6,
                     ),
-                    if (!renaming && tags.isNotEmpty)
-                      GiveWay(
-                        priority: 5,
-                        compact: ThreadTagStrip(
-                          tags: tags,
-                          compact: true,
-                          onSolidSelection: onSolidSelection,
-                        ),
-                        ThreadTagStrip(
-                          tags: tags,
-                          onSolidSelection: onSolidSelection,
-                        ),
-                      ),
-                    GiveWay.fill(
-                      minWidth: renaming ? 0 : _titleMinWidth,
-                      renaming
-                          ? InlineRenameField(
-                              initial: thread.localizedTitle(context.l10n),
-                              onDone: onRenamed,
-                            )
-                          // What the row has no room for, over the title
-                          // (not the buttons that come and go beside it).
-                          : _RowHover(
-                              content: (context) => _buildHover(context.l10n),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: _buildTitle(
-                                  context.l10n,
-                                  titleColor,
-                                  aside: aside,
-                                ),
+                    // Too narrow, what is beside the title gives way (its hover
+                    // tells it), before the title is cut to nothing.
+                    child: GiveWayRow(
+                      children: [
+                        GiveWay(
+                          Padding(
+                            padding: EdgeInsets.only(
+                              right: aside ? 4 : Sidebar._iconGap,
+                            ),
+                            child: SizedBox(
+                              width: aside ? 16 : Sidebar._iconSlotWidth,
+                              child: Center(
+                                child: switch (asides) {
+                                  final asides? when active => _AsidesArrow(
+                                    folded: asides.folded,
+                                    tooltip: asides.folded
+                                        ? context.l10n.sidebarUnfoldAsides(
+                                            asides.count,
+                                          )
+                                        : context.l10n.sidebarFoldAsides,
+                                    onTap: asides.onToggle,
+                                  ),
+                                  _ when aside && status == ThreadStatus.idle =>
+                                    Icon(
+                                      Icons.subdirectory_arrow_right_rounded,
+                                      size: 13,
+                                      color: AppColors.textFaint,
+                                    ),
+                                  _ => StatusIndicator(status),
+                                },
                               ),
                             ),
+                          ),
+                        ),
+                        if (!renaming && clampedDepth != null)
+                          GiveWay(
+                            Padding(
+                              padding: const EdgeInsets.only(right: 4),
+                              child: _TagPill(
+                                color: selected
+                                    ? foreground
+                                    : AppColors.textMuted,
+                                label: 'L$clampedDepth',
+                              ),
+                            ),
+                          ),
+                        if (!renaming && tags.isNotEmpty)
+                          GiveWay(
+                            priority: 5,
+                            compact: ThreadTagStrip(
+                              tags: tags,
+                              compact: true,
+                              onSolidSelection: onSolidSelection,
+                            ),
+                            ThreadTagStrip(
+                              tags: tags,
+                              onSolidSelection: onSolidSelection,
+                            ),
+                          ),
+                        GiveWay.fill(
+                          minWidth: renaming ? 0 : _titleMinWidth,
+                          renaming
+                              ? InlineRenameField(
+                                  initial: thread.localizedTitle(context.l10n),
+                                  onDone: onRenamed,
+                                )
+                              // What the row has no room for, over the title
+                              // (not the buttons that come and go beside it).
+                              : _RowHover(
+                                  content: (context) =>
+                                      _buildHover(context.l10n),
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: _buildTitle(
+                                      context.l10n,
+                                      titleColor,
+                                      aside: aside,
+                                    ),
+                                  ),
+                                ),
+                        ),
+                        if (!renaming)
+                          ..._buildTrailing(active, context.l10n, foreground),
+                      ],
                     ),
-                    if (!renaming)
-                      ..._buildTrailing(active, context.l10n, foreground),
-                  ],
-                ),
-              ),
-            ],
+                  ),
+                ],
+              );
+            },
           );
         },
       ),

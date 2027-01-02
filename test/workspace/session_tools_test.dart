@@ -11,6 +11,7 @@ import 'package:baocode/kernel/claude_code/claude_code_transport.dart';
 import 'package:baocode/kernel/claude_code/claude_sdk_tools.dart';
 import 'package:baocode/kernel/claude_code/mock_claude_code_transport.dart';
 import 'package:baocode/kernel/kernel_types.dart';
+import 'package:baocode/workspace/preference_store.dart';
 import 'package:baocode/workspace/session_tools.dart';
 import 'package:baocode/workspace/session_links_host.dart';
 import 'package:baocode/workspace/workspace.dart';
@@ -699,8 +700,8 @@ void main() {
     );
   });
 
-  test('session_new nests child under caller (same or cross-project, one level '
-      'deep) and persists once its id arrives', () async {
+  test('session_new nests child under caller at arbitrary depth (same or '
+      'cross-project), cascades deletion, and persists once ids arrive', () async {
     final otherRoot = Directory.systemTemp
         .createTempSync('session-tools-other')
         .resolveSymbolicLinksSync();
@@ -735,19 +736,156 @@ void main() {
     expect(cross.project, other);
     expect(workspace.parentOf(cross), same(boss));
 
-    // Child started by a child stays one level deep under the root parent.
+    // Child started by a child nests directly under that child (multi-level).
     final grandAnswer = await call('session_new', {
       'text': 'grandchild task (quick)',
       'title': 'Grand',
     }, from: child.id);
     final grand = started(grandAnswer);
-    expect(workspace.parentOf(grand), same(boss));
-    expect(workspace.asidesOf(boss), [same(child), same(cross), same(grand)]);
+    expect(workspace.parentOf(grand), same(child));
+    expect(workspace.asidesOf(boss), [same(child), same(cross)]);
+    expect(workspace.asidesOf(child), [same(grand)]);
 
-    // Detaching promotes it back to a top-level conversation.
-    workspace.detach(cross);
-    expect(workspace.parentOf(cross), isNull);
-    expect(workspace.asidesOf(boss), [same(child), same(grand)]);
+    await until(() => grand.id != null);
+    final greatAnswer = await call('session_new', {
+      'text': 'great-grandchild task (quick)',
+      'title': 'GreatGrand',
+    }, from: grand.id);
+    final great = started(greatAnswer);
+    expect(workspace.parentOf(great), same(grand));
+    expect(workspace.asidesOf(grand), [same(great)]);
+
+    // Detaching an intermediate child keeps its own subtree under it.
+    workspace.detach(child);
+    expect(workspace.parentOf(child), isNull);
+    expect(workspace.parentOf(grand), same(child));
+    expect(workspace.parentOf(great), same(grand));
+    expect(workspace.asidesOf(boss), [same(cross)]);
+
+    // Re-attaching and deleting the root boss cascades across both same-project
+    // multi-level descendants and cross-project descendants.
+    workspace.attachChild(child, boss);
+    expect(workspace.parentOf(child), same(boss));
+    workspace.delete(boss);
+    expect(workspace.threads, isNot(contains(boss)));
+    expect(workspace.threads, isNot(contains(child)));
+    expect(workspace.threads, isNot(contains(grand)));
+    expect(workspace.threads, isNot(contains(great)));
+    expect(workspace.threads, isNot(contains(cross)));
+  });
+
+  test('session_new persists nested tree across reload, never hijacks IDE tabs, '
+      'and inherits caller permission + cascades inside deleteLater window', () async {
+    final store = MemoryPreferenceStore();
+    final keptRecords = <String, List<SessionRecord>>{};
+    void recordThread(AgentThread thread) {
+      final id = thread.id!;
+      (keptRecords[thread.project.path] ??= []).add(
+        SessionRecord(
+          id: id,
+          title: thread.title,
+          updatedAt: DateTime(2026, 10, 1),
+          cwd: thread.project.path,
+        ),
+      );
+    }
+
+    late KernelDescriptor persistedKernel;
+    persistedKernel = KernelDescriptor(
+      id: 'claude-code',
+      label: 'Claude Code',
+      icon: Icons.auto_awesome_rounded,
+      description: '',
+      catalog: _MapCatalog(keptRecords),
+      create: kernel.create,
+    );
+
+    SessionTools.unregister();
+    workspace.dispose();
+    workspace = Workspace(
+      kernels: [persistedKernel],
+      projects: [Project('app', app)],
+      preferences: store,
+    );
+    await workspace.load();
+    SessionTools.register(workspace);
+
+    // Untouched IDE chat tab and standalone window agent must never be hijacked
+    // by session_new.
+    final ideTab = workspace.newIdeChat(app);
+    final windowAgent = workspace.newWindowAgent(app);
+    workspace.showAgentWindows([windowAgent]);
+
+    final boss = await lead(permission: 'default');
+    final child = started(
+      await call('session_new', {
+        'text': 'child (quick)',
+        'title': 'PersistedChild',
+      }, from: boss.id),
+    );
+    expect(child, isNot(same(ideTab)));
+    expect(child, isNot(same(windowAgent)));
+    expect(workspace.ideChat(app), same(ideTab));
+    await until(() => child.id != null);
+    await settle(child);
+
+    final grand = started(
+      await call('session_new', {
+        'text': 'grand (quick)',
+        'title': 'PersistedGrand',
+      }, from: child.id),
+    );
+    await until(() => grand.id != null);
+    await settle(grand);
+    await settle(boss);
+
+    recordThread(boss);
+    recordThread(child);
+    recordThread(grand);
+
+    // Reload into a brand-new Workspace reading from the same PreferenceStore.
+    final reloaded = Workspace(kernels: [persistedKernel], preferences: store);
+    addTearDown(reloaded.dispose);
+    await reloaded.load();
+    final boss2 = reloaded.findThreadById(boss.id)!;
+    final child2 = reloaded.findThreadById(child.id)!;
+    final grand2 = reloaded.findThreadById(grand.id)!;
+    expect(reloaded.parentOf(child2), same(boss2));
+    expect(reloaded.parentOf(grand2), same(child2));
+    expect(reloaded.rootOf(grand2), same(boss2));
+
+    // Pollute global sticky permission to dontAsk via an unrelated top-level
+    // agent, then start deleteLater on boss (which has permission == default)
+    // and trigger an in-flight session_new from boss during the undo window.
+    final otherTop = await lead(permission: 'dontAsk');
+    await settle(otherTop);
+
+    final undo = workspace.deleteLater([boss]);
+    expect(workspace.threads, isNot(contains(boss)));
+    expect(workspace.threads, isNot(contains(child)));
+    expect(workspace.threads, isNot(contains(grand)));
+
+    final inFlightAnswer = await call('session_new', {
+      'text': 'late child (quick)',
+      'title': 'LateChild',
+    }, from: boss.id);
+    expect(inFlightAnswer, startsWith('Started: '));
+    final lateId = RegExp(r'Started: (\S+) in').firstMatch(inFlightAnswer)![1]!;
+    // Hidden during the cascading deleteLater window, and locked to boss's
+    // 'default' permission rather than escaping to sticky 'dontAsk'.
+    expect(
+      workspace.threads.any((t) => SessionTools.idOf(t) == lateId),
+      isFalse,
+    );
+
+    // Undo brings boss, child, grand, AND the in-flight lateChild back nested.
+    undo();
+    final lateChild = SessionTools.threadOf(workspace, lateId)!;
+    expect(workspace.threads, contains(lateChild));
+    expect(workspace.parentOf(lateChild), same(boss));
+    expect(lateChild.session.selected(KernelChoiceKind.permission), 'default');
+    await until(() => lateChild.id != null);
+    await settle(lateChild);
   });
 }
 
@@ -888,6 +1026,25 @@ class _OwnSession implements ClaudeCodeTransport {
 
   @override
   Future<void> get exited => _inner.exited;
+}
+
+class _MapCatalog implements SessionCatalog {
+  const _MapCatalog(this._records);
+
+  final Map<String, List<SessionRecord>> _records;
+
+  @override
+  Future<List<ProjectRecord>> projects() async => [
+    for (final MapEntry(key: path, value: sessions) in _records.entries)
+      ProjectRecord(path: path, sessions: sessions),
+  ];
+
+  @override
+  Future<List<SessionRecord>> sessionsIn(String cwd) async =>
+      _records[cwd] ?? const [];
+
+  @override
+  Future<void> delete(String id) async {}
 }
 
 const _quickReply = 'All looked at.\n\nThe tests pass, and the docs are fine.';

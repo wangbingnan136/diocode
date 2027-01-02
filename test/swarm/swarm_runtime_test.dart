@@ -1196,7 +1196,8 @@ void main() {
     await swarm(parser.id, {'action': 'add', 'name': 'lexer', 'brief': 'x'});
     final lexer = runtime.threadOf(runtime.swarms[lead.id]!, 'lexer')!;
     await until(() => lexer.id != null && lexer.session.isStreaming);
-    expect(workspace.parentOf(lexer), same(lead));
+    expect(workspace.parentOf(lexer), same(parser));
+    expect(workspace.rootOf(lexer), same(lead));
     expect(agentOf(lexer).launch.instructions, contains('for parser.'));
     expect(
       await swarm(docs.id, {'action': 'kill', 'name': 'lexer'}),
