@@ -9,7 +9,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bao_markdown/bao_markdown.dart';
+import 'package:baocode/chat/agent_view.dart';
+import 'package:baocode/chat/aside_layers.dart';
 import 'package:baocode/chat/chat_models.dart';
+import 'package:baocode/chat/chat_screen.dart';
 import 'package:baocode/chat/chat_session.dart';
 import 'package:baocode/chat/composer/composer_controller.dart';
 import 'package:baocode/chat/widgets/agent_step.dart';
@@ -19,6 +22,8 @@ import 'package:baocode/kernel/agent_kernel.dart';
 import 'package:baocode/kernel/claude_code/claude_code_kernel.dart';
 import 'package:baocode/kernel/claude_code/claude_code_transport.dart';
 import 'package:baocode/kernel/claude_code/mock_claude_code_transport.dart';
+import 'package:baocode/kernel/kernel_event.dart';
+import 'package:baocode/kernel/kernel_types.dart';
 import 'package:baocode/l10n/l10n.dart';
 import 'package:baocode/main.dart';
 import 'package:baocode/sidebar/sidebar.dart';
@@ -69,23 +74,22 @@ final List<List<Map<String, Object?>>> _sent = [];
 /// The mock CLI, what it is sent recorded; resumed, it tells the id it
 /// was resumed by, as Claude Code does (the mock has one of its own).
 class _Recording implements ClaudeCodeTransport {
-  _Recording(this._cli, this._resumed) {
+  _Recording(this._cli, String? resumed)
+    : _sessionId = resumed ?? 'fresh-session-${++_freshCount}' {
     _sent.add(written);
   }
 
+  static int _freshCount = 0;
+
   final ClaudeCodeTransport _cli;
-  final String? _resumed;
+  final String _sessionId;
   final List<Map<String, Object?>> written = [];
 
   @override
   Stream<Map<String, Object?>> get messages => _cli.messages.map(
-    (message) => switch (_resumed) {
-      final id? when message.containsKey('session_id') => {
-        ...message,
-        'session_id': id,
-      },
-      _ => message,
-    },
+    (message) => message.containsKey('session_id')
+        ? {...message, 'session_id': _sessionId}
+        : message,
   );
 
   @override
@@ -253,7 +257,7 @@ void main() {
   });
 
   testWidgets('an aside shows in place of its parent, the way back over '
-      'it; an aside of an aside is listed under the same parent', (
+      'it; nested asides indent dynamically and step back one level at a time', (
     tester,
   ) async {
     final workspace = await _pumpLoaded(tester);
@@ -267,17 +271,45 @@ void main() {
     expect(workspace.grid.contains(aside), isTrue);
     expect(workspace.grid.contains(kept), isFalse);
 
-    // Asked from the aside: beside the same parent.
+    // Asked from the aside: nested directly under that aside, and deeper still.
     for (var i = 0; i < 20 && aside.session.forkEndsAt == null; i++) {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump();
     }
     final second = await _askBeside(tester, workspace, aside, 'Second aside');
-    expect(workspace.parentOf(second), same(kept));
-    expect(workspace.asidesOf(kept), [same(aside), same(second)]);
+    expect(workspace.parentOf(second), same(aside));
+    expect(workspace.asidesOf(kept), [same(aside)]);
+    expect(workspace.asidesOf(aside), [same(second)]);
     expect(workspace.asidesAt(aside), isNotEmpty);
 
-    // Back.
+    await tester.tap(find.widgetWithText(AgentStep, 'Second aside'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(workspace.current, same(second));
+
+    for (var i = 0; i < 20 && second.session.forkEndsAt == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    final third = await _askBeside(tester, workspace, second, 'Third aside');
+    expect(workspace.parentOf(third), same(second));
+    await tester.pump();
+
+    // Sidebar rows indent progressively by depth.
+    final rootPos = tester.getTopLeft(
+      _inSidebar(find.text(kept.localizedTitle(englishLocalizations))),
+    );
+    final firstPos = tester.getTopLeft(_inSidebar(find.text('First aside')));
+    final secondPos = tester.getTopLeft(_inSidebar(find.text('Second aside')));
+    final thirdPos = tester.getTopLeft(_inSidebar(find.text('Third aside')));
+    expect(firstPos.dx, greaterThan(rootPos.dx));
+    expect(secondPos.dx, greaterThan(firstPos.dx));
+    expect(thirdPos.dx, greaterThan(secondPos.dx));
+
+    // Back steps up one level at a time: second -> first -> root.
+    await tester.tap(find.text('First aside').last);
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(workspace.current, same(aside));
+
     final title = kept.localizedTitle(englishLocalizations);
     await tester.tap(find.text(title).last);
     await tester.pumpAndSettle(const Duration(milliseconds: 50));
@@ -409,22 +441,70 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
   });
 
-  testWidgets('asides are kept between runs', (tester) async {
+  testWidgets('asides are kept between runs, re-nesting previously flattened '
+      'entries and cascading intermediate deletion across descendants', (
+    tester,
+  ) async {
     final store = MemoryPreferenceStore();
     var workspace = await _pumpLoaded(tester, preferences: store);
     final kept = await _showKept(tester, workspace);
     final at = kept.session.forkEndsAt;
     final aside = await _askBeside(tester, workspace, kept, 'Kept aside');
-    final id = aside.id;
+    for (var i = 0; i < 20 && aside.session.forkEndsAt == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    final deep = await _askBeside(tester, workspace, aside, 'Deep aside');
+    final id = aside.id!;
+    final deepId = deep.id!;
     await _stopAll(tester, workspace);
 
-    // The next run.
+    // Simulate a legacy flattened entry where `parent` pointed to root while
+    // `from` recorded the intermediate aside.
+    final raw = Map<String, Object?>.of(await store.read());
+    final sidebar = Map<String, Object?>.from(raw['sidebar']! as Map);
+    final asides = Map<String, Object?>.from(sidebar['asides']! as Map);
+    asides[deepId] = {
+      ...Map<String, Object?>.from(asides[deepId]! as Map),
+      'parent': _Catalog.kept.id,
+      'from': id,
+    };
+    sidebar['asides'] = asides;
+    raw['sidebar'] = sidebar;
+    await store.write(raw);
+
+    // The next run restores the true nesting under `from`.
     await tester.pumpWidget(const SizedBox());
     workspace = await _pumpLoaded(tester, preferences: store);
-    AgentThread thread(String? id) =>
-        workspace.threads.firstWhere((thread) => thread.id == id);
-    expect(workspace.parentOf(thread(id)), same(thread(_Catalog.kept.id)));
-    expect(workspace.asidesAt(thread(_Catalog.kept.id)).keys, [at]);
+    AgentThread thread(String? sessionId) =>
+        workspace.threads.firstWhere((t) => t.id == sessionId);
+    final rootAgain = thread(_Catalog.kept.id);
+    final midAgain = thread(id);
+    final deepAgain = thread(deepId);
+    expect(workspace.parentOf(midAgain), same(rootAgain));
+    expect(workspace.parentOf(deepAgain), same(midAgain));
+    expect(workspace.asidesAt(rootAgain).keys, [at]);
+
+    // Folding an intermediate aside hides its children unless currently shown.
+    workspace.toggleAsidesFolded(midAgain);
+    await tester.pump();
+    expect(_inSidebar(find.text('Deep aside')), findsNothing);
+    workspace.select(deepAgain);
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(_inSidebar(find.text('Deep aside')), findsOneWidget);
+
+    // Deleting the intermediate aside cascades to its descendants and returns
+    // view to the surviving ancestor.
+    workspace.delete(midAgain);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(workspace.current, same(rootAgain));
+    expect(workspace.threads, isNot(contains(midAgain)));
+    expect(workspace.threads, isNot(contains(deepAgain)));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    expect(_Catalog.deleted, containsAll([id, deepId]));
+    expect(_Catalog.deleted, isNot(contains(rootAgain.id)));
     await _stopAll(tester, workspace);
   });
 
@@ -634,6 +714,492 @@ void main() {
     expect(workspace.grid.contains(child2), isTrue);
     expect(workspace.grid.contains(child1), isFalse);
 
+    // Selecting a grandchild when [kept, child2] are split replaces child2
+    // (the nearest ancestor) rather than kept; and with an earlier sibling
+    // pane [kept, child1, grandChild], stepping back to child2 replaces
+    // grandChild rather than child1.
+    final grandChild = workspace.startAgent(kept.project, reuseEmpty: false);
+    workspace.rename(grandChild, 'Grand worker');
+    workspace.attachChild(grandChild, child2);
+    grandChild.session.send(const ComposerMessage(text: 'check sub-docs'));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    workspace.select(grandChild);
+    await tester.pump();
+    expect(workspace.grid.panes, [kept, grandChild]);
+
+    workspace.openBeside(child1, grandChild, PaneSide.top);
+    await tester.pump();
+    expect(workspace.grid.panes, [kept, child1, grandChild]);
+    workspace.select(grandChild);
+    await tester.pump();
+    workspace.select(child2);
+    await tester.pump();
+    expect(workspace.grid.panes, [kept, child1, child2]);
+
     await _stopAll(tester, workspace);
   });
+
+  testWidgets('stepping back from 3+ levels keeps intermediate aside visible '
+      'after Workspace rebuilds, and deep narrow sidebars show L-depth pills', (
+    tester,
+  ) async {
+    final workspace = await _pumpLoaded(tester);
+    final kept = await _showKept(tester, workspace);
+    final first = await _askBeside(tester, workspace, kept, 'First aside');
+    await tester.tap(find.widgetWithText(AgentStep, 'First aside'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+
+    for (var i = 0; i < 20 && first.session.forkEndsAt == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    final second = await _askBeside(tester, workspace, first, 'Second aside');
+    await tester.tap(find.widgetWithText(AgentStep, 'Second aside'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(workspace.current, same(second));
+
+    // Step back from depth 3 (second) to depth 2 (first): mid-animation
+    // Workspace notifications must keep `first`'s ChatScreen state in place
+    // and let `second` finish sliding out instead of cutting it off.
+    await tester.tap(find.text('First aside').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(workspace.current, same(first));
+    State<StatefulWidget> firstState() => tester.state(
+      find.byWidgetPredicate(
+        (w) => w is ChatScreen && identical(w.session, first.session),
+        skipOffstage: false,
+      ),
+    );
+    final midAnimState = firstState();
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is ChatScreen && identical(w.session, second.session),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+
+    // Notify mid-animation: `second` is still sliding out and `first`'s State
+    // is never reparented or rebuilt.
+    workspace.rename(kept, 'Root Chat Updated');
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(firstState(), same(midAnimState));
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is ChatScreen && identical(w.session, second.session),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(workspace.current, same(first));
+    expect(firstState(), same(midAnimState));
+
+    final layers = find.byType(AsideLayers);
+    expect(layers, findsOneWidget);
+    final convLayers = find.descendant(
+      of: layers,
+      matching: find.byType(ConversationLayer),
+    );
+    expect(convLayers, findsNWidgets(4));
+    final overLayer = convLayers.at(2);
+    final overOpacities = tester
+        .widgetList<Opacity>(
+          find.descendant(of: overLayer, matching: find.byType(Opacity)),
+        )
+        .map((w) => w.opacity)
+        .toList();
+    final overTickers = tester
+        .widgetList<TickerMode>(
+          find.descendant(of: overLayer, matching: find.byType(TickerMode)),
+        )
+        .map((w) => w.enabled)
+        .toList();
+    expect(overOpacities, everyElement(1.0));
+    expect(overTickers, everyElement(isTrue));
+    // Over layer remains interactive: tapping its back button returns to root,
+    // and re-selecting `first` works smoothly.
+    await tester.tap(find.text('Root Chat Updated').last);
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(workspace.current, same(kept));
+    workspace.select(first);
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(workspace.current, same(first));
+
+    // Build a 10-level chain and verify depth pills appear once horizontal
+    // indent clamps.
+    var parent = second;
+    for (var level = 3; level <= 10; level++) {
+      final child = workspace.startAgent(kept.project, reuseEmpty: false);
+      workspace.rename(child, 'Level $level');
+      workspace.attachChild(child, parent);
+      child.session.send(ComposerMessage(text: 'work $level'));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      parent = child;
+    }
+    await tester.pump();
+    expect(_inSidebar(find.text('Level 10')), findsOneWidget);
+    expect(_inSidebar(find.text('L10')), findsOneWidget);
+
+    await _stopAll(tester, workspace);
+  });
+
+  testWidgets('deleteArchived spares unarchived/cross-project descendants; '
+      'local delete spares offline SSH asides; malformed/cyclic prefs heal; '
+      'IDE tabs fall back to surviving ancestor', (tester) async {
+    final store = MemoryPreferenceStore();
+    await store.write({
+      'sidebar': {
+        'sshHosts': ['devbox'],
+        'folders': ['ssh://devbox/srv/api'],
+        'asides': {
+          'remote-child': {
+            'parent': 'remote-root',
+            'from': 'remote-root',
+            'at': 'msg-9',
+          },
+          'bad-at': {
+            'parent': _Catalog.kept.id,
+            'from': _Catalog.kept.id,
+            'at': 123,
+          },
+          'cyc-a': {'parent': 'cyc-b', 'from': 'cyc-b'},
+          'cyc-b': {'parent': 'cyc-a', 'from': 'cyc-a'},
+          'cyc-mid': {'parent': 'cyc-a', 'from': 'cyc-a'},
+          'cyc-leaf': {'parent': 'cyc-mid', 'from': 'cyc-mid'},
+        },
+        'foldedAsides': ['remote-root'],
+      },
+    });
+
+    final workspace = await _pumpLoaded(tester, preferences: store);
+    expect(workspace.loading, isFalse);
+    final kept = await _showKept(tester, workspace);
+    final localTemp = await _askBeside(tester, workspace, kept, 'Temp local');
+
+    // Deleting a local conversation must NOT wipe unloaded remote SSH asides
+    // or preserve only flattened fragments of a cycle's innocent subtree.
+    workspace.delete(localTemp);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    final savedAfterLocalDelete = await store.read();
+    final savedSidebar = savedAfterLocalDelete['sidebar']! as Map;
+    final savedAsides = savedSidebar['asides']! as Map;
+    final savedFolded = savedSidebar['foldedAsides']! as List;
+    expect(savedAsides['remote-child'], isNotNull);
+    expect(savedFolded, contains('remote-root'));
+    expect((savedAsides['cyc-leaf']! as Map)['parent'], 'cyc-mid');
+
+    // IDE chat tab falls back to surviving ancestor on deleteLater, rolls back
+    // on undo without wiping tabs changed during the undo window, and marks an
+    // unread surviving ancestor seen when falling back to it in the main grid.
+    final child = await _askBeside(tester, workspace, kept, 'Active child');
+    workspace.select(child);
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    final prevSeq = kept.session.lastTurnEndSeq;
+    kept.session.send(
+      const ComposerMessage(text: 'And once more, in Ask mode'),
+    );
+    for (
+      var i = 0;
+      i < 500 &&
+          (kept.session.lastTurnEndSeq == prevSeq || kept.session.isStreaming);
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(kept.unread, isTrue);
+
+    final folder = kept.project.path;
+    final closedDuringUndo = workspace.startAgent(
+      kept.project,
+      reuseEmpty: false,
+    )..session.send(const ComposerMessage(text: 'tab to close'));
+    final openedDuringUndo = workspace.startAgent(
+      kept.project,
+      reuseEmpty: false,
+    )..session.send(const ComposerMessage(text: 'tab to keep'));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    workspace.openIdeChat(folder, closedDuringUndo);
+    workspace.openIdeChat(folder, child);
+    expect(workspace.ideChats(folder), [closedDuringUndo, child]);
+    expect(workspace.ideChat(folder), same(child));
+
+    final undo = workspace.deleteLater([child]);
+    expect(workspace.current, same(kept));
+    expect(kept.unread, isFalse);
+    expect(workspace.ideChats(folder), [closedDuringUndo, kept]);
+    expect(workspace.ideChat(folder), same(kept));
+    expect(workspace.asidesOf(kept), isNot(contains(child)));
+
+    // User closes one tab and opens a new tab during the 5-second undo window.
+    workspace.closeIdeChat(folder, closedDuringUndo);
+    workspace.openIdeChat(folder, openedDuringUndo);
+    expect(workspace.ideChats(folder), [kept, openedDuringUndo]);
+    expect(workspace.ideChat(folder), same(openedDuringUndo));
+
+    undo();
+    expect(workspace.ideChats(folder), [child, openedDuringUndo]);
+    expect(workspace.ideChat(folder), same(openedDuringUndo));
+    expect(workspace.asidesOf(kept), contains(same(child)));
+
+    // Archive root -> cascades to child & cross-project grandchild; then
+    // unarchive child -> deleteArchived on root's project spares child and
+    // crossGrand, and child hides back button to archived parent.
+    final otherProject = workspace.projectAt('/tmp/other-proj');
+    final crossGrand = workspace.startAgent(otherProject, reuseEmpty: false);
+    workspace.rename(crossGrand, 'Cross grand');
+    workspace.attachChild(crossGrand, child);
+    crossGrand.session.send(const ComposerMessage(text: 'cross work'));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+
+    workspace.setArchived(kept, true);
+    expect(kept.archived, isTrue);
+    expect(child.archived, isTrue);
+    expect(crossGrand.archived, isTrue);
+
+    workspace.setArchivedAll([child], false);
+    expect(kept.archived, isTrue);
+    expect(child.archived, isFalse);
+    expect(crossGrand.archived, isFalse);
+
+    workspace.select(child);
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    // Back button to archived root must not appear in active view.
+    expect(
+      tester
+          .widgetList<ChatScreen>(find.byType(ChatScreen))
+          .every((screen) => screen.back == null),
+      isTrue,
+    );
+
+    workspace.deleteArchived(where: (t) => t.project == kept.project);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    expect(workspace.threads, isNot(contains(kept)));
+    expect(workspace.threads, containsAll([child, crossGrand]));
+    expect(workspace.parentOf(child), isNull);
+    expect(workspace.parentOf(crossGrand), same(child));
+    expect(_Catalog.deleted, contains(kept.id));
+    expect(_Catalog.deleted, isNot(contains(child.id)));
+
+    await _stopAll(tester, workspace);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 250));
+  });
+
+  testWidgets('pending fold persists once session id arrives; askBeside races '
+      'with parent delete and child deleteLater undo cleanly; late sessionId '
+      'on delete is purged from catalog', (tester) async {
+    Completer<void>? pauseFork;
+    Completer<void>? pauseHistory;
+    Completer<void>? pauseStop;
+    String? lateStopSessionId;
+
+    late final KernelDescriptor raceClaude;
+    raceClaude = KernelDescriptor(
+      id: 'claude-code',
+      label: 'Claude Code',
+      icon: Icons.auto_awesome_rounded,
+      description: '',
+      catalog: _Catalog(),
+      create: (context) {
+        if (lateStopSessionId case final lateId? when context.resume == null) {
+          lateStopSessionId = null;
+          return _LateIdKernel(raceClaude, lateId, pauseStop!);
+        }
+        return ClaudeCodeKernel(
+          raceClaude,
+          context,
+          start: (launch) async => _Recording(
+            await MockClaudeCodeTransport.start(launch),
+            launch.resume,
+          ),
+          readHistory: (session) async {
+            if (pauseHistory case final gate?) await gate.future;
+            return [
+              for (final line in File(session.path!).readAsLinesSync())
+                if (line.isNotEmpty)
+                  (jsonDecode(line) as Map).cast<String, Object?>(),
+            ];
+          },
+          forkSession: (cwd, id, into, {before, title}) async {
+            if (pauseFork case final gate?) await gate.future;
+            _Catalog.cuts.add(before);
+            _Catalog.forks.add(
+              SessionRecord(
+                id: into,
+                title: title ?? '',
+                updatedAt: DateTime(2026, 9, 28),
+                cwd: cwd,
+                path: _history,
+              ),
+            );
+            return _history;
+          },
+        );
+      },
+    );
+
+    final store = MemoryPreferenceStore();
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final workspace = Workspace(kernels: [raceClaude], preferences: store);
+    await tester.pumpWidget(BaoCodeApp(workspace: workspace));
+    await tester.runAsync(workspace.load);
+    await tester.pump();
+
+    // 1. Folding before a parent has a session id persists once its id arrives.
+    final pendingParent = workspace.startAgent(
+      workspace.projectAt('/tmp/project'),
+      reuseEmpty: false,
+    );
+    final pendingChild = workspace.startAgent(
+      workspace.projectAt('/tmp/project'),
+      reuseEmpty: false,
+    );
+    workspace.attachChild(pendingChild, pendingParent);
+    expect(pendingParent.id, isNull);
+    workspace.toggleAsidesFolded(pendingParent);
+    expect(workspace.asidesFolded(pendingParent), isTrue);
+
+    pendingParent.session.send(const ComposerMessage(text: 'get an id'));
+    for (var i = 0; i < 30 && pendingParent.id == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    expect(pendingParent.id, isNotNull);
+    expect(workspace.asidesFolded(pendingParent), isTrue);
+    final savedFolded =
+        ((await store.read())['sidebar']! as Map)['foldedAsides']! as List;
+    expect(savedFolded, contains(pendingParent.id));
+
+    // 2a. askBeside racing with parent deletion mid-fork leaves no orphan.
+    final kept = await _showKept(tester, workspace);
+    final victim = await _askBeside(tester, workspace, kept, 'Victim parent');
+    for (var i = 0; i < 20 && victim.session.forkEndsAt == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    pauseFork = Completer<void>();
+    final orphanFuture = workspace.askBeside(
+      victim,
+      const ComposerMessage(text: 'Orphan aside'),
+    );
+    workspace.delete(victim);
+    final forksBefore = _Catalog.forks.length;
+    pauseFork.complete();
+    pauseFork = null;
+    final orphanResult = await tester.runAsync(() => orphanFuture);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(orphanResult, isNull);
+    final forkId = _Catalog.forks[forksBefore].id;
+    expect(workspace.threads.any((t) => t.id == forkId), isFalse);
+    expect(_Catalog.deleted, contains(forkId));
+
+    // 2b. deleteLater([aside]) while history is still loading keeps its Undo.
+    pauseHistory = Completer<void>();
+    final undoAsideFuture = workspace.askBeside(
+      kept,
+      const ComposerMessage(text: 'Undoable aside'),
+    );
+    AgentThread? bornAside;
+    for (var i = 0; i < 30 && bornAside == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      bornAside = workspace
+          .asidesOf(kept)
+          .where((t) => t.title == 'Undoable aside')
+          .firstOrNull;
+    }
+    expect(bornAside, isNotNull);
+    final undoAside = workspace.deleteLater([bornAside!]);
+    pauseHistory.complete();
+    pauseHistory = null;
+    final abortedResult = await tester.runAsync(() => undoAsideFuture);
+    expect(abortedResult, isNull);
+    expect(_Catalog.deleted, isNot(contains(bornAside.id)));
+    undoAside();
+    expect(workspace.threads, contains(same(bornAside)));
+    expect(workspace.parentOf(bornAside), same(kept));
+
+    // 3. Deleting an agent with id == null whose sessionId arrives late before
+    // `stopped` completes still deletes that late id from the catalog.
+    pauseStop = Completer<void>();
+    lateStopSessionId = 'late-session-99';
+    final lateThread = workspace.startAgent(kept.project, reuseEmpty: false)
+      ..session.send(const ComposerMessage(text: 'start slow'));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(lateThread.id, isNull);
+    workspace.delete(lateThread);
+    pauseStop.complete();
+    for (
+      var i = 0;
+      i < 30 && !_Catalog.deleted.contains('late-session-99');
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    expect(_Catalog.deleted, contains('late-session-99'));
+
+    await _stopAll(tester, workspace);
+  });
+}
+
+class _LateIdKernel implements AgentKernel {
+  _LateIdKernel(this.descriptor, this._lateId, this._gate);
+
+  @override
+  final KernelDescriptor descriptor;
+  final String _lateId;
+  final Completer<void> _gate;
+  final _events = StreamController<KernelEvent>.broadcast();
+  final _stopped = Completer<void>();
+  String? _id;
+
+  @override
+  Stream<KernelEvent> get events => _events.stream;
+
+  @override
+  KernelHealth get health => const KernelHealth(KernelHealthStatus.ready);
+
+  @override
+  String? get sessionId => _id;
+
+  @override
+  void send(KernelTurn turn) {}
+
+  @override
+  void answer(String requestId, InteractionAnswer answer) {}
+
+  @override
+  void cancel() {}
+
+  @override
+  void restart() {}
+
+  @override
+  void prepare() {}
+
+  @override
+  void release() {}
+
+  @override
+  void dispose() {
+    _gate.future.then((_) {
+      _id = _lateId;
+      _events.close();
+      if (!_stopped.isCompleted) _stopped.complete();
+    });
+  }
+
+  @override
+  Future<void> get stopped => _stopped.future;
 }

@@ -5255,6 +5255,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
       }
     }
     final grid = _workspace.grid;
+    _prepareGridAsides(grid.panes);
     if (grid.isEmpty) return _buildChat(showToggle: showToggle);
     return ChatGridView(
       grid: grid,
@@ -5738,11 +5739,11 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
         ),
         asideAt: _asideCards(thread, embedded: embedded),
         back: switch (_workspace.parentOf(thread)) {
-          final parent? => (
+          final parent? when parent.archived == thread.archived => (
             label: parent.localizedTitle(context.l10n),
             onBack: () => _showAside(parent, embedded: embedded),
           ),
-          null => null,
+          _ => null,
         },
       ),
     );
@@ -5759,6 +5760,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
         showsTerminals: showsTerminals,
         layered: false,
       ),
+      embedded: embedded,
     );
     if (place.alone || embedded) return shown;
     return _paneSidePanel(thread, shown);
@@ -5866,9 +5868,55 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     };
   }
 
-  /// What each family of conversations (one and its asides) showed last,
-  /// by the one asked beside: told apart, the other comes in or goes.
+  /// What each single-pane surface (IDE tab or standalone agent window) showed
+  /// last, by root conversation, and per-pane transitions/ownership for the
+  /// multi-pane chat grid so no conversation's GlobalKey is ever built twice.
   final Expando<AgentThread> _asideShown = Expando();
+  List<AgentThread> _lastGridPanes = const [];
+  Map<AgentThread, AgentThread> _gridPaneBefore = const {};
+  final Map<AgentThread, AgentThread> _gridLayerOwner = Map.identity();
+
+  void _prepareGridAsides(List<AgentThread> current) {
+    final prev = _lastGridPanes;
+    _lastGridPanes = [...current];
+    _gridLayerOwner.clear();
+    for (final pane in current) {
+      _gridLayerOwner[pane] = pane;
+    }
+    final before = Map<AgentThread, AgentThread>.identity();
+    if (prev.isNotEmpty && current.isNotEmpty) {
+      final prevSet = Set<AgentThread>.identity()..addAll(prev);
+      final currSet = Set<AgentThread>.identity()..addAll(current);
+      if (prev.length == current.length) {
+        for (var i = 0; i < current.length; i++) {
+          final was = prev[i];
+          final now = current[i];
+          if (!identical(was, now) &&
+              !prevSet.contains(now) &&
+              !currSet.contains(was) &&
+              identical(_workspace.rootOf(was), _workspace.rootOf(now))) {
+            before[now] = was;
+          }
+        }
+      }
+      final departed = [
+        for (final was in prev)
+          if (!currSet.contains(was) && !before.values.contains(was)) was,
+      ];
+      for (final now in current) {
+        if (prevSet.contains(now) || before.containsKey(now)) continue;
+        final root = _workspace.rootOf(now);
+        final match = departed
+            .where((was) => identical(_workspace.rootOf(was), root))
+            .firstOrNull;
+        if (match != null) {
+          before[now] = match;
+          departed.remove(match);
+        }
+      }
+    }
+    _gridPaneBefore = before;
+  }
 
   /// [chat], [thread]'s, over the one it was asked beside, as a subagent's
   /// is over its session's (see [AsideLayers]), [chatOf] building that
@@ -5878,33 +5926,73 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
   Widget _withAsides(
     AgentThread thread,
     Widget chat,
-    Widget Function(AgentThread other) chatOf,
-  ) {
+    Widget Function(AgentThread other) chatOf, {
+    bool embedded = false,
+  }) {
     final parent = _workspace.parentOf(thread);
-    final root = parent ?? thread;
-    final before = _asideShown[root];
-    _asideShown[root] = thread;
+    final inGrid = !embedded && _agentThread == null;
+    final AgentThread? before;
+    if (inGrid) {
+      before = _gridPaneBefore[thread];
+    } else {
+      final root = _workspace.rootOf(thread);
+      before = _asideShown[root];
+      _asideShown[root] = thread;
+    }
     final switched =
         before != null &&
         !identical(before, thread) &&
         _workspace.threads.contains(before);
-    bool free(AgentThread other) => !_workspace.grid.contains(other);
+    final ideTabs = embedded
+        ? _workspace.ideChats(_ideFolder)
+        : const <AgentThread>[];
+    bool claim(AgentThread other) {
+      if (!inGrid) return !ideTabs.contains(other);
+      final owner = _gridLayerOwner[other];
+      if (owner != null && !identical(owner, thread)) return false;
+      _gridLayerOwner[other] = thread;
+      return true;
+    }
+
+    bool canKeep(Object token) =>
+        token is AgentThread &&
+        _workspace.threads.contains(token) &&
+        claim(token);
+
+    final leaving =
+        switched && _workspace.isAncestorOf(thread, before) && claim(before)
+        ? before
+        : null;
     if (parent != null) {
-      if (!free(parent)) return chat;
+      if (!claim(parent)) {
+        return leaving == null
+            ? chat
+            : AsideLayers(
+                key: ObjectKey(thread),
+                under: chat,
+                leaving: chatOf(leaving),
+                leavingToken: leaving,
+                canKeepLeaving: canKeep,
+              );
+      }
       return AsideLayers(
         key: ObjectKey(thread),
         under: chatOf(parent),
         over: chat,
-        entering: switched,
+        entering: switched && leaving == null,
+        leaving: leaving == null ? null : chatOf(leaving),
+        leavingToken: leaving,
+        canKeepLeaving: canKeep,
       );
     }
-    final leaving = switched && free(before) ? before : null;
     // Wrapped once it has asides, so the leaving one can go over it.
     if (leaving == null && _workspace.asidesOf(thread).isEmpty) return chat;
     return AsideLayers(
       key: ObjectKey(thread),
       under: chat,
       leaving: leaving == null ? null : chatOf(leaving),
+      leavingToken: leaving,
+      canKeepLeaving: canKeep,
     );
   }
 
