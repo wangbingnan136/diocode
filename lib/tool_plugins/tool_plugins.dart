@@ -330,14 +330,23 @@ class ToolPlugins {
       (id) =>
           manager.installed.any((record) => record.id == id && record.enabled),
     );
+    final paths = entry.addon?['installedByAgent'];
+    String? versionOf(String target) {
+      final spec = entry.addon!;
+      final file = target == spec['kernel']
+          ? spec['installed']
+          : paths is Map
+          ? paths[target]
+          : null;
+      return file is String ? _keptVersion(file) : null;
+    }
+
     String? installedVersion(String path) {
-      final paths = entry.addon?['installedByAgent'];
       if (paths is! Map) return _keptVersion(path);
       String? oldest;
       for (final target in targets()) {
-        final file = target == entry.addon?['kernel'] ? path : paths[target];
-        if (file is! String) continue;
-        final version = _keptVersion(file);
+        final version = versionOf(target);
+        if (AppVersion.tryParse(version ?? '') == null) continue;
         if (oldest == null || AppVersion.newer(oldest, version) != null) {
           oldest = version;
         }
@@ -356,14 +365,32 @@ class ToolPlugins {
       check: () => manager.checkUpdate(id),
       update: () async {
         if (addon.source != null) {
+          final failures = <String>[];
+          final available = paths is Map
+              ? AppVersion.tryParse(latest() ?? '')
+              : null;
           for (final kernel in targets().toList()) {
-            final result = await manager.runPluginAction(
-              kernel,
-              'updateAddon:$id',
-            );
-            if (!result.ok) {
-              throw PluginInstallException(result.message?.fallback ?? '');
+            if (available != null) {
+              final installed = AppVersion.tryParse(versionOf(kernel) ?? '');
+              if (installed != null && installed.compareTo(available) >= 0) {
+                continue;
+              }
             }
+            try {
+              final result = await manager.runPluginAction(
+                kernel,
+                'updateAddon:$id',
+              );
+              if (!result.ok) {
+                throw PluginInstallException(result.message?.fallback ?? '');
+              }
+            } on PluginInstallException catch (error) {
+              if (paths is! Map) rethrow;
+              failures.add('$kernel — ${error.message}');
+            }
+          }
+          if (failures.isNotEmpty) {
+            throw PluginInstallException(failures.join('\n'));
           }
         } else if (latest() case final version?) {
           await _takeTexts(entry, version);

@@ -169,9 +169,7 @@ String? handoffTranscript(
 /// letting tool payloads degrade cleanly to summaries when needed.
 const handoffBudget = 160000;
 
-/// Maximum characters kept per text block and per tool input value in
-/// [slimMessages].
-const _maxText = 16000;
+/// Limit tool input values separately. Fit instructions against the overall budget.
 const _maxValue = 600;
 
 List<Map<String, Object?>> _unseenEntries(
@@ -220,7 +218,7 @@ List<Map<String, Object?>> slimMessages(List<Map<String, Object?>> entries) {
       switch (block['type']) {
         case 'text':
           final text = withoutReminders('${block['text'] ?? ''}');
-          if (text.isNotEmpty) texts.add(_cut(text, _maxText));
+          if (text.isNotEmpty) texts.add(text);
         case 'image':
           texts.add('[image]');
         case 'tool_use':
@@ -240,7 +238,12 @@ List<Map<String, Object?>> slimMessages(List<Map<String, Object?>> entries) {
         last['text'] = [?last['text'] as String?, ...texts].join('\n\n');
       }
       if (tools.isNotEmpty) {
-        last['tools'] = [...?last['tools'] as List?, ...tools];
+        final previous = last['tools'] as List<Map<String, Object?>>?;
+        if (previous == null) {
+          last['tools'] = tools;
+        } else {
+          previous.addAll(tools);
+        }
       }
       continue;
     }
@@ -358,20 +361,23 @@ Map<String, Object?> _fitSingleMessage(
   if (available <= 8) {
     return {'role': candidate['role']};
   }
-  final truncated = _cutUtf8(text, available, keepTail: keepTail);
-  final result = {...shell, 'text': truncated};
+  String fit(int room) {
+    if (candidate['role'] == 'assistant') {
+      return _cutUtf8(text, room, keepTail: keepTail);
+    }
+    final half = room ~/ 2;
+    return _cutUtf8(text, half) + _cutUtf8(text, room - half, keepTail: true);
+  }
+
+  final result = {...shell, 'text': fit(available)};
   if (_encodedBytes(result) <= maxBytes) return result;
-  // JSON escaping (e.g. \n, \", \uXXXX) can expand bytes beyond raw UTF-8;
-  // shrink via binary search on code-point count until encoded size fits.
-  final runes = text.runes.toList();
+  // Escaping quotes, newlines and control characters can expand JSON.
   var lo = 0;
-  var hi = runes.length;
+  var hi = available - 1;
   var best = '';
   while (lo <= hi) {
     final mid = (lo + hi) >> 1;
-    final slice = keepTail
-        ? '…${String.fromCharCodes(runes.sublist(runes.length - mid))}'
-        : '${String.fromCharCodes(runes.sublist(0, mid))}…';
+    final slice = fit(mid);
     if (_encodedBytes({...shell, 'text': slice}) <= maxBytes) {
       best = slice;
       lo = mid + 1;
@@ -382,14 +388,8 @@ Map<String, Object?> _fitSingleMessage(
   return {...shell, 'text': best};
 }
 
-/// Fits [messages] within [budget] UTF-8 bytes without ever dropping the latest
-/// message just because its tool calls or text are large:
-/// 1. If everything fits, keep all messages verbatim.
-/// 2. Otherwise, compact `tools` -> `tools_summary` from oldest to newest
-///    until everything fits, preserving 100% of conversation text.
-/// 3. If text alone still exceeds [budget], keep the first message and as many
-///    of the latest messages as fit, truncating the latest message if it alone
-///    exceeds the remaining budget instead of dropping the entire tail.
+/// Shrink tool inputs first, then retain both ends of the initial task,
+/// recent corrections, and the latest progress in chronological order.
 ({List<Map<String, Object?>> kept}) _withinBudget(
   List<Map<String, Object?>> messages,
   int budget,
@@ -411,78 +411,62 @@ Map<String, Object?> _fitSingleMessage(
   }
   if (total <= budget) return (kept: working);
 
-  if (working.length == 1) {
-    return (kept: [_fitSingleMessage(working.single, budget, keepTail: true)]);
+  if (working.length == 1 || budget < 128) {
+    final only = _fitSingleMessage(working.last, budget, keepTail: true);
+    return (kept: [if (_encodedBytes(only) <= budget) only]);
   }
-
-  // Stage 2: keep the first message (bounded so it cannot starve the tail)
-  // and as many of the latest messages as fit.
-  final firstCap = (budget ~/ 3).clamp(128, budget);
-  final first = sizes.first > firstCap
-      ? _fitSingleMessage(working.first, firstCap)
-      : working.first;
+  final first = _fitSingleMessage(
+    working.first,
+    (budget ~/ 3).clamp(64, budget),
+  );
   var left = budget - _encodedBytes(first);
-  if (left <= 0) {
-    return (kept: [_fitSingleMessage(working.last, budget, keepTail: true)]);
+  final kept = {0: first};
+  // Don't let a verbose assistant displace a change of instructions.
+  var reserve = left ~/ 2;
+  for (var i = working.length - 2; i > 0 && reserve >= 64; i--) {
+    if (working[i]['role'] == 'assistant') continue;
+    final instruction = _fitSingleMessage(working[i], reserve);
+    final size = _encodedBytes(instruction);
+    kept[i] = instruction;
+    reserve -= size;
+    left -= size;
   }
-
-  final last = <Map<String, Object?>>[];
-  for (var i = working.length - 1; i >= 1; i--) {
-    final bytes = sizes[i];
-    if (bytes <= left) {
-      left -= bytes;
-      last.add(working[i]);
-      continue;
-    }
-    if (last.isEmpty) {
-      // Never drop the most recent turn completely; fit its text into `left`.
-      final fitted = _fitSingleMessage(working[i], left, keepTail: true);
-      if (_encodedBytes(fitted) <= left) {
-        last.add(fitted);
-      }
-    }
-    break;
+  for (var i = working.length - 1; i > 0 && left >= 32; i--) {
+    if (kept.containsKey(i)) continue;
+    final message = _fitSingleMessage(working[i], left, keepTail: true);
+    final size = _encodedBytes(message);
+    if (size > left) break;
+    kept[i] = message;
+    left -= size;
   }
-  return (kept: [first, ...last.reversed]);
+  final indices = kept.keys.toList()..sort();
+  return (kept: [for (final i in indices) kept[i]!]);
 }
 
 String _cut(String text, int most) =>
     text.length <= most ? text : '${text.substring(0, most)}…';
 
 String _cutUtf8(String text, int maxBytes, {bool keepTail = false}) {
-  if (utf8.encode(text).length <= maxBytes) return text;
-  const ellipsisBytes = 3; // '…' is 3 UTF-8 bytes.
-  final limit = maxBytes - ellipsisBytes;
+  if (maxBytes <= 0) return '';
+  if (text.length <= maxBytes && utf8.encode(text).length <= maxBytes) {
+    return text;
+  }
+  final limit = maxBytes - 3; // '…' is 3 UTF-8 bytes.
   if (limit <= 0) return '';
-  final runes = text.runes.toList();
-  var used = 0;
-  if (keepTail) {
-    var start = runes.length;
-    for (var i = runes.length - 1; i >= 0; i--) {
-      final b = _runeUtf8Bytes(runes[i]);
-      if (used + b > limit) break;
-      used += b;
-      start = i;
-    }
-    return '…${String.fromCharCodes(runes.sublist(start))}';
+  final sample = text.length <= maxBytes
+      ? text
+      : keepTail
+      ? text.substring(text.length - maxBytes)
+      : text.substring(0, maxBytes);
+  final bytes = utf8.encode(sample);
+  var at = keepTail ? bytes.length - limit : limit;
+  while ((bytes[at] & 0xc0) == 0x80) {
+    at += keepTail ? 1 : -1;
   }
-  var end = 0;
-  for (var i = 0; i < runes.length; i++) {
-    final b = _runeUtf8Bytes(runes[i]);
-    if (used + b > limit) break;
-    used += b;
-    end = i + 1;
-  }
-  return '${String.fromCharCodes(runes.sublist(0, end))}…';
+  return keepTail
+      ? '…${utf8.decode(bytes.sublist(at))}'
+      : '${utf8.decode(bytes.sublist(0, at))}…';
 }
-
-int _runeUtf8Bytes(int rune) => rune <= 0x7F
-    ? 1
-    : rune <= 0x7FF
-    ? 2
-    : rune <= 0xFFFF
-    ? 3
-    : 4;
 
 final _reminders = RegExp(r'<system-reminder>[\s\S]*?(</system-reminder>|$)');
 
