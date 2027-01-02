@@ -236,8 +236,9 @@ class ToolPlugins {
     switch (entry.addon) {
       case {'kernel': final String kernel, 'source': final String source}
           when _repository.hasMatch(source):
+        final others = entry.addon?['agents'];
         return (
-          agents: {kernel},
+          agents: {kernel, if (others is List) ...others.whereType<String>()},
           source: source,
           instructions: null,
           commands: null,
@@ -320,28 +321,49 @@ class ToolPlugins {
 
   /// How the add-on [entry] follows its repository: an agent's own plugin is
   /// updated by that agent's, the words of one are taken from there.
-  FeatureUpdates? _updatesOf(CatalogEntry entry) {
+  FeatureUpdates? _updatesOf(CatalogEntry entry, _Addon addon) {
     final source = manager.updateSourceOf(entry.id);
     if (source is! GitHubPluginSource) return null;
     final id = entry.id;
     String? latest() => manager.latestVersionOf(id);
+    Iterable<String> targets() => addon.agents.where(
+      (id) =>
+          manager.installed.any((record) => record.id == id && record.enabled),
+    );
+    String? installedVersion(String path) {
+      final paths = entry.addon?['installedByAgent'];
+      if (paths is! Map) return _keptVersion(path);
+      String? oldest;
+      for (final target in targets()) {
+        final file = target == entry.addon?['kernel'] ? path : paths[target];
+        if (file is! String) continue;
+        final version = _keptVersion(file);
+        if (oldest == null || AppVersion.newer(oldest, version) != null) {
+          oldest = version;
+        }
+      }
+      return oldest;
+    }
+
     return FeatureUpdates(
       source: 'https://github.com/${source.owner}/${source.repo}',
       version: () => switch (entry.addon) {
-        {'installed': final String path} => _keptVersion(path),
+        {'installed': final String path} => installedVersion(path),
         {'version': final String version} => version,
         _ => null,
       },
       latest: latest,
       check: () => manager.checkUpdate(id),
       update: () async {
-        if (entry.addon case {'kernel': final String kernel}) {
-          final result = await manager.runPluginAction(
-            kernel,
-            'updateAddon:$id',
-          );
-          if (!result.ok) {
-            throw PluginInstallException(result.message?.fallback ?? '');
+        if (addon.source != null) {
+          for (final kernel in targets().toList()) {
+            final result = await manager.runPluginAction(
+              kernel,
+              'updateAddon:$id',
+            );
+            if (!result.ok) {
+              throw PluginInstallException(result.message?.fallback ?? '');
+            }
           }
         } else if (latest() case final version?) {
           await _takeTexts(entry, version);
@@ -401,7 +423,7 @@ class ToolPlugins {
             addon,
             _claudeSettings,
             iconBuilder: icon,
-            updates: _updatesOf(entry),
+            updates: _updatesOf(entry, addon),
           ),
         );
       }

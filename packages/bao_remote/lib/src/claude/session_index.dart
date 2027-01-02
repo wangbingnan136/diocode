@@ -243,7 +243,9 @@ class SessionIndex {
       case {'type': 'kernel-session', 'kernelId': final String kernelId}
           when kernelId.isNotEmpty:
         final key = kernelId == 'antigravity-acp' ? 'antigravity' : kernelId;
-        final remoteId = entry['remoteSessionId'];
+        final remoteId =
+            entry['remoteSessionId'] ??
+            (entry['forkable'] == true ? entry['forkFrom'] : null);
         if (remoteId is String && remoteId.isNotEmpty) {
           index.syncMarkers[key] = row;
         } else {
